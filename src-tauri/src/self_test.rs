@@ -116,11 +116,15 @@ static PROFILE: OnceLock<PathBuf> = OnceLock::new();
 /// Fixes the run's profile (once, at start), and points every WebView2 the
 /// process makes at its data folder, including ones built without one.
 pub fn set_profile(profile: PathBuf) {
-    let _ = std::fs::create_dir_all(webview_dir(&profile));
+    if let Err(e) = std::fs::create_dir_all(webview_dir(&profile)) {
+        crate::applog::warn(&format!("self-test: the WebView2 folder not made: {e}"));
+    }
     // Before any webview exists. WebView2 takes this over the folder a window asks for. The user's own value,
     // if any, is kept for the shells (`shell_env_now`).
+    // Set once a run: a second call keeps the first value, as it should.
     let _ = ORIGINAL_WEBVIEW_FOLDER.set(std::env::var(WEBVIEW_FOLDER).ok());
     std::env::set_var(WEBVIEW_FOLDER, webview_dir(&profile));
+    // Set once a run (as above).
     let _ = PROFILE.set(profile);
 }
 
@@ -296,6 +300,7 @@ pub fn selftest_show(
     #[cfg(windows)]
     {
         let hwnd = target.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        // SAFETY: plain calls on this app's own window handle; no pointers.
         unsafe {
             win::ShowWindow(hwnd, cmd);
             Ok(win::IsIconic(hwnd) != 0)
@@ -326,6 +331,7 @@ pub fn selftest_place(
     #[cfg(windows)]
     {
         let hwnd = target.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        // SAFETY: a plain call on this app's own window handle; no pointers.
         unsafe {
             win::SetWindowPos(
                 hwnd,
@@ -350,6 +356,7 @@ pub fn selftest_place(
 #[tauri::command]
 pub fn selftest_foreground(app: tauri::AppHandle) -> Result<Value, String> {
     require(&launch(&app))?;
+    // SAFETY: the title buffer and its length match; `pid` is a live u32 for the call to write.
     #[cfg(windows)]
     unsafe {
         let fg = win::GetForegroundWindow();
@@ -399,6 +406,8 @@ pub fn refuse_activation() {
         fn GetCurrentThreadId() -> u32;
     }
     const WH_CBT: i32 = 5;
+    /// # Safety
+    /// Called by the system as a CBT hook procedure, with its arguments passed on unchanged.
     unsafe extern "system" fn hook(code: i32, wparam: usize, lparam: isize) -> isize {
         if code >= 0 && refuses(code) {
             REFUSED_ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -406,6 +415,8 @@ pub fn refuse_activation() {
         }
         CallNextHookEx(0, code, wparam, lparam)
     }
+    // SAFETY: `hook` has the HOOKPROC signature; a thread hook needs no module. It stays for the
+    // process's life (never unhooked): it is meant to.
     let installed = unsafe { SetWindowsHookExW(WH_CBT, hook, 0, GetCurrentThreadId()) };
     crate::applog::log(
         if installed != 0 {
@@ -467,6 +478,8 @@ pub fn selftest_sessions(
 #[tauri::command]
 pub fn selftest_process_alive(app: tauri::AppHandle, pid: u32) -> Result<bool, String> {
     require(&launch(&app))?;
+    // SAFETY: the handle is checked, `code` is a live u32 for the call to write, and the handle is
+    // closed once.
     #[cfg(windows)]
     unsafe {
         let handle = win::OpenProcess(win::PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -480,6 +493,7 @@ pub fn selftest_process_alive(app: tauri::AppHandle, pid: u32) -> Result<bool, S
     }
     #[cfg(not(windows))]
     {
+        // SAFETY: signal 0 only checks that `pid` exists; nothing is sent.
         Ok(unsafe { libc::kill(pid as i32, 0) } == 0)
     }
 }

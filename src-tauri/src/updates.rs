@@ -83,7 +83,7 @@ fn is_window_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// The windows a marker's `text` brings back, in order: its session ids that are ones, each once. None
+/// The windows a marker's `text` brings back, in order: its session ids that are ones, each once. Empty
 /// for a marker written before the windows had said they saved (a run stopped meanwhile): the last
 /// state comes back instead.
 pub fn marker_windows(text: &str) -> Vec<String> {
@@ -417,7 +417,12 @@ fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn remove_marker(app: &tauri::AppHandle) {
     if let Some(dir) = data_dir(app) {
-        let _ = std::fs::remove_file(dir.join(MARKER));
+        match std::fs::remove_file(dir.join(MARKER)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => crate::applog::warn(&format!(
+                "update: the restore mark could not be removed: {e}"
+            )),
+            _ => {}
+        }
     }
 }
 
@@ -504,7 +509,10 @@ fn exec_with_shells(app: &tauri::AppHandle, exe: &Path, always: bool) -> String 
     crate::applog::info("exit: Termpaper restarts in place");
     crate::ending(app);
     let e = crate::restart::exec::exec(&hand, exe, &args);
-    crate::applog::warn(&format!("restart: {} could not be executed: {e}", exe.display()));
+    crate::applog::warn(&format!(
+        "restart: {} could not be executed: {e}",
+        exe.display()
+    ));
     undo_exec(app, hand);
     e.to_string()
 }
@@ -543,7 +551,9 @@ fn hand_on(app: &tauri::AppHandle, start_now: bool) -> bool {
     match crate::holder::start(hand.clone(), start_now) {
         Ok(()) => true,
         Err(e) => {
-            crate::applog::warn(&format!("restart: the shells could not be kept ({e}); they stay"));
+            crate::applog::warn(&format!(
+                "restart: the shells could not be kept ({e}); they stay"
+            ));
             undo_hand_on(app, hand);
             false
         }
@@ -620,7 +630,10 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     // With shells running: the program executed in place, keeping them (restart.rs). It returns only
     // if it could not, or there was none: then as before, a new process once this one has gone.
     if !program().is_file() {
-        return Err(format!("{} is not there any more: nothing to start", program().display()));
+        return Err(format!(
+            "{} is not there any more: nothing to start",
+            program().display()
+        ));
     }
     write_marker(app);
     let why = exec_with_shells(app, &exec_target(), false);
@@ -693,7 +706,10 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     if !hand_on(app, true) {
         return Err("Termpaper restarts through its installer here".into());
     }
-    crate::applog::info(&format!("update: restarting {} with its shells", program().display()));
+    crate::applog::info(&format!(
+        "update: restarting {} with its shells",
+        program().display()
+    ));
     app.exit(0);
     Ok(())
 }
@@ -731,6 +747,7 @@ pub fn listen(app: &tauri::AppHandle) {
         .encode_wide()
         .chain(Some(0))
         .collect();
+    // SAFETY: `name` is NUL-terminated; null attributes are allowed; the result is checked.
     let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
     if event == 0 {
         crate::applog::warn(&format!(
@@ -742,6 +759,7 @@ pub fn listen(app: &tauri::AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         // The handle stays open for the run: the event lives while the app does.
+        // SAFETY: `event` is a live handle, never closed while the app runs.
         if unsafe { WaitForSingleObject(event, INFINITE) } == 0 {
             quit_for_update(&app);
         }
@@ -800,7 +818,12 @@ fn remove_stale_records() {
             .and_then(|n| crate::installer::record_pid(&n.to_string_lossy()))
             == Some(std::process::id());
         if mine && !this_run {
-            let _ = std::fs::remove_file(path);
+            if let Err(e) = std::fs::remove_file(&path) {
+                crate::applog::warn(&format!(
+                    "update: the stale record {} could not be removed: {e}",
+                    path.display()
+                ));
+            }
         }
     }
 }
@@ -832,7 +855,11 @@ pub fn update_restore(app: tauri::AppHandle) -> Option<Vec<String>> {
         // Another program's (an installed copy's, seen by a dev build): left for it.
         return None;
     }
-    let _ = std::fs::remove_file(&path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        crate::applog::warn(&format!(
+            "update: the restore mark could not be removed: {e}"
+        ));
+    }
     let fresh = marker_fresh(&text, crate::installer::now_ms(), &exe);
     let windows = marker_windows(&text);
     crate::applog::info(&format!(
@@ -946,9 +973,14 @@ pub async fn update_install(
             handed
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            // The save never finished: nothing is installed, and the next start is an ordinary one.
+            remove_marker(&app);
+            UPDATING.store(false, Ordering::SeqCst);
+            e.to_string()
+        })?;
         // This runs the installer and exits.
-        return update.install(bytes).map_err(|e| {
+        update.install(bytes).map_err(|e| {
             // Not installed: the next start is an ordinary one, and the shells are this run's again.
             remove_marker(&app);
             if handed {
@@ -958,7 +990,7 @@ pub async fn update_install(
             }
             UPDATING.store(false, Ordering::SeqCst);
             e.to_string()
-        });
+        })
     }
     // In place: this run goes on until it starts the new one.
     #[cfg(not(windows))]

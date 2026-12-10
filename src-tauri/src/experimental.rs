@@ -73,7 +73,12 @@ static RUN: Frozen = Frozen::new();
 /// Reads the experimental section of settings.json once, before the first window (as `frame::init` reads
 /// the window frame): the run keeps it, whatever the file says later. Each flag turned on is logged.
 pub fn init(app: &tauri::AppHandle) {
-    let text = crate::config::read_settings(app.clone()).unwrap_or_default();
+    let text = crate::config::read_settings(app.clone()).unwrap_or_else(|e| {
+        crate::applog::warn(&format!(
+            "experimental: settings.json unreadable, every flag off for this run: {e}"
+        ));
+        String::new()
+    });
     let values = from_settings_in(&text, EXPERIMENTAL_FLAGS);
     let on: Vec<&str> = values
         .iter()

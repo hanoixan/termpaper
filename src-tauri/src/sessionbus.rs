@@ -125,6 +125,7 @@ pub fn prepare(also_kept: Vec<String>) -> Vec<(&'static str, String)> {
         cache_home: cache_home.as_deref(),
         home: home.as_deref(),
         at_bridge: at_bridge.as_deref(),
+        // SAFETY: geteuid takes nothing and cannot fail.
         uid: unsafe { libc::geteuid() },
     };
     let plan = plan(&env, socket_owner);

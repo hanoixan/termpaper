@@ -16,13 +16,16 @@ impl WindowFiles {
     pub fn set(&self, label: &str, window_id: &str) {
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(crate::applog::recovered)
             .insert(label.to_string(), window_id.to_string());
     }
 
     /// Window `label`'s id, forgotten.
     pub fn take(&self, label: &str) -> Option<String> {
-        self.0.lock().unwrap().remove(label)
+        self.0
+            .lock()
+            .unwrap_or_else(crate::applog::recovered)
+            .remove(label)
     }
 }
 
@@ -47,7 +50,11 @@ pub fn session_files(data_dir: &Path, window_id: &str) -> Option<[PathBuf; 2]> {
 #[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn delete_session_files(data_dir: &Path, window_id: &str) {
     for file in session_files(data_dir, window_id).into_iter().flatten() {
-        let _ = std::fs::remove_file(file);
+        if let Err(e) = std::fs::remove_file(&file) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::applog::warn(&format!("{} not deleted: {e}", file.display()));
+            }
+        }
     }
 }
 

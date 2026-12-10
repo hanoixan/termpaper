@@ -130,18 +130,13 @@ fn check_platforms(what: &str, list: &[String]) -> Result<(), String> {
 
 impl SoakCommand {
     pub fn applies(&self, platform: &Platform) -> bool {
-        self.platforms.as_ref().is_none_or(|list| {
-            list.iter()
-                .any(|p| *p == platform.os || (platform.wsl && p == "wsl"))
-        })
+        platform.is_in(self.platforms.as_deref())
     }
 }
 
 impl Choice {
     pub fn applies(&self, platform: &Platform) -> bool {
-        self.platforms
-            .iter()
-            .any(|p| *p == platform.os || (platform.wsl && p == "wsl"))
+        platform.is_in(Some(&self.platforms))
     }
 }
 
@@ -262,7 +257,7 @@ impl SoakConfig {
         Ok(())
     }
 
-    /// The first choice that applies here.
+    /// The choices that apply here, in order (the first is the one taken).
     pub fn choices<'a>(
         list: &'a [Choice],
         platform: &'a Platform,

@@ -41,7 +41,6 @@ impl Chrome {
             inactive: rgb,
         }
     }
-
 }
 
 /// As the frontend takes it (src/chrome.ts): `{ active, inactive, theme }`, the colors each `#rrggbb`, or
@@ -71,8 +70,8 @@ impl Rgb {
         format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
     }
 
-    /// From channels of 0 to 1 (AppKit's).
-    #[cfg(any(target_os = "macos", test))]
+    /// From channels of 0 to 1 (AppKit's, GTK's).
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     fn from_unit(r: f64, g: f64, b: f64) -> Rgb {
         let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Rgb(level(r), level(g), level(b))
@@ -218,6 +217,7 @@ mod windows {
             access: u32,
             result: *mut isize,
         ) -> u32;
+        fn RegCloseKey(key: isize) -> u32;
         fn RegNotifyChangeKeyValue(
             key: isize,
             subtree: i32,
@@ -235,6 +235,7 @@ mod windows {
             name: *const u16,
         ) -> isize;
         fn WaitForMultipleObjects(count: u32, handles: *const isize, all: i32, ms: u32) -> u32;
+        fn CloseHandle(handle: isize) -> i32;
     }
     #[repr(C)]
     struct OsVersion {
@@ -271,6 +272,7 @@ mod windows {
         let (subkey, value) = (wide(subkey), wide(value));
         let mut data = 0u32;
         let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: NUL-terminated strings; `data` and `size` describe a u32 buffer.
         let read = unsafe {
             RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -295,6 +297,7 @@ mod windows {
             platform: 0,
             service_pack: [0; 128],
         };
+        // SAFETY: `info` is a correctly sized OSVERSIONINFOW with its size field set.
         unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22000 }
     }
 
@@ -309,6 +312,7 @@ mod windows {
             flags: 0,
             scheme: std::ptr::null_mut(),
         };
+        // SAFETY: `info` is a HIGHCONTRASTW with its size set; GetSysColor takes any index.
         let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.size, &mut info, 0) };
         (read != 0 && info.flags & HCF_HIGHCONTRASTON != 0).then(|| unsafe {
             (
@@ -367,51 +371,77 @@ mod windows {
     pub fn watch(changed: impl Fn(serde_json::Value) + Send + 'static) {
         std::thread::spawn(move || {
             let mut keys = Vec::new();
-            for name in [DWM, PERSONALIZE, HIGH_CONTRAST] {
-                let (name, mut key) = (wide(name), 0isize);
-                let opened = unsafe {
-                    RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, KEY_NOTIFY, &mut key)
-                };
-                if opened == 0 {
-                    keys.push(key);
-                }
+            let mut events = Vec::new();
+            watch_keys(&mut keys, &mut events, changed);
+            // Only reached when watching failed: the keys and events go back.
+            for event in events.into_iter().filter(|&e| e != 0) {
+                // SAFETY: each event is a live handle from CreateEventW, closed once here.
+                unsafe { CloseHandle(event) };
             }
-            if keys.is_empty() {
-                crate::applog::warn("chrome color: its registry keys cannot be watched");
-                return;
-            }
-            let events: Vec<isize> = keys
-                .iter()
-                .map(|_| unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) })
-                .collect();
-            if events.contains(&0) {
-                return;
-            }
-            let arm = |i: usize| unsafe {
-                RegNotifyChangeKeyValue(keys[i], 0, REG_NOTIFY_CHANGE_LAST_SET, events[i], 1) == 0
-            };
-            if !(0..keys.len()).all(arm) {
-                return;
-            }
-            let count = keys.len() as u32;
-            let mut last = state();
-            loop {
-                let i = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
-                if i >= WAIT_OBJECT_0 + count {
-                    return;
-                }
-                // A theme change writes several values: they are read once it has written them.
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                if !arm(i as usize) {
-                    return;
-                }
-                let now = state();
-                if now != last {
-                    last = now.clone();
-                    changed(now);
-                }
+            for key in keys {
+                // SAFETY: each key is a live handle from RegOpenKeyExW, closed once here.
+                unsafe { RegCloseKey(key) };
             }
         });
+    }
+
+    /// The loop of `watch`, filling `keys` and `events` for it to close if it returns.
+    fn watch_keys(
+        keys: &mut Vec<isize>,
+        events: &mut Vec<isize>,
+        changed: impl Fn(serde_json::Value),
+    ) {
+        for name in [DWM, PERSONALIZE, HIGH_CONTRAST] {
+            let (name, mut key) = (wide(name), 0isize);
+            // SAFETY: `name` is a NUL-terminated UTF-16 string and `key` a valid out pointer.
+            let opened =
+                unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, KEY_NOTIFY, &mut key) };
+            if opened == 0 {
+                keys.push(key);
+            }
+        }
+        if keys.is_empty() {
+            crate::applog::warn("chrome color: its registry keys cannot be watched");
+            return;
+        }
+        // SAFETY: null attributes and name are allowed: an unnamed auto-reset event.
+        events.extend(
+            keys.iter()
+                .map(|_| unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) }),
+        );
+        if events.contains(&0) {
+            crate::applog::warn("chrome color: its change events cannot be made");
+            return;
+        }
+        // SAFETY: keys[i] and events[i] are live handles, open for the whole loop.
+        let arm = |i: usize| unsafe {
+            RegNotifyChangeKeyValue(keys[i], 0, REG_NOTIFY_CHANGE_LAST_SET, events[i], 1) == 0
+        };
+        if !(0..keys.len()).all(arm) {
+            crate::applog::warn("chrome color: its registry keys cannot be watched");
+            return;
+        }
+        let count = keys.len() as u32;
+        let mut last = state();
+        loop {
+            // SAFETY: `events` holds `count` live event handles.
+            let i = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
+            if i >= WAIT_OBJECT_0 + count {
+                crate::applog::warn("chrome color: waiting on its registry keys failed");
+                return;
+            }
+            // A theme change writes several values: they are read once it has written them.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !arm(i as usize) {
+                crate::applog::warn("chrome color: its registry keys cannot be watched again");
+                return;
+            }
+            let now = state();
+            if now != last {
+                last = now.clone();
+                changed(now);
+            }
+        }
     }
 }
 
@@ -439,6 +469,8 @@ fn mac_color(window: &tauri::WebviewWindow) -> Rgb {
     };
     let ns_window = ns_window as *mut AnyObject;
     let read = || -> Option<Rgb> {
+        // SAFETY: main thread (the caller's); NSColor and NSColorSpace have these class methods and
+        // NSColor these instance methods; each result is checked for null.
         unsafe {
             let color: *mut AnyObject = msg_send![class!(NSColor), windowBackgroundColor];
             let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
@@ -455,10 +487,13 @@ fn mac_color(window: &tauri::WebviewWindow) -> Rgb {
             Some(Rgb::from_unit(r, g, b))
         }
     };
+    // SAFETY: main thread; `ns_window` is the window's live NSWindow, which has
+    // `effectiveAppearance`.
     let appearance: *mut AnyObject = unsafe { msg_send![ns_window, effectiveAppearance] };
     let in_appearance: Bool = if appearance.is_null() {
         Bool::NO
     } else {
+        // SAFETY: `appearance` is non-null and live; every NSObject answers `respondsToSelector:`.
         unsafe {
             msg_send![appearance, respondsToSelector: sel!(performAsCurrentDrawingAppearance:)]
         }
@@ -470,6 +505,7 @@ fn mac_color(window: &tauri::WebviewWindow) -> Rgb {
     let out = Rc::new(Cell::new(None));
     let into = out.clone();
     let block = block2::RcBlock::new(move || into.set(read()));
+    // SAFETY: `appearance` answers the selector (checked above); the block lives through the call.
     unsafe {
         let _: () = msg_send![appearance, performAsCurrentDrawingAppearance: &*block];
     }
@@ -669,6 +705,7 @@ pub mod linux {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         let read = header_bar_color(&settings, &window);
         // Destroyed whatever the read did: an unshown toplevel stays in GTK's list until it is.
+        // SAFETY: the window is this function's own, unshown, and not used after.
         unsafe { window.destroy() };
         read
     }
@@ -739,10 +776,10 @@ pub mod linux {
     fn gtk_window_bg() -> Option<Rgb> {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         let color = window.style_context().lookup_color("theme_bg_color");
+        // SAFETY: the window is this function's own, unshown, and not used after.
         unsafe { window.destroy() };
         let c = color?;
-        let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        Some(Rgb(level(c.red()), level(c.green()), level(c.blue())))
+        Some(Rgb::from_unit(c.red(), c.green(), c.blue()))
     }
 
     /// For a theme that gives none: GTK 3 Adwaita's light title bar.
@@ -890,6 +927,8 @@ fn mac_radius() -> f64 {
             | NSWindowStyleMask::Miniaturizable
             | NSWindowStyleMask::Resizable;
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+        // SAFETY: main thread (`mtm`); a freshly allocated NSWindow with a valid rect, style and
+        // backing.
         let window: Retained<NSWindow> = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
@@ -899,10 +938,13 @@ fn mac_radius() -> f64 {
                 true,
             )
         };
+        // SAFETY: `window` is live; ownership stays with the Retained (never closed).
         unsafe { window.setReleasedWhenClosed(false) };
         let object: &AnyObject = &window;
+        // SAFETY: `object` is a live NSWindow; every NSObject answers `respondsToSelector:`.
         let responds: bool = unsafe { msg_send![object, respondsToSelector: sel!(_cornerRadius)] };
         let read: f64 = if responds {
+            // SAFETY: `_cornerRadius` exists (checked above) and returns a CGFloat.
             unsafe { msg_send![object, _cornerRadius] }
         } else {
             0.0
@@ -952,6 +994,8 @@ pub fn round_corners(window: &tauri::Window, rounded: bool) {
     };
     let ns_window = ns_window as *mut AnyObject;
     let radius = if rounded { mac_radius() } else { 0.0 };
+    // SAFETY: main thread; `ns_window` is the window's live NSWindow; the view and layer are
+    // checked for null and the selectors are NSView's, CALayer's and NSWindow's.
     unsafe {
         let view: *mut AnyObject = msg_send![ns_window, contentView];
         if view.is_null() {
@@ -981,12 +1025,15 @@ pub fn round_corners(window: &tauri::Window, rounded: bool) {
 pub fn refresh_shadow(window: &tauri::Window) {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+    // SAFETY: main thread; CATransaction has the class method `flush`.
     unsafe {
         let _: () = msg_send![class!(CATransaction), flush];
     }
     let later = window.clone();
     let _ = window.run_on_main_thread(move || {
         if let Ok(ns_window) = later.ns_window() {
+            // SAFETY: main thread; `ns_window` is the live window's NSWindow, which has
+            // `invalidateShadow`.
             let _: () = unsafe { msg_send![ns_window as *mut AnyObject, invalidateShadow] };
         }
     });
@@ -1064,7 +1111,10 @@ mod tests {
             windows_11: true,
             ..WindowsValues::default()
         };
-        assert_eq!(windows_colors(&values(Mode::Light)).active, WINDOWS_11_LIGHT);
+        assert_eq!(
+            windows_colors(&values(Mode::Light)).active,
+            WINDOWS_11_LIGHT
+        );
         assert_eq!(windows_colors(&values(Mode::Dark)).active, WINDOWS_DARK);
     }
 

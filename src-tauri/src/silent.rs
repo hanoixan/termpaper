@@ -102,6 +102,9 @@ mod unix {
     /// As `system()`: Ctrl+C and Ctrl+\ are the command's (it has them as it would have them
     /// alone); this run, ignoring them, waits for its exit code.
     pub fn ignore_interrupts_while_it_runs(cmd: &mut Command) {
+        // SAFETY: setting a signal's disposition to SIG_IGN or SIG_DFL installs no handler code; the
+        // pre_exec closure runs in the forked child and calls only signal(), which is
+        // async-signal-safe, and allocates nothing.
         unsafe {
             libc::signal(libc::SIGINT, libc::SIG_IGN);
             libc::signal(libc::SIGQUIT, libc::SIG_IGN);
@@ -137,6 +140,8 @@ mod windows {
     /// Whether this run now shares a console with its caller: its own (a debug build's, a console
     /// program's), else its caller's, taken. The handles the caller gave (redirected) are kept.
     pub fn take_callers_console() -> bool {
+        // SAFETY (the console calls below): plain Win32 calls with no pointers; the handles set back
+        // are the ones GetStdHandle answered, checked usable.
         if unsafe { GetConsoleWindow() } != 0 {
             return true;
         }
@@ -156,6 +161,7 @@ mod windows {
     }
 
     pub fn ignore_ctrl_c() {
+        // SAFETY: a null handler with TRUE makes this process ignore Ctrl+C; no pointer is passed.
         unsafe { SetConsoleCtrlHandler(0, 1) };
     }
 }

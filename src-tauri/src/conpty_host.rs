@@ -1,8 +1,8 @@
 //! Which console host a pane's pty runs under, for the log.
 //!
 //! Termpaper ships Microsoft's ConPTY (`conpty.dll` + `OpenConsole.exe`, see
-//! `src-tauri/conpty/README.md`) next to the exe. portable-pty prefers that
-//! `conpty.dll` to the kernel32 functions, and `conpty.dll` starts
+//! `src-tauri/conpty/README.md`) next to the exe. conpty.rs loads a copy of that
+//! `conpty.dll` in place of the kernel32 functions, and `conpty.dll` starts
 //! `OpenConsole.exe` from its own folder. Either file missing means a silent
 //! fallback to the inbox ConPTY, whose host is `conhost.exe` and which
 //! repaints on resize and reorders OSC sequences; logging the host makes that
@@ -166,13 +166,13 @@ mod sys {
         fn SetDllDirectoryW(path: *const u16) -> i32;
     }
 
-    /// Takes the current directory out of the DLL search order. portable-pty
-    /// loads `conpty.dll` by bare name: if the bundled one is missing, the
-    /// search must not reach whatever directory Termpaper was started in.
-    /// Call before any pty is created.
+    /// Takes the current directory out of the DLL search order: a DLL loaded by
+    /// bare name (by this process or a library it uses) must not come from
+    /// whatever directory Termpaper was started in. Call before any pty is created.
     pub fn harden_dll_search() -> Result<(), super::DllSearchError> {
         let empty: [u16; 1] = [0];
         // An empty string (not null, which restores the default) removes it.
+        // SAFETY: a NUL-terminated wide string alive for the call.
         if unsafe { SetDllDirectoryW(empty.as_ptr()) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -185,6 +185,8 @@ mod sys {
     }
 
     fn image_path(pid: u32) -> Option<PathBuf> {
+        // SAFETY: the process handle is checked and closed once; `buf` holds `size` u16s, and the
+        // call writes at most that many, setting `size` to the length.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if process == 0 {
@@ -201,34 +203,22 @@ mod sys {
     /// Console hosts whose parent is this process.
     pub fn child_hosts() -> Vec<HostProcess> {
         let me = std::process::id();
-        let mut hosts = Vec::new();
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return hosts;
-            }
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
-            while more {
-                let name = wide_to_string(&entry.szExeFile);
-                if entry.th32ParentProcessID == me && super::is_console_host(&name) {
-                    hosts.push(HostProcess {
-                        pid: entry.th32ProcessID,
-                        path: image_path(entry.th32ProcessID),
-                        name,
-                    });
-                }
-                more = Process32NextW(snapshot, &mut entry) != 0;
-            }
-            CloseHandle(snapshot);
-        }
-        hosts
+        processes()
+            .into_iter()
+            .filter(|(_, parent, name)| *parent == me && super::is_console_host(name))
+            .map(|(pid, _, name)| HostProcess {
+                pid,
+                path: image_path(pid),
+                name,
+            })
+            .collect()
     }
 
     /// Every process now: its pid, its parent's and its image's name.
     pub fn processes() -> Vec<(u32, u32, String)> {
         let mut all = Vec::new();
+        // SAFETY: the snapshot handle is checked and closed once; `entry` is a zeroed C struct with
+        // its size set, as Process32FirstW and Process32NextW require.
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snapshot == INVALID_HANDLE_VALUE {
@@ -256,6 +246,8 @@ mod sys {
             .encode_wide()
             .chain([0])
             .collect();
+        // SAFETY: `name` is NUL-terminated; GetModuleHandleW takes no reference, and `buf` holds as many
+        // u16s as the call is told.
         unsafe {
             let module = GetModuleHandleW(name.as_ptr());
             if module == 0 {

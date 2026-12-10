@@ -814,7 +814,9 @@ fn system_open(target: &str) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let file = HSTRING::from(target);
     // ShellExecute's own advice: COM initialized on the calling thread, single-threaded, no OLE1 DDE.
+    // SAFETY: balanced by CoUninitialize below when it succeeds.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    // SAFETY: every string argument is a live HSTRING or a static/null PCWSTR.
     let done = unsafe {
         ShellExecuteW(
             None,
@@ -826,6 +828,7 @@ fn system_open(target: &str) -> Result<(), String> {
         )
     };
     if com.is_ok() {
+        // SAFETY: pairs with the successful CoInitializeEx above on this thread.
         unsafe { CoUninitialize() };
     }
     // Above 32 is success; at or below, an error code.

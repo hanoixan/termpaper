@@ -301,13 +301,12 @@ impl Limiter {
         let mut lines = Vec::new();
         let key = (window, source);
         if !self.sources.contains_key(&key) && self.sources.len() >= MAX_KEYS {
-            if let Some(oldest) = self
+            let oldest = self
                 .sources
                 .iter()
                 .min_by_key(|(_, s)| s.used)
-                .map(|(k, _)| k.clone())
-            {
-                let mut gone = self.sources.remove(&oldest).expect("a key just found");
+                .map(|(k, _)| k.clone());
+            if let Some((oldest, mut gone)) = oldest.and_then(|k| self.sources.remove_entry(&k)) {
                 lines.extend(gone.pending(&format!("frontend [{}] {}:", oldest.0, oldest.1)));
             }
         }

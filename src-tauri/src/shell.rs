@@ -110,7 +110,7 @@ fn report(problems: &[String]) {
         crate::applog::warn(&format!("shells: {problem}"));
     }
     if problems.is_empty() {
-        crate::applog::warn("shells: the shells files have no problems now");
+        crate::applog::info("shells: the shells files have no problems now");
     }
     *last = problems.to_vec();
 }
@@ -215,6 +215,10 @@ fn locate(command: &str) -> Option<String> {
 pub fn icon_data_url(path: &Path) -> Option<String> {
     use base64::Engine as _;
     let kind = shell_config::icon_type(path)?;
+    // The size checked before the read, so a file grown huge since it was checked is not read whole.
+    if std::fs::metadata(path).ok()?.len() > shell_config::ICON_MAX_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     if bytes.len() as u64 > shell_config::ICON_MAX_BYTES {
         return None;

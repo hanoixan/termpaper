@@ -39,6 +39,10 @@ mod win {
     };
     use windows::core::{Interface, BOOL};
 
+    // SAFETY (every unsafe block in this module): WebView2's COM methods, called on the window's
+    // main thread (where `with_webview` runs) on interfaces the webview2-com bindings keep alive,
+    // with out-parameters that are locals.
+
     pub fn settings(
         webview: &tauri::webview::PlatformWebview,
     ) -> windows::core::Result<ICoreWebView2Settings> {
@@ -250,7 +254,7 @@ pub fn on_permission_request(
         let first = count_refusal(
             &mut REFUSED_PERMISSIONS
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()),
+                .unwrap_or_else(crate::applog::recovered),
             webview.label(),
             &kind.to_string(),
         );
@@ -269,7 +273,7 @@ pub fn on_permission_request(
 pub fn refused_permissions() -> serde_json::Value {
     let refused = REFUSED_PERMISSIONS
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(crate::applog::recovered);
     serde_json::Value::Array(
         refused
             .iter()
@@ -291,7 +295,10 @@ fn refuse_new_windows(webview: &tauri::Webview) {
     {
         use webview2_com::NewWindowRequestedEventHandler;
         let label = webview.label().to_string();
-        let _ = webview.with_webview(move |platform| {
+        let label_err = label.clone();
+        // SAFETY (the blocks below): WebView2's COM methods on the main thread, where `with_webview`
+        // and the handler run; the handler is kept by the webview it is added to.
+        let sent = webview.with_webview(move |platform| {
             let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
                 let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
@@ -309,6 +316,11 @@ fn refuse_new_windows(webview: &tauri::Webview) {
                 crate::applog::error(&format!("new windows are not refused: {e}"));
             }
         });
+        if let Err(e) = sent {
+            crate::applog::error(&format!(
+                "window {label_err}: new windows are not refused: {e}"
+            ));
+        }
     }
     #[cfg(not(windows))]
     let _ = webview;
@@ -323,7 +335,10 @@ fn refuse_script_dialogs(webview: &tauri::Webview) {
     {
         use webview2_com::ScriptDialogOpeningEventHandler;
         let label = webview.label().to_string();
-        let _ = webview.with_webview(move |platform| {
+        let label_err = label.clone();
+        // SAFETY (the blocks below): WebView2's COM methods on the main thread, where `with_webview`
+        // and the handler run; the handler is kept by the webview it is added to.
+        let sent = webview.with_webview(move |platform| {
             let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
                 let logged = std::sync::atomic::AtomicBool::new(false);
                 let handler = ScriptDialogOpeningEventHandler::create(Box::new(move |_, _| {
@@ -341,6 +356,11 @@ fn refuse_script_dialogs(webview: &tauri::Webview) {
                 crate::applog::error(&format!("script dialogs are not watched: {e}"));
             }
         });
+        if let Err(e) = sent {
+            crate::applog::error(&format!(
+                "window {label_err}: script dialogs are not watched: {e}"
+            ));
+        }
     }
     #[cfg(not(windows))]
     let _ = webview;
@@ -352,7 +372,11 @@ fn keep_frames(webview: &tauri::Webview) {
     {
         use webview2_com::NavigationStartingEventHandler;
         let label = webview.label().to_string();
-        let _ = webview.with_webview(move |platform| {
+        let label_err = label.clone();
+        // SAFETY (the blocks below): WebView2's COM methods on the main thread, where `with_webview`
+        // and the handler run; the handler is kept by the webview it is added to, and `uri` is taken
+        // (and freed) by `take_pwstr`.
+        let sent = webview.with_webview(move |platform| {
             let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
                 let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
@@ -376,6 +400,11 @@ fn keep_frames(webview: &tauri::Webview) {
                 crate::applog::error(&format!("frames are not kept to their pages: {e}"));
             }
         });
+        if let Err(e) = sent {
+            crate::applog::error(&format!(
+                "window {label_err}: frames are not kept to their pages: {e}"
+            ));
+        }
     }
     #[cfg(not(windows))]
     let _ = webview;
@@ -386,7 +415,8 @@ pub fn apply(webview: &tauri::Webview) {
     #[cfg(windows)]
     {
         let label = webview.label().to_string();
-        let _ = webview.with_webview(move |platform| {
+        let label_err = label.clone();
+        let sent = webview.with_webview(move |platform| {
             // The user's own copy and paste keys in this window, for a program's page that asks (clipboard.rs).
             crate::clipboard::watch_keys(&platform, label.clone());
             let result = win::settings(&platform).and_then(|s| {
@@ -409,6 +439,11 @@ pub fn apply(webview: &tauri::Webview) {
                 )),
             }
         });
+        if let Err(e) = sent {
+            crate::applog::error(&format!(
+                "window {label_err}: the engine's settings were not set: {e}"
+            ));
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -457,6 +492,8 @@ mod mac {
         if wk.is_null() {
             return;
         }
+        // SAFETY: `wk` is the window's live WKWebView (wry's), messaged on the main thread; each
+        // private selector is sent only where the object says it responds to it.
         unsafe {
             let config: Option<Retained<AnyObject>> = msg_send![&*wk, configuration];
             let Some(config) = config else { return };
@@ -500,6 +537,8 @@ pub mod linux {
     /// Takes UNBOUND_CTRL_KEYS out of GtkTextView's class bindings, once (the GTK main thread's).
     fn unbind_keys() {
         static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: GTK's own C calls on the main thread; the class is referenced, never released, so the
+        // binding set it owns stays valid.
         ONCE.call_once(|| unsafe {
             // Referenced for good: the class's bindings are made in its class_init, so it must have run.
             let class =
@@ -564,6 +603,7 @@ pub mod linux {
             ));
         }
         MADE.fetch_add(1, Ordering::SeqCst);
+        // SAFETY: a live GObject; `freed` takes no data and touches only atomics and the log.
         unsafe {
             gtk::glib::gobject_ffi::g_object_weak_ref(
                 webview.as_ptr().cast(),
@@ -584,6 +624,7 @@ pub mod linux {
         use gtk::prelude::WidgetExt;
         webview.connect_destroy(|view| {
             if let Some(manager) = view.user_content_manager() {
+                // SAFETY: a live GObject, held by `manager` for the call.
                 unsafe {
                     gtk::glib::gobject_ffi::g_signal_handlers_destroy(manager.as_ptr().cast())
                 };
@@ -637,6 +678,7 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, We
                 );
                 map
             });
+            // The reader may have given up (NoAnswer); nothing then waits for this.
             let _ = tx.send(read.map_err(|e| WebviewError::Platform(e.to_string())));
         })?;
         let map = tauri::async_runtime::spawn_blocking(move || {

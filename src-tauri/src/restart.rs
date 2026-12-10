@@ -110,7 +110,11 @@ pub fn collect(offers: &TearOffs, sessions: &SessionManager) -> HandOver {
                 hand.sessions.push(moved);
             }
         }
-        hand.windows.push(ParkedWindow { window_id, payload, sessions: ids });
+        hand.windows.push(ParkedWindow {
+            window_id,
+            payload,
+            sessions: ids,
+        });
     }
     crate::applog::info(&format!(
         "restart: handing on {} window(s), {} session(s)",
@@ -178,7 +182,20 @@ pub fn rebuild(
     let mut made = 0;
     let mut live = std::collections::HashSet::new();
     for moved in &hand.sessions {
-        let held = b64().decode(&moved.held).unwrap_or_default();
+        if live.contains(&moved.id) {
+            crate::applog::warn(&format!(
+                "restart: session {} handed on twice: once taken",
+                moved.id
+            ));
+            continue;
+        }
+        let held = b64().decode(&moved.held).unwrap_or_else(|e| {
+            crate::applog::warn(&format!(
+                "restart: session {}'s held output unread: {e}",
+                moved.id
+            ));
+            Vec::new()
+        });
         let owner = Owner::new("");
         owner.hold();
         if !held.is_empty() {
@@ -195,15 +212,30 @@ pub fn rebuild(
             }
             None => {
                 // Its shell ended on the way (or cannot be taken): its page shows its output and exit.
-                owner.push_held(crate::session::Out::Exit(if moved.exited { moved.code } else { None }));
+                owner.push_held(crate::session::Out::Exit(if moved.exited {
+                    moved.code
+                } else {
+                    None
+                }));
                 sessions.insert_ended(moved.id.clone(), owner);
                 live.insert(moved.id.clone());
             }
         }
     }
     for window in hand.windows {
-        let ids: Vec<String> = window.sessions.into_iter().filter(|id| live.contains(id)).collect();
-        tear_off::park_window(offers, sessions, &window.window_id, window.payload, ids, tear_off::PARKED_WAIT);
+        let ids: Vec<String> = window
+            .sessions
+            .into_iter()
+            .filter(|id| live.contains(id))
+            .collect();
+        tear_off::park_window(
+            offers,
+            sessions,
+            &window.window_id,
+            window.payload,
+            ids,
+            tear_off::PARKED_WAIT,
+        );
     }
     crate::applog::info(&format!("restart: took on {made} running session(s)"));
     made
@@ -264,6 +296,8 @@ pub mod exec {
         }
         for moved in &hand.sessions {
             if let Some(fd) = moved.handles.as_ref().and_then(|h| h.fd) {
+                // SAFETY: fcntl on a raw descriptor reads and sets its flags only; a descriptor that
+                // is not open makes F_GETFD fail, and nothing is set then.
                 unsafe {
                     let flags = libc::fcntl(fd, libc::F_GETFD);
                     if flags >= 0 {
@@ -291,7 +325,12 @@ pub mod exec {
                 None => command.env_remove(name),
             };
         }
-        command.exec()
+        let failed = command.exec();
+        // Still here: no image will read the hand-over, which holds the sessions' numbers.
+        if let Err(e) = std::fs::remove_file(&path) {
+            crate::applog::warn(&format!("restart: {} stays: {e}", path.display()));
+        }
+        failed
     }
 
     /// What the run before this one (the same process) handed on, if it did: its file read and removed.
@@ -299,18 +338,41 @@ pub mod exec {
         let path = PathBuf::from(std::env::var_os(RESUME_ENV)?);
         std::env::remove_var(RESUME_ENV);
         let text = std::fs::read_to_string(&path);
-        let _ = std::fs::remove_file(&path);
-        let hand: HandOver = match text.map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::applog::warn(&format!("restart: the hand-over file stays: {e}"));
+            }
+        }
+        let hand: HandOver = match text
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+        {
             Ok(h) => h,
             Err(e) => {
                 crate::applog::warn(&format!("restart: the hand-over could not be read: {e}"));
                 return None;
             }
         };
+        let mut hand = hand;
+        // A descriptor named twice would be owned (and closed) twice: only its first session keeps it.
+        let mut seen = std::collections::HashSet::new();
+        for moved in &mut hand.sessions {
+            if let Some(h) = moved.handles.as_mut() {
+                if h.fd.is_some_and(|fd| !seen.insert(fd)) {
+                    crate::applog::warn(&format!(
+                        "restart: session {}'s fd named twice: dropped",
+                        moved.id
+                    ));
+                    h.fd = None;
+                }
+            }
+        }
         // The masters are this process's; close-on-exec again, so the shells this run starts do not
         // inherit them.
         for moved in &hand.sessions {
             if let Some(fd) = moved.handles.as_ref().and_then(|h| h.fd) {
+                // SAFETY: fcntl on a raw descriptor reads and sets its flags only; a descriptor that
+                // is not open makes F_GETFD fail, and nothing is set then.
                 unsafe {
                     let flags = libc::fcntl(fd, libc::F_GETFD);
                     if flags >= 0 {
@@ -327,16 +389,36 @@ pub mod exec {
         let handles = moved.handles.as_ref()?;
         let (fd, pid) = (handles.fd?, handles.pid?);
         // The shell must still be this process's child (an exec keeps it so).
+        // SAFETY: signal 0 only checks that `pid` exists; nothing is sent.
         let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
         if !alive {
             return None;
         }
-        let master = FdMaster(unsafe { OwnedFd::from_raw_fd(fd) }, std::sync::Mutex::new(PtySize {
-            rows: moved.rows,
-            cols: moved.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        }));
+        // The fd comes from a file on disk: adopt it only if it is open and a terminal, never one of
+        // the standard three, so a stale or edited hand-over cannot make this run own (and later close)
+        // a descriptor something else holds.
+        // SAFETY: fcntl and isatty only query the descriptor; an invalid one returns an error.
+        let usable = fd > 2
+            && unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0
+            && unsafe { libc::isatty(fd) } == 1;
+        if !usable {
+            crate::applog::warn(&format!(
+                "restart: fd {fd} in the hand-over is not an open pty: dropped"
+            ));
+            return None;
+        }
+        let master = FdMaster(
+            // SAFETY: `fd` is open and a terminal (checked above), and is the pty master the run before
+            // this one cleared close-on-exec on for this session alone; nothing else in this process
+            // owns it, so the OwnedFd is its only owner.
+            unsafe { OwnedFd::from_raw_fd(fd) },
+            std::sync::Mutex::new(PtySize {
+                rows: moved.rows,
+                cols: moved.cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            }),
+        );
         let reader = master.try_clone_reader().ok()?;
         let writer = master.take_writer().ok()?;
         let child = PidChild(pid);
@@ -366,8 +448,12 @@ pub mod exec {
                 ws_xpixel: size.pixel_width,
                 ws_ypixel: size.pixel_height,
             };
+            // SAFETY: TIOCSWINSZ reads one winsize, and `ws` is a live one; the fd is this master's own.
             if unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCSWINSZ as _, &ws) } != 0 {
-                anyhow::bail!("resizing the pty failed: {}", std::io::Error::last_os_error());
+                anyhow::bail!(
+                    "resizing the pty failed: {}",
+                    std::io::Error::last_os_error()
+                );
             }
             *self.1.lock().unwrap_or_else(crate::applog::recovered) = size;
             Ok(())
@@ -386,6 +472,7 @@ pub mod exec {
         }
 
         fn process_group_leader(&self) -> Option<libc::pid_t> {
+            // SAFETY: a query on this master's own open fd.
             let pgid = unsafe { libc::tcgetpgrp(self.0.as_raw_fd()) };
             (pgid > 0).then_some(pgid)
         }
@@ -413,7 +500,10 @@ pub mod exec {
 
     impl ChildKiller for PidChild {
         fn kill(&mut self) -> std::io::Result<()> {
-            unsafe { libc::kill(self.0 as libc::pid_t, libc::SIGHUP) };
+            // SAFETY: sends a signal to a pid; no memory is involved.
+            if unsafe { libc::kill(self.0 as libc::pid_t, libc::SIGHUP) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         }
 
@@ -425,6 +515,7 @@ pub mod exec {
     impl Child for PidChild {
         fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
             let mut raw = 0;
+            // SAFETY: `raw` is a live c_int for the status.
             match unsafe { libc::waitpid(self.0 as libc::pid_t, &mut raw, libc::WNOHANG) } {
                 0 => Ok(None),
                 -1 => Err(std::io::Error::last_os_error()),
@@ -435,6 +526,7 @@ pub mod exec {
         fn wait(&mut self) -> std::io::Result<ExitStatus> {
             let mut raw = 0;
             loop {
+                // SAFETY: `raw` is a live c_int for the status.
                 let r = unsafe { libc::waitpid(self.0 as libc::pid_t, &mut raw, 0) };
                 if r >= 0 {
                     return Ok(status_of(raw));
@@ -459,13 +551,21 @@ mod tests {
     #[test]
     fn a_hand_over_round_trips() {
         let hand = HandOver {
-            windows: vec![ParkedWindow { window_id: "w1".into(), payload: "{}".into(), sessions: vec!["s1".into()] }],
+            windows: vec![ParkedWindow {
+                window_id: "w1".into(),
+                payload: "{}".into(),
+                sessions: vec!["s1".into()],
+            }],
             sessions: vec![MovedSession {
                 id: "s1".into(),
                 held: b64().encode(b"held"),
                 cols: 80,
                 rows: 24,
-                handles: Some(Handles { fd: Some(7), pid: Some(42), ..Handles::default() }),
+                handles: Some(Handles {
+                    fd: Some(7),
+                    pid: Some(42),
+                    ..Handles::default()
+                }),
                 ..MovedSession::default()
             }],
             relaunch: None,
@@ -478,7 +578,12 @@ mod tests {
     #[test]
     fn held_output_and_exit_are_handed_on_in_order() {
         use crate::session::Out;
-        let (held, exited, code) = held_parts(vec![Out::Data(b"ab".to_vec()), Out::Checkpoint, Out::Data(b"c".to_vec()), Out::Exit(Some(3))]);
+        let (held, exited, code) = held_parts(vec![
+            Out::Data(b"ab".to_vec()),
+            Out::Checkpoint,
+            Out::Data(b"c".to_vec()),
+            Out::Exit(Some(3)),
+        ]);
         assert_eq!(b64().decode(held).unwrap(), b"abc");
         assert!(exited);
         assert_eq!(code, Some(3));
@@ -491,7 +596,9 @@ mod tests {
     fn a_handed_over_shell_runs_on_and_its_output_comes_once() {
         use crate::session::{Emit, Out};
         use std::sync::{Arc, Mutex};
-        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let cmd = crate::pty::test_commands::either(
             "ping -n 3 127.0.0.1 >nul & echo late-marker & ping -n 30 127.0.0.1 >nul",
             "sleep 2; echo late-marker; sleep 30",
@@ -511,7 +618,8 @@ mod tests {
             })
         };
         let (before, after): (Got, Got) = Default::default();
-        old.start("a", |d| vec![Out::Data(d.to_vec())], collect(&before), 1).unwrap();
+        old.start("a", |d| vec![Out::Data(d.to_vec())], collect(&before), 1)
+            .unwrap();
         // ConPTY's first question answered, as the window does (conpty_hello.rs).
         let answer = |m: &SessionManager, got: &Got, answered: &mut bool| {
             if !*answered && String::from_utf8_lossy(&got.lock().unwrap()).contains("[6n") {
@@ -526,13 +634,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         old.release("a", None, Duration::from_secs(60)).unwrap();
-        let moved = old.take_moving("a", Duration::from_secs(5)).expect("taken out");
+        let moved = old
+            .take_moving("a", Duration::from_secs(5))
+            .expect("taken out");
         assert!(moved.handles.is_some(), "its handles go with it");
         assert!(old.owner("a").is_none(), "the old run has it no more");
 
         let (new, offers) = (SessionManager::new(), TearOffs::default());
         let hand = HandOver {
-            windows: vec![ParkedWindow { window_id: "w1".into(), payload: "P".into(), sessions: vec!["a".into()] }],
+            windows: vec![ParkedWindow {
+                window_id: "w1".into(),
+                payload: "P".into(),
+                sessions: vec!["a".into()],
+            }],
             sessions: vec![moved],
             relaunch: None,
         };
@@ -541,8 +655,10 @@ mod tests {
         #[cfg(unix)]
         let made = rebuild(hand, &new, &offers, exec::make_session);
         assert_eq!(made, 1);
-        tear_off::claim_tab(&offers, &new, &tear_off::parked_token("w1"), "w2").expect("parked again");
-        new.start("a", |d| vec![Out::Data(d.to_vec())], collect(&after), 1).unwrap();
+        tear_off::claim_tab(&offers, &new, &tear_off::parked_token("w1"), "w2")
+            .expect("parked again");
+        new.start("a", |d| vec![Out::Data(d.to_vec())], collect(&after), 1)
+            .unwrap();
         new.flush("a", "w2", collect(&after), 2).unwrap();
         let both = || {
             let mut all = before.lock().unwrap().clone();
@@ -555,7 +671,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         let text = both();
-        assert_eq!(text.matches("late-marker").count(), 1, "the line after the cut, once: {text:?}");
+        assert_eq!(
+            text.matches("late-marker").count(),
+            1,
+            "the line after the cut, once: {text:?}"
+        );
         assert!(
             String::from_utf8_lossy(&after.lock().unwrap()).contains("late-marker"),
             "printed after the cut, it reached the session made again"
@@ -569,7 +689,11 @@ mod tests {
     fn a_rebuilt_window_is_parked_again_with_its_sessions() {
         let (sessions, offers) = (SessionManager::new(), TearOffs::default());
         let hand = HandOver {
-            windows: vec![ParkedWindow { window_id: "w1".into(), payload: "P".into(), sessions: vec!["gone".into()] }],
+            windows: vec![ParkedWindow {
+                window_id: "w1".into(),
+                payload: "P".into(),
+                sessions: vec!["gone".into()],
+            }],
             sessions: vec![MovedSession {
                 id: "gone".into(),
                 held: b64().encode(b"last words"),
@@ -582,16 +706,22 @@ mod tests {
             relaunch: None,
         };
         assert_eq!(rebuild(hand, &sessions, &offers, |_| None), 0);
-        let claimed = tear_off::claim_tab(&offers, &sessions, &tear_off::parked_token("w1"), "main");
+        let claimed =
+            tear_off::claim_tab(&offers, &sessions, &tear_off::parked_token("w1"), "main");
         assert_eq!(claimed, Some(("P".to_string(), vec!["gone".to_string()])));
-        let owner = sessions.owner("gone").expect("its exit is kept for its page");
+        let owner = sessions
+            .owner("gone")
+            .expect("its exit is kept for its page");
         let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let to = got.clone();
         owner.attach(std::sync::Arc::new(move |o| to.lock().unwrap().push(o)), 1);
         owner.flush();
         assert_eq!(
             *got.lock().unwrap(),
-            vec![crate::session::Out::Data(b"last words".to_vec()), crate::session::Out::Exit(Some(0))]
+            vec![
+                crate::session::Out::Data(b"last words".to_vec()),
+                crate::session::Out::Exit(Some(0))
+            ]
         );
     }
 }

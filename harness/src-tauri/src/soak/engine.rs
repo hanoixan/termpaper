@@ -70,12 +70,14 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 fn hear_interrupts() {
     extern "C" fn heard(signal: libc::c_int) {
         if INTERRUPTED.swap(true, Ordering::SeqCst) {
+            // SAFETY: signal and raise are async-signal-safe.
             unsafe {
                 libc::signal(signal, libc::SIG_DFL);
                 libc::raise(signal);
             }
         }
     }
+    // SAFETY: `heard` is an extern "C" handler that only touches an atomic and async-signal-safe calls.
     unsafe {
         libc::signal(libc::SIGINT, heard as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, heard as *const () as libc::sighandler_t);
@@ -88,7 +90,8 @@ fn hear_interrupts() {}
 /// Why the run ends.
 #[derive(Clone, Debug)]
 struct Stop {
-    /// finished, stopped, crashed, hung or failed (RunInfo's state).
+    /// finished, stopped, crashed, hung, failed or focused (RunInfo's state; focused: macOS, a window of
+    /// the run took the focus).
     state: &'static str,
     reason: String,
     at_min: f64,
@@ -392,9 +395,20 @@ impl Soak {
     pub fn start(self: &Arc<Self>) {
         hear_interrupts();
         let soak = self.clone();
-        let _ = std::thread::Builder::new()
-            .name("soak".into())
-            .spawn(move || soak.run());
+        if !self.spawn("soak", move || soak.run()) {
+            self.end(false);
+        }
+    }
+
+    /// `f` on a thread named `name`; whether it started. A thread that cannot start fails the run.
+    fn spawn(&self, name: &str, f: impl FnOnce() + Send + 'static) -> bool {
+        match std::thread::Builder::new().name(name.into()).spawn(f) {
+            Ok(_) => true,
+            Err(e) => {
+                self.stop("failed", format!("the {name} thread did not start: {e}"));
+                false
+            }
+        }
     }
 
     // --- Stopping ------------------------------------------------------------------------------------
@@ -609,9 +623,7 @@ impl Soak {
                 }),
             );
             let soak = self.clone();
-            let _ = std::thread::Builder::new()
-                .name("soak-front".into())
-                .spawn(move || soak.watch_front());
+            self.spawn("soak-front", move || soak.watch_front());
         }
         let labels = match self.setup() {
             Ok(labels) => labels,
@@ -637,21 +649,19 @@ impl Soak {
         self.set_phase("running");
         for (i, label) in labels.into_iter().enumerate() {
             let soak = self.clone();
-            lock(&self.ctl)
-                .running
-                .insert(self.config.loops[i].id.clone());
-            lock(&self.ctl)
-                .progress
-                .insert(self.config.loops[i].id.clone(), Instant::now());
-            let _ = std::thread::Builder::new()
-                .name(format!("soak-{}", self.config.loops[i].id))
-                .spawn(move || soak.run_loop(i, label));
+            let id = self.config.loops[i].id.clone();
+            {
+                let mut ctl = lock(&self.ctl);
+                ctl.running.insert(id.clone());
+                ctl.progress.insert(id.clone(), Instant::now());
+            }
+            if !self.spawn(&format!("soak-{id}"), move || soak.run_loop(i, label)) {
+                lock(&self.ctl).running.remove(&id);
+            }
         }
         {
             let soak = self.clone();
-            let _ = std::thread::Builder::new()
-                .name("soak-watch".into())
-                .spawn(move || soak.watch());
+            self.spawn("soak-watch", move || soak.watch());
         }
         let every = Duration::from_secs_f64(self.opts.sample_min * 60.0);
         let end = self.started + Duration::from_secs_f64(self.opts.minutes * 60.0);
@@ -1674,7 +1684,6 @@ impl Soak {
         }
     }
 
-    /// Parks the loops (when `quiet`), lets the windows settle, samples, and lets the loops go on.
     /// Every loop's window asked to let go of its engine's caches (`take_sample`); one that cannot is
     /// said once.
     fn trim_memory(&self) {
@@ -1723,6 +1732,8 @@ impl Soak {
         }
     }
 
+    /// Parks the loops (when `quiet`), lets the windows settle, samples, and lets the loops go on; the
+    /// sample, kept in samples.jsonl, or none when there is no Termpaper to sample or the sampler failed.
     fn take_sample(&self, kind: &str, quiet: bool) -> Option<Sample> {
         let pid = if kind == "crash" {
             self.last_pid()?
@@ -1866,12 +1877,16 @@ impl Soak {
             termpaper_heap_mb,
         };
         if let Ok(line) = serde_json::to_string(&s) {
-            let file = std::fs::OpenOptions::new()
+            let written = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(self.dir.join("samples.jsonl"));
-            if let Ok(mut f) = file {
-                let _ = writeln!(f, "{line}");
+                .open(self.dir.join("samples.jsonl"))
+                .and_then(|mut f| writeln!(f, "{line}"));
+            if let Err(e) = written {
+                self.event(
+                    "soak.sample.unsaved",
+                    json!({ "kind": kind, "error": e.to_string() }),
+                );
             }
         }
         let t = s.totals(None);
@@ -2044,7 +2059,7 @@ impl Soak {
         }
     }
 
-    /// macOS: the frontmost app, once a second (lsappinfo, as scripts/repro/sample.py reads it): should
+    /// macOS: the frontmost app, once a second (lsappinfo, as the soak's sampler reads it): should
     /// Termpaper or the harness ever be it, a window of the run has taken the focus, and the run fails.
     #[cfg(target_os = "macos")]
     fn watch_front(&self) {
@@ -2079,6 +2094,7 @@ impl Soak {
                 return;
             }
             let Some(pid) = front() else { continue };
+            // SAFETY: a CoreGraphics query taking and returning plain values.
             let since_input =
                 unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT) };
             let ending = lock(&self.ctl).ending.is_some();
@@ -2325,6 +2341,7 @@ impl Awake {
         #[cfg(windows)]
         {
             // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED, on this thread, which runs the run.
+            // SAFETY: takes and returns plain flags.
             let held = unsafe { SetThreadExecutionState(0x8000_0000 | 0x1 | 0x2) } != 0;
             soak.event(
                 "soak.awake",
@@ -2383,6 +2400,7 @@ impl Drop for Awake {
     fn drop(&mut self) {
         #[cfg(windows)]
         if self.held {
+            // SAFETY: takes and returns plain flags.
             unsafe {
                 SetThreadExecutionState(0x8000_0000);
             }

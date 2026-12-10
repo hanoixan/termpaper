@@ -118,7 +118,7 @@ fn windows() -> &'static Mutex<Windows> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, Windows> {
-    windows().lock().unwrap_or_else(|e| e.into_inner())
+    crate::session::lock(windows())
 }
 
 /// What separates a window's label from a pane's id in a pane's slot.
@@ -791,8 +791,6 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// The runtime every HTML page Termpaper serves is given (see the module's notes); `offline` takes WebRTC
-/// and connecting links out too.
 /// When a page opened, in milliseconds since the epoch: now, or in screen space (`screen`) the time the
 /// first window opened that page (`source`) in this run of Termpaper, so every window's page keeps one
 /// clock from one opening and their parts line up.
@@ -801,10 +799,7 @@ fn opened_at(source: &str, screen: bool, now: u64) -> u64 {
     if !screen {
         return now;
     }
-    let mut first = FIRST
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut first = crate::session::lock(FIRST.get_or_init(Default::default));
     *first.entry(source.to_string()).or_insert(now)
 }
 
@@ -944,6 +939,8 @@ pub async fn background_page_manifest(
     .map_err(|e| e.to_string())?
 }
 
+/// The runtime every HTML page Termpaper serves is given (see the module's notes); `offline` takes WebRTC
+/// and connecting links out too.
 fn runtime(offline: bool, boot: &str) -> String {
     let rtc = if offline {
         format!(
@@ -1699,17 +1696,23 @@ fn left_open_before(app: &tauri::AppHandle, source: &str) -> bool {
 
 fn trial(app: &tauri::AppHandle, source: &str) {
     if let Some(f) = trial_file(app) {
-        let _ = std::fs::write(
-            f,
-            serde_json::json!({ "run": run(), "source": source.trim() }).to_string(),
-        );
+        let text = serde_json::json!({ "run": run(), "source": source.trim() }).to_string();
+        if let Err(e) = std::fs::write(&f, text) {
+            crate::applog::warn(&format!(
+                "background page: the trial file was not written ({e}): a page that hangs is opened again at the next start"
+            ));
+        }
     }
 }
 
 /// No background page is on trial any more: Termpaper exits cleanly, or the page was closed.
 pub fn end_trial(app: &tauri::AppHandle) {
     if let Some(f) = trial_file(app).filter(|f| f.is_file()) {
-        let _ = std::fs::remove_file(f);
+        if let Err(e) = std::fs::remove_file(&f) {
+            crate::applog::warn(&format!(
+                "background page: the trial file was not removed ({e}): its page waits for Load again at the next start"
+            ));
+        }
     }
 }
 
@@ -1809,6 +1812,8 @@ fn dialog_can_open(dir: &Path) -> bool {
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
         use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
         let path = HSTRING::from(dir.as_os_str());
+        // SAFETY: COM is initialized and uninitialized on this thread alone, and the shell item made
+        // under it is dropped before CoUninitialize; `path` is a valid, owned wide string.
         std::thread::spawn(move || unsafe {
             let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
             // The item is dropped here, before COM is let go.

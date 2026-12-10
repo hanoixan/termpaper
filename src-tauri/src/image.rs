@@ -120,6 +120,14 @@ mod tests {
         (dir, path)
     }
 
+    /// The file dialog offers no extension this module would refuse.
+    #[test]
+    fn every_extension_the_dialog_offers_has_a_format() {
+        for ext in crate::file_dialog::IMAGE_EXTENSIONS {
+            assert!(format_of(ext).is_some(), "{ext}");
+        }
+    }
+
     #[test]
     fn reads_each_image_format_with_its_mime_type() {
         let cases: [(&str, &[u8], &str); 6] = [

@@ -199,6 +199,15 @@ pub fn forget(label: &str) {
 
 #[cfg(target_os = "macos")]
 pub mod mac {
+    //! # Safety
+    //!
+    //! Every `unsafe fn` here, and every `msg_send!` group, holds to the same invariants: it runs on the
+    //! main thread (AppKit's views and windows are main-thread only; the callers are `run_on_main_thread`
+    //! closures, the timer in the main run loop, AppKit's own calls into the catcher and the main queue's
+    //! notifications); each receiver is a live object (a `Retained` held for the call, or a pointer AppKit
+    //! just returned and checked for null); and each selector is one the receiver's class has in the macOS
+    //! 26 SDK (optional ones are checked with `respondsToSelector:` first), with the argument and return
+    //! types its declaration gives.
     use super::{Reading, Rect};
     use block2::RcBlock;
     use objc2::rc::{Allocated, Retained};
@@ -255,6 +264,7 @@ pub mod mac {
     pub struct CGColor {
         _private: [u8; 0],
     }
+    // SAFETY: a pointer to the opaque CGColor struct, as CoreGraphics' headers encode CGColorRef.
     unsafe impl RefEncode for CGColor {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
     }
@@ -262,6 +272,7 @@ pub mod mac {
     pub struct CGEvent {
         _private: [u8; 0],
     }
+    // SAFETY: a pointer to the opaque __CGEvent struct, as CoreGraphics' headers encode CGEventRef.
     unsafe impl RefEncode for CGEvent {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
     }
@@ -417,6 +428,7 @@ pub mod mac {
         let mut all = super::states();
         // A window first heard of: whether it is in full screen read from it (its notifications after).
         let full = full.or_else(|| {
+            // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
             (!all.contains_key(&label)).then(|| ns.is_some_and(|w| unsafe { in_full_screen(w) }))
         });
         let change = super::apply(&mut all, &label, hidden, full);
@@ -438,6 +450,7 @@ pub mod mac {
         if !wanted {
             return;
         }
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         let result = unsafe { attach(window) };
         let ok = result.is_ok();
         if let Some(s) = super::states().get_mut(&label) {
@@ -484,10 +497,12 @@ pub mod mac {
         let Some((catcher, web_view, height)) = parts else {
             return;
         };
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         let want = unsafe { bar_height(label, &web_view) };
         if (want - height).abs() < 0.01 {
             return;
         }
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe {
             let frame: NSRect = msg_send![&*catcher, frame];
             let _: () = msg_send![&*catcher, setFrameSize: NSSize::new(frame.size.width, want)];
@@ -634,6 +649,7 @@ pub mod mac {
         let Some(mut a) = ATTACHED.with(|all| all.borrow_mut().remove(label)) else {
             return;
         };
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe {
             if let Some(timer) = a.timer.take() {
                 let _: () = msg_send![&*timer, invalidate];
@@ -665,10 +681,17 @@ pub mod mac {
     pub fn forget(label: &str) {
         let gone = ATTACHED.with(|all| all.borrow_mut().remove(label));
         if let Some(mut a) = gone {
-            if let Some(timer) = a.timer.take() {
-                let _: () = unsafe { msg_send![&*timer, invalidate] };
+            // SAFETY: the module's invariants (main thread: a window event); the objects are
+            // retained.
+            unsafe {
+                if let Some(timer) = a.timer.take() {
+                    let _: () = msg_send![&*timer, invalidate];
+                }
+                // The hidden views shown again and the layers' colors put back and released (they were
+                // retained by `clear`), as at a detach.
+                restore(&mut a.clear);
+                restore_titlebar(&a.ns_window, &a.look);
             }
-            unsafe { restore_titlebar(&a.ns_window, &a.look) };
         }
     }
 
@@ -682,12 +705,15 @@ pub mod mac {
         let Some((catcher, ns_window, web_view)) = parts else {
             return;
         };
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         let m = unsafe { measure(&catcher, &ns_window, &web_view) };
         let Some((tw, _)) = m.toolbar else {
             return;
         };
         ATTACHED.with(|all| {
             if let Some(a) = all.borrow_mut().get_mut(label) {
+                // SAFETY: the module's invariants (main thread, live receivers, declared
+                // selectors).
                 unsafe { clear(&mut a.clear, &catcher, &tw) };
             }
         });
@@ -698,6 +724,7 @@ pub mod mac {
     fn schedule(label: &str, interval: f64) -> Retained<AnyObject> {
         let label = label.to_string();
         let block = RcBlock::new(move |timer: *mut AnyObject| tick(&label, timer));
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe {
             let timer: Retained<AnyObject> = msg_send![
                 class!(NSTimer),
@@ -820,12 +847,15 @@ pub mod mac {
         });
         let Some((catcher, ns_window, web_view, window)) = parts else {
             if !timer.is_null() {
+                // SAFETY: the module's invariants (main thread, live receivers, declared
+                // selectors).
                 let _: () = unsafe { msg_send![timer, invalidate] };
             }
             return;
         };
         // The page's zoom may have changed (its strip height comes with strip_changed).
         fit(label);
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         let m = unsafe { measure(&catcher, &ns_window, &web_view) };
         let now = Instant::now();
         let mut emit = None;
@@ -864,11 +894,15 @@ pub mod mac {
                     .as_ref()
                     .is_none_or(|s| !std::ptr::eq(&*s.window, &**tw));
                 if moved || came_down || other {
+                    // SAFETY: the module's invariants (main thread, live receivers, declared
+                    // selectors).
                     unsafe { clear(&mut a.clear, &catcher, tw) };
                 }
             }
             if a.last.is_none_or(|last| last.changed(&m.reading)) {
                 if a.last.is_none_or(|last| last.down != m.reading.down) {
+                    // SAFETY: the module's invariants (main thread, live receivers, declared
+                    // selectors).
                     let state = unsafe {
                         reveal_state(&catcher, Some(&*a.controller), &ns_window)
                     };
@@ -894,6 +928,7 @@ pub mod mac {
         });
         if describe_now {
             // Once per attach, its backgrounds just cleared: whether they really are (the hand run's evidence).
+            // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
             let d = unsafe { description(&catcher, &ns_window, &web_view) };
             crate::applog::info(&format!(
                 "window {label}: full screen's title bar first down: {}",
@@ -902,7 +937,9 @@ pub mod mac {
         }
         if settled_now {
             // Once per attach, its slide settled: the title bar's look and its views (the hand run's evidence).
+            // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
             let mut d = unsafe { description(&catcher, &ns_window, &web_view) }.to_json();
+            // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
             unsafe { add_titlebar_look(&mut d, &catcher, &ns_window) };
             crate::applog::info(&format!(
                 "window {label}: full screen's title bar settled: {d}"
@@ -913,12 +950,16 @@ pub mod mac {
         }
         if let Some((interval, old)) = reschedule {
             if let Some(old) = old {
+                // SAFETY: the module's invariants (main thread, live receivers, declared
+                // selectors).
                 let _: () = unsafe { msg_send![&*old, invalidate] };
             }
             let timer = schedule(label, interval);
             ATTACHED.with(|all| match all.borrow_mut().get_mut(label) {
                 Some(a) => a.timer = Some(timer),
                 None => {
+                    // SAFETY: the module's invariants (main thread, live receivers, declared
+                    // selectors).
                     let _: () = unsafe { msg_send![&*timer, invalidate] };
                 }
             });
@@ -1153,11 +1194,13 @@ pub mod mac {
     }
 
     extern "C-unwind" fn mouse(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe { forward(this, event, None) }
     }
 
     /// Entering and leaving go to the page as moves (it drops its hover at the point it left by).
     extern "C-unwind" fn crossing(this: &AnyObject, _cmd: Sel, event: *mut AnyObject) {
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe { forward(this, event, Some(MOVED)) }
     }
 
@@ -1169,6 +1212,7 @@ pub mod mac {
         let Some((window, web_view)) = target(this) else {
             return;
         };
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         unsafe {
             let cg: *const CGEvent = msg_send![event, CGEvent];
             if cg.is_null() {
@@ -1196,6 +1240,7 @@ pub mod mac {
 
     /// The catcher takes every point within it.
     extern "C-unwind" fn hit_test(this: &AnyObject, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         let frame: NSRect = unsafe { msg_send![this, frame] };
         let inside = point.x >= frame.origin.x
             && point.x < frame.origin.x + frame.size.width
@@ -1220,6 +1265,7 @@ pub mod mac {
         static CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
         *CLASS.get_or_init(|| {
             let mut builder = ClassBuilder::new(c"TermpaperBarCatcher", class!(NSView))?;
+            // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
             unsafe {
                 for s in [
                     sel!(mouseDown:),
@@ -1272,6 +1318,7 @@ pub mod mac {
     /// made (`on_main` remembers their NSWindow), told on a later turn of the event loop.
     pub fn install(app: &tauri::AppHandle) {
         static ONCE: Once = Once::new();
+        // SAFETY: the module's invariants (main thread, live receivers, declared selectors).
         ONCE.call_once(|| unsafe {
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let queue: *mut AnyObject = msg_send![class!(NSOperationQueue), mainQueue];
@@ -1412,8 +1459,7 @@ pub mod mac {
             let occlusion: usize = msg_send![tw, occlusionState];
             out["toolbarAlpha"] = serde_json::json!(alpha);
             out["toolbarOcclusionVisible"] = serde_json::json!(occlusion & 2 != 0);
-            if let Some(cv) =
-                root(tw).and_then(|r| find_view(&r, "NSToolbarFullScreenContentView"))
+            if let Some(cv) = root(tw).and_then(|r| find_view(&r, "NSToolbarFullScreenContentView"))
             {
                 let can: bool = msg_send![&*cv, respondsToSelector: sel!(revealProgress)];
                 if can {
@@ -1531,19 +1577,8 @@ pub mod mac {
         let label = window.label().to_string();
         let attached = super::attached(&label);
         let _ = window.run_on_main_thread(move || {
-            let parts = ATTACHED.with(|all| {
-                all.borrow()
-                    .get(&label)
-                    .map(|a| {
-                        (
-                            a.catcher.clone(),
-                            a.ns_window.clone(),
-                            a.web_view.clone(),
-                            a.controller.clone(),
-                        )
-                    })
-            });
-            let answer = parts.map(|(catcher, ns_window, web_view, controller)| unsafe {
+            // SAFETY: the module's invariants (main thread; the parts are retained).
+            let answer = parts(&label).map(|(catcher, ns_window, web_view, controller)| unsafe {
                 let mut d = description(&catcher, &ns_window, &web_view).to_json();
                 d["reveal"] = reveal_state(&catcher, Some(&*controller), &ns_window);
                 d
@@ -1590,8 +1625,20 @@ mod tests {
 
     #[test]
     fn title_row_above_the_screen_is_not_down() {
-        let screen = Rect { x: 0.0, y: 0.0, width: 3840.0, height: 2160.0 };
-        let close = |y| Some(Rect { x: 9.0, y, width: 14.0, height: 14.0 });
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 3840.0,
+            height: 2160.0,
+        };
+        let close = |y| {
+            Some(Rect {
+                x: 9.0,
+                y,
+                width: 14.0,
+                height: 14.0,
+            })
+        };
         // Right after entering full screen (copland, macOS 26): the close button wholly above the screen.
         assert!(title_row_above_screen(close(2169.0), &screen));
         assert!(title_row_above_screen(close(2160.0), &screen));
@@ -1601,7 +1648,12 @@ mod tests {
         // No close button found: as before.
         assert!(!title_row_above_screen(None, &screen));
         // A screen above the main one (y from the main display's bottom).
-        let upper = Rect { x: 0.0, y: 2160.0, width: 2560.0, height: 1440.0 };
+        let upper = Rect {
+            x: 0.0,
+            y: 2160.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
         assert!(title_row_above_screen(close(3609.0), &upper));
         assert!(!title_row_above_screen(close(3577.0), &upper));
     }

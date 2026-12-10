@@ -157,8 +157,16 @@ impl Link {
         lock(&self.state).current == generation
     }
 
-    fn connected_now(&self, peer: Peer) {
+    /// Connection `generation` is up: its peer is the one requests go to, unless a newer connection
+    /// began while it was starting (two upgrades on their own threads can finish out of order), when it
+    /// is closed instead.
+    fn connected_now(&self, generation: u64, peer: Peer) {
         let mut state = lock(&self.state);
+        if state.current != generation {
+            drop(state);
+            peer.close();
+            return;
+        }
         // Its pump already runs: what it has told is kept (`reset` forgets the last run's before a start).
         if let Some(old) = state.peer.replace(peer) {
             old.close();
@@ -180,9 +188,10 @@ fn accept_all(listener: TcpListener, link: Weak<Link>) {
         // The upgrade (with its token check) is read off this thread, so a slow client holds up no other.
         std::thread::spawn(move || match wire::accept(stream, &link.token) {
             Ok(socket) => {
-                let from = Arc::new(FromTermpaper(Arc::downgrade(&link), link.begin()));
+                let generation = link.begin();
+                let from = Arc::new(FromTermpaper(Arc::downgrade(&link), generation));
                 match Peer::start(socket, from) {
-                    Ok(peer) => link.connected_now(peer),
+                    Ok(peer) => link.connected_now(generation, peer),
                     Err(e) => (link.sink)("termpaper.refused", json!({ "why": e })),
                 }
             }

@@ -191,12 +191,15 @@ pub fn start(app: &tauri::AppHandle) {
         s.poll.as_secs()
     ));
     let app = app.clone();
-    let _ = std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("recycle".into())
         .spawn(move || loop {
             std::thread::sleep(s.poll);
             check(&app, &s);
-        });
+        })
+    {
+        crate::applog::warn(&format!("recycle: no watcher thread: {e}"));
+    }
 }
 
 fn check(app: &tauri::AppHandle, s: &Settings) {
@@ -225,11 +228,13 @@ fn check(app: &tauri::AppHandle, s: &Settings) {
                 log_busy(&label, &why, mb, s.gap);
                 continue;
             }
-            let _ = window.emit_to(
+            if let Err(e) = window.emit_to(
                 window.label(),
                 EVENT,
                 serde_json::json!({ "footprintMb": mb.round() }),
-            );
+            ) {
+                crate::applog::warn(&format!("recycle: window {label} not asked: {e}"));
+            }
         }
     }
 }
@@ -308,6 +313,8 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
             let ended = (|| -> Result<(), String> {
                 use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
                 use windows::core::w;
+                // SAFETY: a COM getter on the window's live controller, on the main thread
+                // (`with_webview`); it answers an owned interface or an error.
                 let core =
                     unsafe { webview.controller().CoreWebView2() }.map_err(|e| e.to_string())?;
                 let handler =
@@ -320,6 +327,8 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                         }
                         Ok(())
                     }));
+                // SAFETY: both strings are static, NUL-terminated wide literals; the handler is a COM
+                // object the call takes its own reference to.
                 unsafe { core.CallDevToolsProtocolMethod(w!("Page.crash"), w!("{}"), &handler) }
                     .map_err(|e| e.to_string())
             })();
@@ -333,10 +342,16 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
             let ended = {
                 use objc2::runtime::AnyObject;
                 use objc2::{msg_send, sel};
+                // SAFETY: `with_webview` runs this on the main thread with wry's WKWebView, a live
+                // Objective-C object (never null while the window is) retained by the window for at
+                // least as long as this closure runs; it is only borrowed here.
                 let wk = unsafe { &*(webview.inner() as *const AnyObject) };
                 // macOS 26's WebKit ends the process for `_killWebContentProcessAndResetState`, and tells
                 // the navigation delegate (crash.rs reloads); plain `_killWebContentProcess` left it
                 // running there (a bare WKWebView kept the same pid, and nothing was told).
+                // SAFETY (this block's message sends): `wk` is a live WKWebView on the main thread;
+                // the private selectors are sent only after respondsToSelector: says it has them,
+                // and each send's return type is the one the selector declares.
                 let reset: bool = unsafe {
                     msg_send![wk, respondsToSelector: sel!(_killWebContentProcessAndResetState)]
                 };
@@ -368,9 +383,10 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
             };
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             let ended = {
-                let _ = webview;
+                let _ = webview; // Unused on this platform.
                 Err("no page process to end on this platform".to_string())
             };
+            // The receiver gone (timed out): nobody waits for the answer.
             let _ = tx.send(ended);
         })
         .map_err(|e| e.to_string())?;
@@ -553,22 +569,11 @@ fn matched(mut waiting: Vec<(String, u64)>, mut free: Vec<(u32, u64)>) -> Vec<(S
 /// Linux: Termpaper's WebKitWebProcess children, each with its start time (clock ticks after boot).
 #[cfg(target_os = "linux")]
 fn web_processes() -> Vec<(u32, u64)> {
-    let me = std::process::id().to_string();
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter_map(|pid| {
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-            // pid (comm) state ppid ...: comm may hold spaces, so read after its last ')'.
-            let (open, close) = (stat.find('(')?, stat.rfind(')')?);
-            let comm = &stat[open + 1..close];
-            let fields: Vec<&str> = stat[close + 1..].split_whitespace().collect();
-            // After comm: state (field 3), ppid (4), ... starttime (22).
-            let started: u64 = fields.get(19)?.parse().ok()?;
-            (comm.starts_with("WebKitWebProces") && *fields.get(1)? == me.as_str())
-                .then_some((pid, started))
-        })
+    let me = std::process::id();
+    crate::pane_idle::processes()
+        .into_iter()
+        .filter(|p| p.comm.starts_with("WebKitWebProces") && p.ppid == me)
+        .map(|p| (p.pid, p.started))
         .collect()
 }
 
@@ -597,14 +602,18 @@ fn page_pid(window: &tauri::WebviewWindow) -> Option<u32> {
         .with_webview(move |webview| {
             use objc2::runtime::AnyObject;
             use objc2::{msg_send, sel};
+            // SAFETY: as in `end_page`: wry's live WKWebView, borrowed on the main thread for this
+            // closure; the private selector is sent only after respondsToSelector: says it exists.
             let wk = unsafe { &*(webview.inner() as *const AnyObject) };
             let responds: bool =
                 unsafe { msg_send![wk, respondsToSelector: sel!(_webProcessIdentifier)] };
             let pid: i32 = if responds {
+                // SAFETY: the selector exists (checked) and answers a pid_t.
                 unsafe { msg_send![wk, _webProcessIdentifier] }
             } else {
                 0
             };
+            // The receiver gone (timed out): nobody waits for the answer.
             let _ = tx.send((pid > 0).then_some(pid as u32));
         })
         .ok()?;
@@ -614,7 +623,9 @@ fn page_pid(window: &tauri::WebviewWindow) -> Option<u32> {
 /// macOS: the process's physical footprint (what Activity Monitor and the soak show).
 #[cfg(target_os = "macos")]
 fn process_mb(pid: u32) -> Option<f64> {
+    // SAFETY: rusage_info_v2 is plain integers, valid all zero.
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a live rusage_info_v2, the struct RUSAGE_INFO_V2 asks the call to fill.
     let ok = unsafe {
         libc::proc_pid_rusage(
             pid as i32,
@@ -635,6 +646,9 @@ fn page_pid(window: &tauri::WebviewWindow) -> Option<u32> {
             use webview2_com::GetProcessExtendedInfosCompletedHandler;
             use webview2_com::Microsoft::Web::WebView2::Win32::*;
             use windows::core::Interface;
+            // SAFETY (the COM calls below): on the main thread with the window's live controller; each
+            // interface is an owned reference from a successful cast or getter, and every out pointer
+            // is a live local.
             let found = (|| -> windows::core::Result<()> {
                 let core = unsafe { webview.controller().CoreWebView2() }?;
                 let mut main = 0u32;
@@ -645,11 +659,14 @@ fn page_pid(window: &tauri::WebviewWindow) -> Option<u32> {
                 let handler =
                     GetProcessExtendedInfosCompletedHandler::create(Box::new(move |_, infos| {
                         let pid = infos.and_then(|infos| renderer_of(&infos, main));
+                        // The receiver gone (timed out): nobody waits for the answer.
                         let _ = tx.send(pid);
                         Ok(())
                     }));
                 unsafe { env.GetProcessExtendedInfos(&handler) }
             })();
+            // Not logged: polled every few seconds, and an older WebView2 without these interfaces
+            // would fill the log; None means "no footprint" to the caller.
             if found.is_err() {
                 let _ = tx.send(None);
             }
@@ -665,6 +682,8 @@ fn renderer_of(
 ) -> Option<u32> {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use windows::core::Interface;
+    // SAFETY (the COM calls in this function): `infos` and everything got from it are owned, live
+    // interfaces; every out pointer is a live local of the type the method writes.
     let mut count = 0u32;
     unsafe { infos.Count(&mut count) }.ok()?;
     for i in 0..count {
@@ -716,8 +735,11 @@ fn process_mb(pid: u32) -> Option<f64> {
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
     };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: opening a process by id takes no pointers; the handle is closed below.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    // SAFETY: `counters` is a live PROCESS_MEMORY_COUNTERS_EX and the size given is its own; the
+    // _EX struct begins with the plain one, so the pointer cast is the documented use.
     let ok = unsafe {
         K32GetProcessMemoryInfo(
             handle,
@@ -725,6 +747,7 @@ fn process_mb(pid: u32) -> Option<f64> {
             std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
         )
     };
+    // SAFETY: `handle` is the one opened above, closed once. Its failure leaves nothing to do.
     let _ = unsafe { CloseHandle(handle) };
     ok.as_bool()
         .then(|| counters.PrivateUsage as f64 / 1048576.0)

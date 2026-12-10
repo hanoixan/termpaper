@@ -264,20 +264,32 @@ pub fn mount_kind(fstype: &str, local_flag: Option<bool>) -> Mount {
 /// type, ...; spaces in the mount point as `\040`): the longest mount point it is under.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux's; tested everywhere
 pub fn mount_in_table(table: &str, path: &Path) -> Option<String> {
+    longest_mount(table, path, 2)
+}
+
+/// The `field`th word (0-based) of the mount table's line whose mount point (its second word) is the longest
+/// `path` is under: the type (2) or the mount point itself (1).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn longest_mount(table: &str, path: &Path, field: usize) -> Option<String> {
     let path = path.to_string_lossy();
     let mut best: Option<(usize, String)> = None;
     for line in table.lines() {
-        let mut parts = line.split_whitespace();
-        let (Some(_), Some(point), Some(kind)) = (parts.next(), parts.next(), parts.next()) else {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let (Some(point), Some(value)) = (parts.get(1), parts.get(field)) else {
             continue;
         };
         let point = point.replace("\\040", " ");
         let under = point == "/" || path == point || path.starts_with(&format!("{point}/"));
         if under && best.as_ref().is_none_or(|(len, _)| point.len() >= *len) {
-            best = Some((point.len(), kind.to_string()));
+            let value = if field == 1 {
+                point.clone()
+            } else {
+                value.to_string()
+            };
+            best = Some((point.len(), value));
         }
     }
-    best.map(|(_, kind)| kind)
+    best.map(|(_, value)| value)
 }
 
 /// The mount point `path` (absolute) is on, as a key: Linux's and macOS's mount point, Windows' drive or volume;
@@ -311,20 +323,7 @@ pub fn mount_key(path: &Path) -> String {
 /// The mount point `path` is under, from a mount table (as `mount_in_table`).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Linux's; tested everywhere
 pub fn mount_point_in_table(table: &str, path: &Path) -> Option<String> {
-    let path = path.to_string_lossy();
-    let mut best: Option<String> = None;
-    for line in table.lines() {
-        let mut parts = line.split_whitespace();
-        let (Some(_), Some(point)) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let point = point.replace("\\040", " ");
-        let under = point == "/" || path == point || path.starts_with(&format!("{point}/"));
-        if under && best.as_ref().is_none_or(|b| point.len() >= b.len()) {
-            best = Some(point);
-        }
-    }
-    best
+    longest_mount(table, path, 1)
 }
 
 /// Where `path` lives, asked without touching it.
@@ -348,6 +347,7 @@ pub fn mount_of(path: &Path) -> Mount {
             return Mount::Remote;
         };
         // DRIVE_REMOTE: a mapped network drive; DRIVE_NO_ROOT_DIR: no such volume, taken as unknown.
+        // SAFETY: the root is a live HSTRING.
         match unsafe { GetDriveTypeW(&HSTRING::from(root)) } {
             4 | 1 => Mount::Remote,
             _ => Mount::Local,
@@ -369,10 +369,12 @@ pub fn mount_of(path: &Path) -> Mount {
 #[cfg(target_os = "macos")]
 fn mac_mounts(path: &Path) -> Option<(String, Mount)> {
     let mut mounts: *mut libc::statfs = std::ptr::null_mut();
+    // SAFETY: `mounts` is a valid out pointer; the system owns the returned array.
     let n = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
     if n <= 0 || mounts.is_null() {
         return None;
     }
+    // SAFETY: getmntinfo returned `n` statfs entries at `mounts`.
     let all = unsafe { std::slice::from_raw_parts(mounts, n as usize) };
     let text = |chars: &[libc::c_char]| {
         let bytes: Vec<u8> = chars
@@ -676,6 +678,7 @@ mod win {
         let mut len = buf.len() as u32;
         let ext = HSTRING::from(ext);
         let verb = HSTRING::from("open");
+        // SAFETY: `len` is `buf`'s length in UTF-16 units; the strings are live HSTRINGs.
         let done = unsafe {
             AssocQueryStringW(
                 ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE,

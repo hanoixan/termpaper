@@ -99,6 +99,13 @@ fn as_set(value: Value, what: &str) -> Result<Map<String, Value>, ConfigError> {
     Ok(map)
 }
 
+/// A set's windows (`as_set` has checked they are a list: an error rather than a panic all the same).
+fn windows_of(set: &mut Map<String, Value>) -> Result<&mut Vec<Value>, ConfigError> {
+    set.get_mut("windows")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| ConfigError::InvalidPath("a window set without its windows".into()))
+}
+
 /// A set's file, parsed: None if there is none; an error if it is not a set's, or too big.
 fn read_set(path: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
     match fs::metadata(path) {
@@ -218,7 +225,7 @@ pub fn create_in(dir: &Path, name: &str, now: u64) -> Result<(), ConfigError> {
     if path.exists() {
         return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
     }
-    let set = serde_json::json!({ "version": 1, "name": name, "autoUpdate": true, "lastLoaded": now, "windows": [] });
+    let set = serde_json::json!({ "version": VERSION, "name": name, "autoUpdate": true, "lastLoaded": now, "windows": [] });
     Ok(config::write_atomic(&path, &text(set))?)
 }
 
@@ -258,10 +265,7 @@ pub fn put_window_in(
     if let Some(left) = left.filter(|l| l.name != name || l.member != member) {
         let old_path = set_path(dir, &left.name)?;
         if let Some(mut old) = read_set(&old_path)? {
-            let windows = old
-                .get_mut("windows")
-                .and_then(Value::as_array_mut)
-                .expect("read_set: windows");
+            let windows = windows_of(&mut old)?;
             let before = windows.len();
             windows.retain(|w| w.get("member").and_then(Value::as_str) != Some(&left.member));
             if windows.len() != before {
@@ -273,10 +277,7 @@ pub fn put_window_in(
     let Some(mut set) = read_set(&path)? else {
         return Ok(false);
     };
-    let windows = set
-        .get_mut("windows")
-        .and_then(Value::as_array_mut)
-        .expect("read_set: windows");
+    let windows = windows_of(&mut set)?;
     match windows
         .iter_mut()
         .find(|w| w.get("member").and_then(Value::as_str) == Some(&member))
@@ -383,18 +384,24 @@ pub fn import_in(dir: &Path, stem: &str, data: &str) -> Result<String, ConfigErr
     let _one = crate::session::lock(&CHANGING);
     let base = name_of_file(stem);
     let name = (1..1000)
-        .map(|n| {
-            if n == 1 {
-                base.clone()
-            } else {
-                format!("{base} {n}")
-            }
-        })
+        .map(|n| numbered(&base, n))
         .find(|n| set_path(dir, n).is_ok_and(|p| !p.exists()))
         .ok_or_else(|| ConfigError::Io(std::io::Error::from(std::io::ErrorKind::AlreadyExists)))?;
     set.insert("name".into(), Value::String(name.clone()));
     config::write_atomic(&set_path(dir, &name)?, &text(Value::Object(set)))?;
     Ok(name)
+}
+
+/// `base`, or for `n` above 1 "<base> <n>", cut so the whole stays a set name (at most 64): a longer
+/// one would be written but never listed (`is_set_name`).
+fn numbered(base: &str, n: u32) -> String {
+    if n == 1 {
+        return base.to_string();
+    }
+    let suffix = format!(" {n}");
+    let room = 64 - suffix.len();
+    let cut: String = base.chars().take(room).collect();
+    format!("{}{suffix}", cut.trim_end())
 }
 
 /// Deletes a set's file, under the lock a window's write takes: a write under way ends first, and none
@@ -473,7 +480,9 @@ pub async fn pick_window_set(
 ) -> Result<Option<Picked>, String> {
     let folder = config::data_dir(&app_handle)?.join(DIR);
     // It opens in the folder, made if there is none yet.
-    let _ = fs::create_dir_all(&folder);
+    if let Err(e) = fs::create_dir_all(&folder) {
+        crate::applog::warn(&format!("window sets: {} not made: {e}", folder.display()));
+    }
     // The dev harness's answer instead of the dialog (dev_harness.rs; none in any other build).
     let answered = crate::dev_harness::take_dialog_answer();
     let picked = match answered {
@@ -573,6 +582,13 @@ impl Members {
         now: Instant,
     ) -> Claim {
         let mut all = crate::session::lock(&self.0);
+        // Windows given a set but never made (past PENDING_FOR, not among the app's): let go, so the
+        // register does not grow with every load whose windows failed to open.
+        all.retain(|label, e| {
+            labels.contains(label)
+                || e.assigned
+                    .is_some_and(|at| now.duration_since(at) < PENDING_FOR)
+        });
         let open = open_in(&all, labels, now);
         let mut claim = Claim::default();
         for (i, member) in members.iter().enumerate() {
@@ -721,6 +737,19 @@ pub fn window_sets_open(app: tauri::AppHandle, members: tauri::State<Members>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_numbered_name_stays_a_set_name() {
+        let long = "a".repeat(64);
+        assert_eq!(numbered(&long, 1), long);
+        let second = numbered(&long, 2);
+        assert!(is_set_name(&second), "{second}");
+        assert!(second.ends_with(" 2") && second.len() == 64);
+        assert_eq!(numbered("trip", 3), "trip 3");
+        // A cut that ends at a space leaves no double space.
+        let spaced = format!("{} b", "a".repeat(60));
+        assert!(is_set_name(&numbered(&spaced, 10)));
+    }
 
     fn scratch() -> PathBuf {
         let dir =

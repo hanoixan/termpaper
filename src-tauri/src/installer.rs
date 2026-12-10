@@ -293,7 +293,11 @@ pub fn take_closed(records: &Path, dir: &Path) -> Option<Closed> {
     let key = comparable(dir)?;
     let mut notes = read_notes(records);
     let closed = notes.remove(&key)?;
-    let _ = write_notes(records, &notes);
+    if let Err(e) = write_notes(records, &notes) {
+        crate::applog::warn(&format!(
+            "installer: the close notes could not be written: {e}"
+        ));
+    }
     Some(closed)
 }
 
@@ -543,7 +547,12 @@ fn act(action: Action, dir: &Path) -> i32 {
             for (path, text) in record_files(&records) {
                 let exe = serde_json::from_str::<Record>(&text).map(|r| r.exe);
                 if exe.is_ok_and(|exe| is_app(dir, &exe)) {
-                    let _ = std::fs::remove_file(path);
+                    if let Err(e) = std::fs::remove_file(&path) {
+                        applog::warn(&format!(
+                            "installer: {} could not be removed: {e}",
+                            path.display()
+                        ));
+                    }
                 }
             }
             0
@@ -647,6 +656,7 @@ pub(crate) mod win {
         fn TerminateProcess(process: Handle, code: u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
         fn GetFinalPathNameByHandleW(file: Handle, path: *mut u16, len: u32, flags: u32) -> u32;
+        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     }
 
     #[link(name = "advapi32")]
@@ -697,11 +707,6 @@ pub(crate) mod win {
         fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
     }
 
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    }
-
     const TH32CS_SNAPPROCESS: u32 = 0x2;
     const INVALID_HANDLE: Handle = -1;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -731,6 +736,7 @@ pub(crate) mod win {
     struct Owned(Handle);
     impl Drop for Owned {
         fn drop(&mut self) {
+            // SAFETY: the handle is owned here and closed exactly once.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -750,12 +756,14 @@ pub(crate) mod win {
 
     fn session_of(pid: u32) -> Option<u32> {
         let mut session = 0;
+        // SAFETY: `session` is a valid out pointer; any pid is accepted.
         (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
     }
 
     fn image_of(process: Handle) -> Option<PathBuf> {
         let mut name = vec![0u16; 32768];
         let mut size = name.len() as u32;
+        // SAFETY: `process` is a live handle; `size` is the length of `name`.
         if unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) } == 0 {
             return None;
         }
@@ -781,6 +789,7 @@ pub(crate) mod win {
             .open(path)
             .ok()?;
         let mut name = vec![0u16; 32768];
+        // SAFETY: the file is open for the call; the buffer length passed is `name`'s.
         let len = unsafe {
             GetFinalPathNameByHandleW(
                 file.as_raw_handle() as Handle,
@@ -808,10 +817,12 @@ pub(crate) mod win {
             apps: Vec::new(),
             children: Vec::new(),
         };
+        // SAFETY: no preconditions.
         let own = unsafe { GetCurrentProcessId() };
         let Some(session) = session_of(own) else {
             return found;
         };
+        // SAFETY: no pointer arguments; the result is checked.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == INVALID_HANDLE {
             crate::applog::warn("installer: the processes could not be listed");
@@ -819,18 +830,22 @@ pub(crate) mod win {
         }
         let snapshot = Owned(snapshot);
         let app_final = final_path(&dir.join(BINARY));
+        // SAFETY: PROCESSENTRY32W is plain data, valid when zeroed.
         let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
         entry.size = std::mem::size_of::<ProcessEntry>() as u32;
         // Every other process of the folder, with its parent: the apps' own are kept below.
         let mut others: Vec<(u32, Process)> = Vec::new();
+        // SAFETY: `snapshot` is live and `entry.size` is set.
         let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0;
         while more {
             let (pid, parent) = (entry.pid, entry.parent);
             if pid != own && pid != 0 && session_of(pid) == Some(session) {
                 let access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE;
+                // SAFETY: no pointer arguments; a null result is checked.
                 let mut handle = unsafe { OpenProcess(access, 0, pid) };
                 if handle == 0 {
                     // Not ours to end (another user's, or protected): it can still be read and waited for.
+                    // SAFETY: no pointer arguments; a null result is checked.
                     handle = unsafe {
                         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid)
                     };
@@ -846,6 +861,7 @@ pub(crate) mod win {
                     }
                 }
             }
+            // SAFETY: `snapshot` is live and `entry.size` is set.
             more = unsafe { Process32NextW(snapshot.0, &mut entry) } != 0;
         }
         let apps: Vec<u32> = found.apps.iter().map(|p| p.pid).collect();
@@ -861,11 +877,13 @@ pub(crate) mod win {
     /// or not started yet).
     pub fn ask_to_quit(pid: u32) -> bool {
         let name = wide(super::event_name(pid).as_ref());
+        // SAFETY: `name` is NUL-terminated; a null result is checked.
         let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
         if event == 0 {
             return false;
         }
         let event = Owned(event);
+        // SAFETY: the event handle is live (held by `Owned`).
         unsafe { SetEvent(event.0) != 0 }
     }
 
@@ -876,12 +894,14 @@ pub(crate) mod win {
             .into_iter()
             .filter(|p| {
                 let left = deadline.saturating_duration_since(Instant::now());
+                // SAFETY: the process handle is live while `p` is held.
                 unsafe { WaitForSingleObject(p.handle.0, left.as_millis() as u32) != WAIT_OBJECT_0 }
             })
             .collect()
     }
 
     pub fn terminate(process: &Process) {
+        // SAFETY: the process handle is live while `process` is held.
         if unsafe { TerminateProcess(process.handle.0, 1) } == 0 {
             crate::applog::warn(&format!(
                 "installer: {} ({}) could not be ended: {}",
@@ -894,16 +914,21 @@ pub(crate) mod win {
 
     fn token_of(process: Handle, access: u32) -> Option<Owned> {
         let mut token = 0;
+        // SAFETY: `process` is a live handle and `token` a valid out pointer.
         (unsafe { OpenProcessToken(process, access, &mut token) } != 0).then(|| Owned(token))
     }
 
     fn sid_text(sid: *mut std::ffi::c_void) -> Option<String> {
         let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `sid` points to a valid SID; `text` is a valid out pointer.
         if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
             return None;
         }
+        // SAFETY: `text` is the NUL-terminated string ConvertSidToStringSidW returned.
         let len = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        // SAFETY: `text` holds `len` UTF-16 units before its NUL.
         let out = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+        // SAFETY: the pointer was allocated by the system with LocalAlloc and is freed once.
         unsafe { LocalFree(text.cast()) };
         Some(out)
     }
@@ -912,6 +937,7 @@ pub(crate) mod win {
     fn user_of(token: Handle) -> Option<String> {
         let mut buffer = vec![0u64; 64];
         let mut needed = 0;
+        // SAFETY: `buffer` is 8-byte aligned and its byte length is passed; `token` is live.
         let ok = unsafe {
             GetTokenInformation(
                 token,
@@ -922,12 +948,16 @@ pub(crate) mod win {
             )
         };
         // TOKEN_USER starts with its SID's pointer.
-        (ok != 0).then(|| sid_text(buffer[0] as usize as *mut std::ffi::c_void))?
+        // SAFETY: on success the buffer starts with TOKEN_USER, whose first field is the SID's
+        // pointer; the u64 buffer is aligned for a pointer on every target.
+        let sid = unsafe { buffer.as_ptr().cast::<*mut std::ffi::c_void>().read() };
+        (ok != 0).then(|| sid_text(sid))?
     }
 
     fn elevated(token: Handle) -> bool {
         let mut value = 0u32;
         let mut needed = 0;
+        // SAFETY: `value` is a 4-byte TOKEN_ELEVATION; `token` is live.
         let ok = unsafe {
             GetTokenInformation(
                 token,
@@ -942,6 +972,7 @@ pub(crate) mod win {
 
     /// This process's user's SID.
     pub fn current_user() -> Option<String> {
+        // SAFETY: returns a pseudo-handle; no preconditions.
         let token = token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY)?;
         user_of(token.0)
     }
@@ -949,7 +980,9 @@ pub(crate) mod win {
     /// How this process may start an app (`super::start_as`): its session, whether it runs as SYSTEM or
     /// elevated. Unknown counts as the strictest.
     pub fn start_as_now() -> StartAs {
+        // SAFETY: no preconditions.
         let session = session_of(unsafe { GetCurrentProcessId() }).unwrap_or(0);
+        // SAFETY: returns a pseudo-handle; no preconditions.
         let Some(token) = token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY) else {
             return StartAs::Skip;
         };
@@ -962,6 +995,7 @@ pub(crate) mod win {
         let name = wide(path.as_os_str());
         let mut owner: *mut std::ffi::c_void = std::ptr::null_mut();
         let mut descriptor: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `name` is NUL-terminated and every out pointer is valid or null as allowed.
         let status = unsafe {
             GetNamedSecurityInfoW(
                 name.as_ptr(),
@@ -978,6 +1012,7 @@ pub(crate) mod win {
             return false;
         }
         let owner = sid_text(owner);
+        // SAFETY: the pointer was allocated by the system with LocalAlloc and is freed once.
         unsafe { LocalFree(descriptor) };
         owner.is_some() && owner == current_user()
     }
@@ -985,15 +1020,19 @@ pub(crate) mod win {
     /// The desktop shell's token, as a primary token to start a process with, when the shell runs in this
     /// session as this process's user: the user's own, unelevated token.
     fn shell_token() -> Option<Owned> {
+        // SAFETY: no preconditions.
         let shell = unsafe { GetShellWindow() };
         if shell == 0 {
             return None;
         }
         let mut pid = 0;
+        // SAFETY: `pid` is a valid out pointer; a stale window yields 0.
         unsafe { GetWindowThreadProcessId(shell, &mut pid) };
+        // SAFETY: no preconditions.
         if pid == 0 || session_of(pid) != session_of(unsafe { GetCurrentProcessId() }) {
             return None;
         }
+        // SAFETY: no pointer arguments; a null result is checked.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process == 0 {
             return None;
@@ -1010,6 +1049,7 @@ pub(crate) mod win {
             | TOKEN_ASSIGN_PRIMARY
             | TOKEN_ADJUST_DEFAULT
             | TOKEN_ADJUST_SESSIONID;
+        // SAFETY: `token` is live and `primary` a valid out pointer.
         let ok = unsafe {
             DuplicateTokenEx(
                 token.0,
@@ -1103,6 +1143,7 @@ pub(crate) mod win {
             stderr: 0,
         };
         let mut info = ProcessInformation::default();
+        // SAFETY: the strings are NUL-terminated and live; `line` is mutable as the API requires.
         let ok = unsafe {
             CreateProcessWithTokenW(
                 token.0,
@@ -1119,6 +1160,7 @@ pub(crate) mod win {
         if ok == 0 {
             return Err(std::io::Error::last_os_error());
         }
+        // SAFETY: CreateProcessWithTokenW succeeded, so both handles are ours, each closed once.
         unsafe {
             CloseHandle(info.thread);
             CloseHandle(info.process);

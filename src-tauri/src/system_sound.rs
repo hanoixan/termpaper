@@ -759,8 +759,23 @@ mod platform {
         AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED,
     };
+
+    /// COM on the capture thread, as `open_loopback` initialized it: uninitialized when dropped, if the
+    /// initialization counted (S_OK or S_FALSE). Declared after the interfaces that need it, so they are
+    /// released first.
+    struct Com(bool);
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: pairs with the CoInitializeEx that succeeded on this same thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 
     /// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.
     const FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
@@ -774,6 +789,8 @@ mod platform {
         channels: usize,
         float: bool,
         bits: u16,
+        /// Last: dropped after the interfaces above.
+        _com: Com,
     }
 
     // The interfaces are the capture thread's alone, made and used there (COM's multithreaded apartment).
@@ -786,18 +803,25 @@ mod platform {
     }
 
     pub fn open() -> Result<Box<dyn Source>, String> {
+        // SAFETY: called on the capture thread, which keeps the returned interfaces (`Loopback:
+        // Send`).
         unsafe { open_loopback() }
             .map(|l| Box::new(l) as Box<dyn Source>)
             .map_err(|e| e.to_string())
     }
 
+    /// # Safety
+    /// Call on the thread that will use the returned interfaces.
     unsafe fn open_loopback() -> windows::core::Result<Loopback> {
-        // The thread's apartment; already set (S_FALSE) is as good.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // The thread's apartment; already set (S_FALSE) is as good. Its guard is made first, so on any
+        // early return below the interfaces made after it are released before it uninitializes.
+        let com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
         let format = client.GetMixFormat()?;
+        // SAFETY: GetMixFormat returned a valid WAVEFORMATEX, freed only below; an EXTENSIBLE tag
+        // promises the longer struct.
         let f: WAVEFORMATEX = std::ptr::read_unaligned(format);
         let tag = f.wFormatTag;
         let float = tag == WAVE_FORMAT_IEEE_FLOAT
@@ -825,6 +849,7 @@ mod platform {
             channels: usize::from(f.nChannels.max(1)),
             float,
             bits: f.wBitsPerSample,
+            _com: com,
         })
     }
 
@@ -835,11 +860,15 @@ mod platform {
 
         fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
             std::thread::sleep(std::time::Duration::from_millis(10));
+            // SAFETY: the interfaces are used on the thread that made them.
             unsafe { self.drain(out) }.map_err(|e| e.to_string())
         }
     }
 
     impl Loopback {
+        /// # Safety
+        /// Call on the thread that made the interfaces. Reads `frames * channels` samples of the mix
+        /// format from the buffer GetBuffer hands out, which holds that many.
         unsafe fn drain(&mut self, out: &mut Vec<f32>) -> windows::core::Result<()> {
             while self.capture.GetNextPacketSize()? > 0 {
                 let mut data = std::ptr::null_mut();
@@ -881,8 +910,9 @@ mod platform {
 
     impl Drop for Loopback {
         fn drop(&mut self) {
-            unsafe {
-                let _ = self.client.Stop();
+            // SAFETY: the client is live; Stop takes no pointers.
+            if let Err(e) = unsafe { self.client.Stop() } {
+                crate::applog::warn(&format!("system sound: the loopback did not stop: {e}"));
             }
         }
     }
@@ -893,7 +923,7 @@ mod platform {
     //! The default sink's monitor, through libpulse-simple (PulseAudio's, or PipeWire's PulseAudio
     //! service), opened as the program runs: no build-time dependency, and none needed to run without it.
     use super::Source;
-    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::ffi::{c_char, c_int, c_void, CStr};
     use std::sync::OnceLock;
 
     const RATE: u32 = 48_000;
@@ -945,6 +975,8 @@ mod platform {
     /// libpulse-simple's functions, looked up once (the library is never closed).
     fn lib() -> Result<&'static Lib, String> {
         static LIB: OnceLock<Result<Lib, String>> = OnceLock::new();
+        // SAFETY: the names are NUL-terminated; each symbol found is transmuted to the signature
+        // libpulse-simple's header gives it, and the library is never closed.
         LIB.get_or_init(|| unsafe {
             let handle = libc::dlopen(c"libpulse-simple.so.0".as_ptr(), libc::RTLD_NOW);
             if handle.is_null() {
@@ -974,6 +1006,8 @@ mod platform {
 
     fn says(lib: &Lib, error: c_int) -> String {
         match lib.strerror {
+            // SAFETY: pa_strerror takes any code and returns null or a static NUL-terminated
+            // string.
             Some(f) => unsafe {
                 let text = f(error);
                 if text.is_null() {
@@ -1003,9 +1037,7 @@ mod platform {
 
     pub fn open() -> Result<Box<dyn Source>, String> {
         let lib = lib()?;
-        let name = CString::new("Termpaper").unwrap();
-        let stream_name = CString::new("Background sound").unwrap();
-        let device = CString::new("@DEFAULT_MONITOR@").unwrap();
+        let (name, stream_name, device) = (c"Termpaper", c"Background sound", c"@DEFAULT_MONITOR@");
         let spec = SampleSpec {
             format: FLOAT32LE,
             rate: RATE,
@@ -1019,6 +1051,8 @@ mod platform {
             fragsize: (CHUNK * 4) as u32,
         };
         let mut error: c_int = 0;
+        // SAFETY: every pointer is to a live NUL-terminated string or struct, or null where
+        // allowed.
         let stream = unsafe {
             (lib.new)(
                 std::ptr::null(),
@@ -1049,6 +1083,7 @@ mod platform {
 
         fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
             let mut error: c_int = 0;
+            // SAFETY: the stream is live and the buffer holds CHUNK f32s, CHUNK * 4 bytes.
             let got = unsafe {
                 (self.lib.read)(
                     self.stream,
@@ -1067,6 +1102,7 @@ mod platform {
 
     impl Drop for Monitor {
         fn drop(&mut self) {
+            // SAFETY: the stream is live and freed only here, once.
             unsafe { (self.lib.free)(self.stream) };
         }
     }

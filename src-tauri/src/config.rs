@@ -413,7 +413,13 @@ fn signature(path: &Path) -> Option<Signature> {
 /// changes, whether edited by hand or written by any window. Windows ignore changes they already have.
 pub fn start_watcher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let Ok(dir) = data_dir(&app) else { return };
+        let dir = match data_dir(&app) {
+            Ok(dir) => dir,
+            Err(e) => {
+                crate::applog::error(&format!("config: files not watched for changes: {e}"));
+                return;
+            }
+        };
         let mut watched = [
             ("settings", dir.join(SETTINGS_FILE)),
             ("presets", dir.join("presets")),
@@ -435,21 +441,27 @@ pub fn start_watcher(app: tauri::AppHandle) {
                     if *kind == "settings" {
                         apply_log_setting(&dir);
                     }
-                    let _ = app.emit("config-changed", serde_json::json!({ "kind": kind }));
+                    emit_change(&app, kind);
                     // Settings' Shells file may name another file now: that one is watched from here on.
                     if *kind == "settings" {
                         let shells = crate::shell::user_file_in(&dir);
                         if shells != watched[SHELLS].1 {
                             last[SHELLS] = signature(&shells);
                             watched[SHELLS].1 = shells;
-                            let _ =
-                                app.emit("config-changed", serde_json::json!({ "kind": "shells" }));
+                            emit_change(&app, "shells");
                         }
                     }
                 }
             }
         }
     });
+}
+
+/// Tells the windows that `kind`'s files changed (`start_watcher`).
+fn emit_change(app: &tauri::AppHandle, kind: &str) {
+    if let Err(e) = app.emit("config-changed", serde_json::json!({ "kind": kind })) {
+        crate::applog::warn(&format!("config: {kind} change not sent: {e}"));
+    }
 }
 
 #[cfg(test)]

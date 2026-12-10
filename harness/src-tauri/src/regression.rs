@@ -393,6 +393,13 @@ pub fn parse_log(platform: &str, check: &str, stamp: &str, text: &str) -> Option
     })
 }
 
+/// A Windows path (`D:/...`, forward slashes) as WSL has it (`/mnt/d/...`); none for any other path.
+fn wsl_path(windows: &str) -> Option<PathBuf> {
+    let (drive, rest) = windows.split_once(":/")?;
+    (drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase())))
+}
+
 /// A worktree made on Windows, seen from WSL: its `.git` file names its git folder as `D:/...`, which
 /// Linux's git cannot follow. That folder as WSL has it (`/mnt/d/...`), and the worktree's root.
 fn windows_worktree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -406,18 +413,13 @@ fn windows_worktree(dir: &Path) -> Option<(PathBuf, PathBuf)> {
         .strip_prefix("gitdir:")?
         .trim()
         .replace('\\', "/");
-    let (drive, rest) = target.split_once(":/")?;
-    (drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic())).then(|| {
-        (
-            PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase())),
-            root.to_path_buf(),
-        )
-    })
+    Some((wsl_path(&target)?, root.to_path_buf()))
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let mut command = crate::spawn::helper("git");
-    command.arg("-C").arg(dir);
+    // Paths as they are (not quoted with octal escapes for non-ASCII), so the globs match them.
+    command.args(["-c", "core.quotepath=off", "-C"]).arg(dir);
     if let Some((git_dir, root)) = windows_worktree(dir) {
         command
             .arg("--git-dir")
@@ -585,9 +587,9 @@ pub fn head_reflog(dir: &Path) -> Option<String> {
         let path = PathBuf::from(&target);
         if path.is_absolute() && path.exists() {
             path
-        } else if let Some((drive, rest)) = target.split_once(":/").filter(|(d, _)| d.len() == 1) {
+        } else if let Some(wsl) = wsl_path(&target) {
             // A worktree made on Windows, read under WSL.
-            PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase()))
+            wsl
         } else {
             dir.join(target)
         }
@@ -660,12 +662,7 @@ impl<'a> Commits<'a> {
                 .filter(|(drive, _)| drive.len() == 1)
                 .map(|(drive, rest)| PathBuf::from(format!("{}:/{rest}", drive.to_uppercase())));
             // And a Windows run's, from WSL: D:/... is /mnt/d/...
-            let wsl = checkout
-                .split_once(":/")
-                .filter(|(drive, _)| drive.len() == 1)
-                .map(|(drive, rest)| {
-                    PathBuf::from(format!("/mnt/{}/{rest}", drive.to_lowercase()))
-                });
+            let wsl = wsl_path(&checkout);
             let name = checkout.rsplit('/').next().unwrap_or_default().to_string();
             let text = [Some(local), windows, wsl]
                 .into_iter()
@@ -1091,11 +1088,7 @@ impl CheckPlan {
         );
         let width = self.steps.iter().map(|s| s.id.len()).max().unwrap_or(0);
         for s in &self.steps {
-            let kind = if s.kind == Kind::Auto {
-                "auto"
-            } else {
-                "manual"
-            };
+            let kind = s.kind.as_str();
             let text = if s.here && s.runs && matches!(s.status, Status::NotDue { .. }) {
                 format!("{} (runs: its check runs)", s.text(&self.platform))
             } else if s.here {
@@ -1292,8 +1285,7 @@ pub fn plan(
                 })
             },
         );
-        let (streak, _) = streak(&facts.here);
-        let commits = streak_commits(&facts.here);
+        let (streak, commits) = streak(&facts.here);
         let last_pass = facts.here.iter().rev().find(|o| o.passed).map(|o| o.time);
         let runs_it = !matches!(status, Status::NotDue { .. });
         steps.push(StepPlan {
@@ -1319,10 +1311,6 @@ pub fn plan(
         steps,
         all,
     }
-}
-
-fn streak_commits(here: &[Outcome]) -> usize {
-    streak(here).1
 }
 
 fn facts_of(step: &Step, index: usize, runs: &[&Run], platform: &str) -> Facts {
@@ -1458,11 +1446,7 @@ pub fn report(
                 out.push_str(&format!(
                     "- {} ({}): {} passes in a row on {} commits, last {}; {}\n",
                     s.id,
-                    if s.kind == Kind::Auto {
-                        "auto"
-                    } else {
-                        "manual"
-                    },
+                    s.kind.as_str(),
                     s.streak.0,
                     s.streak.1,
                     s.last_pass.map(date).unwrap_or_default(),
@@ -1478,11 +1462,7 @@ pub fn report(
                 out.push_str(&format!(
                     "- {} ({}, {} in a row): {}\n",
                     s.id,
-                    if s.kind == Kind::Auto {
-                        "auto"
-                    } else {
-                        "manual"
-                    },
+                    s.kind.as_str(),
                     s.streak.0,
                     s.text(&p.platform)
                 ));

@@ -101,12 +101,9 @@ pub struct Renderer {
     /// Frozen stills, canvas and content together (the window's frozen budget).
     pub frozen_bytes: f64,
     /// The iframes and xterm terminals in the window's document (a leak hunt's counts).
-    #[serde(default)]
     pub frames: f64,
-    #[serde(default)]
     pub terminals: f64,
     /// The elements in the window's document, its scrollback's live content included (a leak hunt's count).
-    #[serde(default)]
     pub nodes: f64,
 }
 
@@ -240,10 +237,6 @@ pub fn parse(text: &str, pid: u32) -> Result<Raw, String> {
 pub fn command(dir: &Path, pid: u32, span: f64, started: Option<SystemTime>) -> Command {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        /// CREATE_NO_WINDOW: a console program started by this GUI one opens no window, which could take
-        /// the focus.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut c = crate::spawn::helper("powershell.exe");
         c.args([
             "-NoProfile",
@@ -256,8 +249,7 @@ pub fn command(dir: &Path, pid: u32, span: f64, started: Option<SystemTime>) -> 
         .arg("-RootPid")
         .arg(pid.to_string())
         .arg("-Span")
-        .arg(format!("{span}"))
-        .creation_flags(CREATE_NO_WINDOW);
+        .arg(format!("{span}"));
         if let Some(secs) = started.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
             c.arg("-RootStarted").arg(secs.as_secs().to_string());
         }
@@ -333,7 +325,12 @@ pub fn take(
                 return Err(format!("the sampler took over {} s", timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                // Not left running unwatched.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
         }
     }
     let text = out.join().unwrap_or_default();

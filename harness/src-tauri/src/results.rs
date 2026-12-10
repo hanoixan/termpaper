@@ -243,6 +243,19 @@ pub struct StepLine {
     pub regression: Option<String>,
 }
 
+impl StepLine {
+    /// Whether the run asks the step: on this platform, and not left out by --release, --allow-focus,
+    /// --auto-only, --manual or the regression schedule.
+    pub fn asked(&self) -> bool {
+        !self.skipped_here
+            && !self.release_only
+            && !self.focus_only
+            && !self.not_run
+            && !self.not_rechecked
+            && !self.not_due
+    }
+}
+
 /// What the summary says of a step that takes the focus, in a run that does not allow it.
 pub const TAKES_FOCUS: &str = "takes the focus: run with --allow-focus";
 
@@ -266,17 +279,7 @@ fn cell(text: &str) -> String {
 
 /// The run's summary.md.
 pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
-    let here: Vec<&StepLine> = steps
-        .iter()
-        .filter(|s| {
-            !s.skipped_here
-                && !s.release_only
-                && !s.focus_only
-                && !s.not_run
-                && !s.not_rechecked
-                && !s.not_due
-        })
-        .collect();
+    let here: Vec<&StepLine> = steps.iter().filter(|s| s.asked()).collect();
     let release = steps.iter().filter(|s| s.release_only).count();
     let focus = steps
         .iter()

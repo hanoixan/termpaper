@@ -1,5 +1,5 @@
-//! The window's frame (Settings > Window frame, src/frame.ts): Termpaper's own (the default, every window
-//! undecorated, its title bar the page's), or the system's, where the platform draws the frame and its
+//! The window's frame (Settings > Window frame, src/frame.ts): Termpaper's own (every window
+//! undecorated, its title bar the page's), or the system's (the default), where the platform draws the frame and its
 //! window buttons and the page draws the tab strip beside or below them
 //! (reference/designs/native-window-look.md, "The designs as built").
 //!
@@ -363,7 +363,7 @@ pub fn build_version(image: &[u8]) -> Option<(String, String)> {
     for _ in 0..commands {
         let (cmd, size) = (word(at)?, word(at + 4)? as usize);
         if cmd == LC_BUILD_VERSION {
-            // platform, minos, sdk: each version xxxx.yy.zz in nibbles.
+            // platform, minos, sdk: each version X.Y.Z packed as 16.8.8 bits.
             let version = |v: u32| {
                 let (major, minor, patch) = (v >> 16, (v >> 8) & 0xff, v & 0xff);
                 if patch == 0 {
@@ -624,9 +624,7 @@ mod windows {
     static BARE: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 
     fn bare(hwnd: isize) -> bool {
-        BARE.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&hwnd)
+        crate::session::lock(&BARE).contains(&hwnd)
     }
 
     /// The window's bar hides (`hidden`) or is back: DWM's frame and buttons follow, and its page is told
@@ -637,7 +635,7 @@ mod windows {
         };
         let hwnd = hwnd.0 as isize;
         {
-            let mut windows = BARE.lock().unwrap_or_else(|e| e.into_inner());
+            let mut windows = crate::session::lock(&BARE);
             windows.retain(|w| *w != hwnd);
             if hidden {
                 windows.push(hwnd);
@@ -679,6 +677,8 @@ mod windows {
         }
     }
 
+    // SAFETY (the Win32 calls through this module): each takes a window handle and plain-old-data
+    // out-pointers to locals; a handle gone stale makes the call fail (checked or harmless), never UB.
     fn dpi(hwnd: isize) -> u32 {
         match unsafe { GetDpiForWindow(hwnd) } {
             0 => 96,
@@ -871,10 +871,9 @@ mod windows {
     /// none while the bar hides (full screen mode, `set_bar_hidden`): the wanted strip again once it is back.
     fn extend_frame(hwnd: isize) {
         let scale = f64::from(dpi(hwnd)) / 96.0;
-        let wanted = WANTED
-            .lock()
-            .ok()
-            .and_then(|w| w.as_ref().and_then(|m| m.get(&hwnd).copied()))
+        let wanted = crate::session::lock(&WANTED)
+            .as_ref()
+            .and_then(|m| m.get(&hwnd).copied())
             .unwrap_or(0.0);
         let margins = Margins {
             left: 0,
@@ -891,10 +890,8 @@ mod windows {
 
     /// The window `hwnd` is gone: its wanted strip goes with it.
     fn forget_strip_height(hwnd: isize) {
-        if let Ok(mut w) = WANTED.lock() {
-            if let Some(m) = w.as_mut() {
-                m.remove(&hwnd);
-            }
+        if let Some(m) = crate::session::lock(&WANTED).as_mut() {
+            m.remove(&hwnd);
         }
     }
 
@@ -904,9 +901,9 @@ mod windows {
             return;
         };
         let hwnd = hwnd.0 as isize;
-        if let Ok(mut w) = WANTED.lock() {
-            w.get_or_insert_with(Default::default).insert(hwnd, height);
-        }
+        crate::session::lock(&WANTED)
+            .get_or_insert_with(Default::default)
+            .insert(hwnd, height);
         extend_frame(hwnd);
     }
 
@@ -1040,18 +1037,48 @@ mod windows {
         }
     }
 
-    /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from a thread of
-    /// its own: nothing of Tauri's runs inside the window procedure.
+    /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from one worker
+    /// thread made at the first such change: nothing of Tauri's runs inside the window procedure.
     fn tell_page(state: Option<&State>) {
-        if let Some(state) = state {
-            let window = state.window.clone();
-            std::thread::spawn(move || {
-                use tauri::Emitter;
-                let _ = window.emit_to(window.label(), super::EVENT, ());
-            });
+        static WORKER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<tauri::Window>>> =
+            std::sync::OnceLock::new();
+        let Some(state) = state else {
+            return;
+        };
+        let worker = WORKER.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<tauri::Window>();
+            let spawned = std::thread::Builder::new()
+                .name("frame-tell-page".into())
+                .spawn(move || {
+                    use tauri::Emitter;
+                    for window in rx {
+                        if let Err(e) = window.emit_to(window.label(), super::EVENT, ()) {
+                            crate::applog::warn(&format!(
+                                "window frame: window {} not told its frame changed: {e}",
+                                window.label()
+                            ));
+                        }
+                    }
+                });
+            match spawned {
+                Ok(_) => Some(tx),
+                Err(e) => {
+                    crate::applog::warn(&format!(
+                        "window frame: no thread to tell pages their frame changed: {e}"
+                    ));
+                    None
+                }
+            }
+        });
+        if let Some(tx) = worker {
+            let _ = tx.send(state.window.clone());
         }
     }
 
+    /// # Safety
+    /// Called by comctl32 alone, on the window's thread, with `data` the `Box<State>` `install` leaked
+    /// (freed here at WM_NCDESTROY, the last message) and `lparam` what `msg` documents: for
+    /// WM_NCCALCSIZE with `wparam` set, an NCCALCSIZE_PARAMS the system owns for the call.
     unsafe extern "system" fn subclass(
         hwnd: isize,
         msg: u32,
@@ -1150,9 +1177,7 @@ mod windows {
                 result
             }
             WM_NCDESTROY => {
-                BARE.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|w| *w != hwnd);
+                crate::session::lock(&BARE).retain(|w| *w != hwnd);
                 RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
                 // Its strip's height goes with it: a window given its handle later starts from none.
                 forget_strip_height(hwnd);
@@ -1188,6 +1213,8 @@ mod windows {
             dpi: std::cell::Cell::new(dpi(hwnd)),
             pressed: std::cell::Cell::new(0),
         }));
+        // SAFETY: `state` is a fresh Box, freed here if the subclass is refused, else by `subclass` at
+        // WM_NCDESTROY; this is the window's own thread (`on_window_thread`), so it is never shared.
         unsafe {
             if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
                 drop(Box::from_raw(state));
@@ -1507,11 +1534,15 @@ mod windows {
         let mid_y = (b.top.max(0) + b.bottom) / 2;
         let center = screen_at((b.left + b.right) / 2, mid_y);
         let shows = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) } == hwnd;
-        // The rect off the screen in one copy, as BGRA (a pixel at a time off the screen is slow).
-        let read = || -> Vec<u32> {
+        // The buttons' rect on the screen: its left, top, width and height.
+        let on_screen = || {
             let (top, bottom) = (screen_at(0, b.top.max(0)).y, screen_at(0, b.bottom).y);
             let (left, right) = (screen_at(b.left, 0).x, screen_at(b.right, 0).x);
-            let (w, h) = ((right - left).max(1), (bottom - top).max(1));
+            (left, top, (right - left).max(1), (bottom - top).max(1))
+        };
+        // The rect off the screen in one copy, as BGRA (a pixel at a time off the screen is slow).
+        let read = || -> Vec<u32> {
+            let (left, top, w, h) = on_screen();
             let mut bits = vec![0u8; (w * h * 4) as usize];
             unsafe {
                 let screen = GetDC(0);
@@ -1561,14 +1592,8 @@ mod windows {
         // Each third of the rect (minimize, maximize, close): the share that changed, and its mean color
         // before and after (DWM's own hover or pressed look changes a button's middle; old-style buttons
         // paint gray faces and edges).
-        let (w_px, h_px) = {
-            let (top, bottom) = (screen_at(0, b.top.max(0)).y, screen_at(0, b.bottom).y);
-            let (left, right) = (screen_at(b.left, 0).x, screen_at(b.right, 0).x);
-            (
-                (right - left).max(1) as usize,
-                (bottom - top).max(1) as usize,
-            )
-        };
+        let (_, _, w_px, h_px) = on_screen();
+        let (w_px, h_px) = (w_px as usize, h_px as usize);
         let after = if shows { read() } else { Vec::new() };
         let thirds: Vec<serde_json::Value> = (0..3)
             .map(|third_i| {
@@ -1856,9 +1881,6 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2_foundation::NSRect;
 
-    /// The window's title bar is macOS's own, as any titled window has it: logged as it is made, and
-    /// again two seconds after its first move, resize or focus change, on the main thread (a run's log
-    /// then says what was shown: nothing else can see the window).
     /// The page entirely below the title bar, as a plain titled window has it (Terminal's, TextEdit's):
     /// Tauri's default title bar style (`Visible`) sets NSWindowStyleMaskFullSizeContentView, which puts
     /// the content under the title bar. Cleared here, keeping what has the keyboard (a new style mask can
@@ -1869,6 +1891,8 @@ mod mac {
             return;
         };
         let w = w as *mut AnyObject;
+        // SAFETY: `w` is tao's live NSWindow, messaged on the main thread; each selector is NSWindow's
+        // own with the argument and return types AppKit declares.
         unsafe {
             let mask: usize = msg_send![w, styleMask];
             if mask & FULL_SIZE_CONTENT_VIEW == 0 {
@@ -1882,11 +1906,23 @@ mod mac {
         }
     }
 
+    /// The window's title bar is macOS's own, as any titled window has it: logged as it is made, and
+    /// again two seconds after its first move, resize or focus change, on the main thread (a run's log
+    /// then says what was shown: nothing else can see the window).
     pub fn log_when_shown(window: &tauri::Window) {
-        let label = window.label();
-        match window.ns_window() {
-            Ok(w) => log_title_bar(label, "before it is shown", w as *mut AnyObject),
-            Err(_) => crate::applog::warn(&format!("window {label}: macOS title bar: no NSWindow")),
+        // AppKit is read on the main thread alone: `on_window_ready` may run elsewhere.
+        let first = window.clone();
+        let log_first = move || match first.ns_window() {
+            Ok(w) => log_title_bar(first.label(), "before it is shown", w as *mut AnyObject),
+            Err(_) => crate::applog::warn(&format!(
+                "window {}: macOS title bar: no NSWindow",
+                first.label()
+            )),
+        };
+        if objc2::MainThreadMarker::new().is_some() {
+            log_first();
+        } else {
+            let _ = window.run_on_main_thread(log_first);
         }
         let done = std::sync::atomic::AtomicBool::new(false);
         let shown = window.clone();
@@ -1916,6 +1952,8 @@ mod mac {
     fn log_title_bar(label: &str, when: &str, w: *mut AnyObject) {
         const TITLED: usize = 1;
         const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
+        // SAFETY: as in `content_below_title_bar`: a live NSWindow on the main thread, NSWindow's and
+        // NSButton's own selectors with AppKit's types; a missing button is null and skipped.
         unsafe {
             let mask: usize = msg_send![w, styleMask];
             let frame: NSRect = msg_send![w, frame];

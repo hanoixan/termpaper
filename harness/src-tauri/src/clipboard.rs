@@ -76,12 +76,7 @@ const TOOL_WAIT: Duration = Duration::from_secs(10);
 fn run(mut command: std::process::Command, input: Option<&str>) -> Result<String, String> {
     use std::io::{Read, Write};
     use std::process::Stdio;
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    // Every caller's command comes from spawn::helper, which already sets CREATE_NO_WINDOW.
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -113,8 +108,15 @@ fn run(mut command: std::process::Command, input: Option<&str>) -> Result<String
     let err = drain(child.stderr.take());
     let until = Instant::now() + TOOL_WAIT;
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                // Not left running unwatched.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
         }
         if Instant::now() >= until {
             // Killed, its pipes close, and the threads end.
@@ -253,6 +255,7 @@ fn keep() -> Result<(), String> {
     on_main(|| {
         let board = board();
         // Every target the text has (gtk-rs has no binding for it).
+        // SAFETY: on the GTK main thread, with a live clipboard; null targets means every target.
         unsafe {
             use gtk::glib::translate::ToGlibPtr;
             gtk::ffi::gtk_clipboard_set_can_store(board.to_glib_none().0, std::ptr::null(), 0);

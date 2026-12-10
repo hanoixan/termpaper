@@ -212,7 +212,7 @@ mod live {
     /// The event a page says it listens on (READY_EVENT there).
     const READY_EVENT: &str = "devharness-ready";
 
-    /// The methods a window's page answers (bridge.ts `METHODS`).
+    /// The methods a window's page answers (the cases of bridge.ts `answer`).
     const PAGE_METHODS: [&str; 89] = [
         "pane.textBox",
         "pane.pageBox",
@@ -323,9 +323,7 @@ mod live {
     static READY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        mutex
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::session::lock(mutex)
     }
 
     /// What the harness gave this run (its variables, read once at start).
@@ -578,11 +576,10 @@ mod live {
         })
     }
 
-    /// Whether the app's windows are Wayland ones (Linux with a Wayland display, GDK not made X11).
+    /// Whether the app's windows are Wayland ones (screen_space.rs's test, which reads a GDK_BACKEND
+    /// list such as `x11,wayland` by its first entry, as GDK does).
     fn wayland() -> bool {
-        cfg!(target_os = "linux")
-            && std::env::var("GDK_BACKEND").map_or(true, |b| b != "x11")
-            && std::env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty())
+        crate::screen_space::wayland()
     }
 
     /// KDE on Wayland: KWin places windows and reads their places back (kwin.rs).
@@ -721,17 +718,24 @@ mod live {
             .as_array()
             .ok_or("app.opened needs urls")?
             .iter()
-            .map(|u| u.as_str().map(str::to_string).ok_or("app.opened's urls are strings"))
+            .map(|u| {
+                u.as_str()
+                    .map(str::to_string)
+                    .ok_or("app.opened's urls are strings")
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let urls = texts
             .iter()
-            .map(|t| tauri::Url::parse(t).map_err(|e| RpcError::failed(format!("not a URL: {t}: {e}"))))
+            .map(|t| {
+                tauri::Url::parse(t).map_err(|e| RpcError::failed(format!("not a URL: {t}: {e}")))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let executable = |p: &std::path::Path| {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                std::fs::metadata(p)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
             }
             #[cfg(not(unix))]
             {
@@ -957,16 +961,20 @@ mod live {
         let state = || ask_page(app, "ui.state", json!({ "window": target }));
         let count = |state: &Value| state["tabs"].as_array().map_or(0, |t| t.len() as u64);
         let asked = Instant::now();
-        let mut after = state()?;
-        while dragged.is_ok()
-            && count(&after) <= tabs_before
-            && asked.elapsed() < Duration::from_secs(15)
-        {
-            std::thread::sleep(Duration::from_millis(100));
-            after = state()?;
-        }
-        // Whatever came of it, a later drop reads GDK again.
+        let waited = (|| {
+            let mut after = state()?;
+            while dragged.is_ok()
+                && count(&after) <= tabs_before
+                && asked.elapsed() < Duration::from_secs(15)
+            {
+                std::thread::sleep(Duration::from_millis(100));
+                after = state()?;
+            }
+            Ok::<_, RpcError>(after)
+        })();
+        // Whatever came of it (a failed read too), a later drop reads GDK again.
         *lock(&DROP_POINTER) = None;
+        let after = waited?;
         dragged?;
         // A window opened for the tab instead would show up a moment after.
         std::thread::sleep(Duration::from_millis(500));
@@ -1082,13 +1090,17 @@ mod live {
             ))
         };
         let asked = Instant::now();
-        let mut after = counts()?;
-        while dragged.is_ok() && after.0 <= panes_before && asked.elapsed() < wait {
-            std::thread::sleep(Duration::from_millis(100));
-            after = counts()?;
-        }
-        // Whatever came of it, a later drop reads GDK again.
+        let waited = (|| {
+            let mut after = counts()?;
+            while dragged.is_ok() && after.0 <= panes_before && asked.elapsed() < wait {
+                std::thread::sleep(Duration::from_millis(100));
+                after = counts()?;
+            }
+            Ok::<_, RpcError>(after)
+        })();
+        // Whatever came of it (a failed read too), a later drop reads GDK again.
         *lock(&DROP_POINTER) = None;
+        let after = waited?;
         let dragged = dragged?;
         // A window opened for it instead would show up a moment after.
         std::thread::sleep(Duration::from_millis(500));
@@ -1436,6 +1448,9 @@ mod live {
         let (tx, rx) = mpsc::channel::<Result<&'static str, String>>();
         window
             .with_webview(move |webview| {
+                // SAFETY (the WebView2 calls here and in `win_heap`): COM methods through the
+                // `webview2_com` wrappers, on the main thread where `with_webview` runs, each object
+                // and string owned for the call.
                 #[cfg(windows)]
                 let done = (|| -> Result<&'static str, String> {
                     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
@@ -1480,6 +1495,9 @@ mod live {
                 let done = {
                     use objc2::runtime::AnyObject;
                     use objc2::{msg_send, sel};
+                    // SAFETY: `inner()` is wry's live WKWebView, messaged on the main thread
+                    // (`with_webview`); each selector is WebKit's with the types it declares, and the
+                    // private one is sent only where the pool responds to it.
                     let wk = unsafe { &*(webview.inner() as *const AnyObject) };
                     unsafe {
                         let config: *mut AnyObject = msg_send![wk, configuration];
@@ -1517,11 +1535,13 @@ mod live {
     fn malloc_heap_mb() -> Option<f64> {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
+            // SAFETY: mallinfo2 takes nothing and returns a plain struct.
             let info = unsafe { libc::mallinfo2() };
             Some((info.uordblks + info.hblkhd) as f64 / 1048576.0)
         }
         #[cfg(target_os = "macos")]
         {
+            // SAFETY: a plain C struct, zero a valid value, filled in for every zone (null zone).
             let mut stats: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
             unsafe { libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
             Some(stats.size_in_use as f64 / 1048576.0)
@@ -1536,8 +1556,8 @@ mod live {
     /// "holders": {class: [[holder class.edge, count]...]}}` for the classes with the most objects).
     /// macOS: through the WKWebView's own Web Inspector, connected without a window (developer extras on,
     /// `_inspector`'s `connect`), its Heap domain's snapshot taken in the frontend (js_heap.js), and the
-    /// inspector closed again. Elsewhere an error: WebView2's and WebKitGTK's heaps are read through their
-    /// own protocols (CDP, scripts/repro/webkit-heap.mjs).
+    /// inspector closed again. Windows: through CDP (`win_heap`). Linux: an error (WebKitGTK's heap is
+    /// read through its own remote inspector).
     fn js_heap(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
         #[cfg(target_os = "macos")]
         {
@@ -1642,6 +1662,9 @@ mod live {
             let (tx, rx) = mpsc::channel();
             window
                 .with_webview(move |webview| {
+                    // SAFETY: wry's WKWebView, alive for the call, on the main thread. Every
+                    // `msg_send` of this module is sent to it (or to its inspector, checked non-null
+                    // and for the selector first) on that thread, with WebKit's declared types.
                     let view = unsafe { &*(webview.inner() as *const AnyObject) };
                     let _ = tx.send(f(view));
                 })
@@ -1682,7 +1705,7 @@ mod live {
                                 .as_bool()
                                 .then(|| (*(result as *const NSString)).to_string())
                         };
-                        if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                        if let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
                             let _ = tx.send(text);
                         }
                     });
@@ -2111,7 +2134,6 @@ mod live {
         Ok(Value::Null)
     }
 
-    /// A request for a window's page: sent once the page listens, answered through REPLY_EVENT.
     /// Two windows' background pages read alike: `background.stats` asked of each window in `windows`
     /// (the rest of `params` its params), and the `fields` (dotted paths into its answer) set side by side:
     /// `same` when each is equal in both, and with `want` (true or false) `matches` when that is what came.
@@ -2208,6 +2230,7 @@ mod live {
         )
     }
 
+    /// A request for a window's page: sent once the page listens, answered through REPLY_EVENT.
     fn ask_page(app: &tauri::AppHandle, method: &str, params: Value) -> Result<Value, RpcError> {
         let label = label_of(&params).to_string();
         let asked = Instant::now();
@@ -2430,6 +2453,15 @@ mod live {
         let sign = if dx < 0.0 { -1.0 } else { 1.0 };
         // The readings, on a thread of their own: (when, how far the picture moved with the window).
         let reading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        // The reader stops however this ends: a step that fails returns early and must not leave it
+        // reading the screen for the rest of the run.
+        struct StopReading(Arc<AtomicBool>);
+        impl Drop for StopReading {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _stop_reading = StopReading(reading.clone());
         let reader = {
             let (reading, window, reference) = (reading.clone(), window.clone(), reference.clone());
             std::thread::spawn(move || {
@@ -2630,6 +2662,9 @@ mod live {
             let (tx, rx) = mpsc::channel::<Option<(f64, f64)>>();
             window
                 .with_webview(move |webview| {
+                    // SAFETY: wry's live WKWebView and its NSWindow, messaged on the main thread
+                    // (`with_webview`) with AppKit's selectors and types; the primary screen is
+                    // checked non-null.
                     #[cfg(target_os = "macos")]
                     let at = unsafe {
                         use objc2::msg_send;
@@ -3027,9 +3062,12 @@ mod live {
                 .hwnd()
                 .map_err(|e| RpcError::failed(e.to_string()))?
                 .0 as isize;
+            const SW_SHOWMINNOACTIVE: i32 = 7;
+            // SAFETY: a plain Win32 call on this process's window, on its thread; a stale handle
+            // makes it fail, never UB.
             window
                 .run_on_main_thread(move || unsafe {
-                    ShowWindow(hwnd, 7);
+                    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
                 })
                 .map_err(|e| RpcError::failed(e.to_string()))?;
         }
@@ -3229,6 +3267,8 @@ mod live {
                 };
                 #[cfg(target_os = "macos")]
                 {
+                    // SAFETY: `inner()` is wry's live WKWebView, borrowed on the main thread for
+                    // the call.
                     let wk = unsafe { &*(webview.inner() as *const objc2_web_kit::WKWebView) };
                     crate::capture::mac::snapshot_as_shown(wk, done);
                 }

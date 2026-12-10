@@ -60,10 +60,7 @@ fn ctrl_c() -> Option<String> {
 
 impl ProgramPlan {
     pub fn applies(&self, platform: &Platform) -> bool {
-        self.platforms.as_ref().is_none_or(|list| {
-            list.iter()
-                .any(|p| *p == platform.os || (platform.wsl && p == "wsl"))
-        })
+        platform.is_in(self.platforms.as_deref())
     }
 
     /// What is wrong with it, if anything.

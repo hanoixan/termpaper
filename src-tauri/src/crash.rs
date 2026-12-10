@@ -98,6 +98,8 @@ fn failed_frames_include(
     let Ok(args) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() else {
         return false;
     };
+    // SAFETY (each unsafe below): COM calls on live interfaces from the event's own arguments,
+    // with live out-pointers, on the thread the event runs on.
     let Ok(frames) = (unsafe { args.FrameInfosForFailedProcess() }) else {
         return false;
     };
@@ -147,7 +149,9 @@ pub fn watch(webview: &tauri::Webview) {
             return;
         }
         let app = webview.app_handle().clone();
-        let _ = webview.with_webview(move |platform| {
+        let watched = webview.with_webview(move |platform| {
+            // SAFETY (each unsafe in this closure): COM calls on live interfaces (the window's
+            // controller, the event's sender and arguments), with live out-pointers.
             let added = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
                 let label = label.clone();
                 let recovery = std::sync::Mutex::new(Recovery::default());
@@ -172,11 +176,15 @@ pub fn watch(webview: &tauri::Webview) {
                         })
                     {
                         use tauri::Emitter;
-                        let _ = app.emit_to(
+                        if let Err(e) = app.emit_to(
                             tauri::EventTarget::webview_window(label.clone()),
                             FRAME_GONE_EVENT,
                             (),
-                        );
+                        ) {
+                            crate::applog::warn(&format!(
+                                "window {label}: the background frame's end was not sent: {e}"
+                            ));
+                        }
                     }
                     // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
                     if crate::recycle::recycling(&label) {
@@ -209,11 +217,20 @@ pub fn watch(webview: &tauri::Webview) {
                             // After this handler returns, not inside WebView2's callback.
                             // Destroyed ends its shells; the dead page cannot run a close handler.
                             let (app2, label) = (app.clone(), label.clone());
-                            let _ = app.run_on_main_thread(move || {
+                            let closed = app.run_on_main_thread(move || {
                                 if let Some(window) = app2.get_webview_window(&label) {
-                                    let _ = crate::teardown::destroy(&window);
+                                    if let Err(e) = crate::teardown::destroy(&window) {
+                                        crate::applog::error(&format!(
+                                            "window {label}: not closed after its page failed: {e}"
+                                        ));
+                                    }
                                 }
                             });
+                            if let Err(e) = closed {
+                                crate::applog::error(&format!(
+                                    "crash: a failed window's close was not queued: {e}"
+                                ));
+                            }
                         }
                         Action::Nothing => {}
                     }
@@ -227,6 +244,9 @@ pub fn watch(webview: &tauri::Webview) {
                 crate::applog::warn(&format!("crash: ProcessFailed not watched: {e}"));
             }
         });
+        if let Err(e) = watched {
+            crate::applog::warn(&format!("crash: ProcessFailed not watched: {e}"));
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -241,7 +261,7 @@ pub fn watch(webview: &tauri::Webview) {
             return;
         }
         let app = webview.app_handle().clone();
-        let _ = webview.with_webview(move |platform| {
+        let watched = webview.with_webview(move |platform| {
             use webkit2gtk::WebViewExt;
             let recovery = std::sync::Mutex::new(Recovery::default());
             platform
@@ -267,6 +287,9 @@ pub fn watch(webview: &tauri::Webview) {
                     act(&app, &label, action, || view.reload());
                 });
         });
+        if let Err(e) = watched {
+            crate::applog::warn(&format!("crash: web process end not watched: {e}"));
+        }
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = webview;

@@ -199,6 +199,16 @@ pub enum Kind {
     Manual,
 }
 
+impl Kind {
+    /// Its name, as a check list writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Auto => "auto",
+            Kind::Manual => "manual",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Step {
@@ -366,7 +376,8 @@ impl Platform {
         }
     }
 
-    fn is_in(&self, only: Option<&[String]>) -> bool {
+    /// Whether a `platforms` list (none: every platform) takes this platform.
+    pub fn is_in(&self, only: Option<&[String]>) -> bool {
         only.is_none_or(|list| {
             !(self.wsl && list.iter().any(|p| p == "-wsl"))
                 && list

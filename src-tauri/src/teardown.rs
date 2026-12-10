@@ -12,12 +12,20 @@
 pub fn destroy(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let _ = window.with_webview(|webview| {
+        let ended = window.with_webview(|webview| {
             let view = webview.inner() as *mut objc2::runtime::AnyObject;
             if !view.is_null() {
+                // SAFETY: wry's live WKWebView for this window, on the main thread (where
+                // `with_webview` runs).
                 unsafe { mac::close_page(&*view) };
             }
         });
+        if let Err(e) = ended {
+            crate::applog::warn(&format!(
+                "window {}: its page was not ended before the window: {e}",
+                window.label()
+            ));
+        }
     }
     #[allow(clippy::disallowed_methods)] // the one place it is called (clippy.toml)
     window.destroy()

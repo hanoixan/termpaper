@@ -60,6 +60,7 @@ fn start(file: &Path) -> Result<Playing, String> {
     let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
     // SND_ASYNC: it returns at once, the sound playing on winmm's own thread; SND_NODEFAULT: a file it
     // cannot play is an error, not the system's default sound.
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call; SND_FILENAME copies it.
     let ok = unsafe {
         PlaySoundW(
             PCWSTR(wide.as_ptr()),
@@ -106,6 +107,7 @@ fn start(file: &Path) -> Result<Playing, String> {
 pub fn stop() -> Option<&'static str> {
     let was = playing().take()?;
     #[cfg(windows)]
+    // SAFETY: a null sound name is PlaySoundW's documented way to stop.
     unsafe {
         use windows::core::PCWSTR;
         use windows::Win32::Media::Audio::{PlaySoundW, SND_FLAGS};

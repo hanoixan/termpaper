@@ -92,7 +92,11 @@ pub fn from_settings(json: &str) -> Setting {
     let json = json.strip_prefix('\u{feff}').unwrap_or(json);
     serde_json::from_str::<serde_json::Value>(json)
         .ok()
-        .and_then(|v| v.get("theme").and_then(|t| t.as_str()).map(Setting::from_name))
+        .and_then(|v| {
+            v.get("theme")
+                .and_then(|t| t.as_str())
+                .map(Setting::from_name)
+        })
         .unwrap_or_default()
 }
 
@@ -164,6 +168,7 @@ pub fn init(app: &tauri::AppHandle) {
     store(setting);
     // The desktop's own GTK dark preference, before the first window is given a theme (`apply`).
     #[cfg(target_os = "linux")]
+    // Set once a run: a second `init` keeps the first reading.
     let _ = GTK_DARK_AT_START.set(gtk_prefers_dark_now());
     crate::applog::info(&format!("theme: {} at start", setting.name()));
 }
@@ -209,6 +214,8 @@ pub fn os_dark() -> Option<bool> {
 fn mac_appearance() -> Option<String> {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+    // SAFETY: on the main thread (the callers'); each object is checked non-null before a message is
+    // sent to it, and UTF8String's buffer is copied out while `name` lives.
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         if app.is_null() {
@@ -280,6 +287,7 @@ pub fn watch_portal(changed: impl Fn() + 'static) {
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return;
     };
+    // The subscription's id is not kept: it is never unsubscribed.
     let _ = bus.signal_subscribe(
         Some("org.freedesktop.portal.Desktop"),
         Some("org.freedesktop.portal.Settings"),
@@ -339,11 +347,13 @@ pub fn set_theme_setting(app: tauri::AppHandle, theme: String) {
         apply(window, true);
     }
     for window in windows.values() {
-        let _ = window.emit_to(
+        if let Err(e) = window.emit_to(
             window.label(),
             crate::chrome::EVENT,
             crate::chrome::state(window),
-        );
+        ) {
+            crate::applog::warn(&format!("theme: {} not told: {e}", window.label()));
+        }
     }
     #[cfg(windows)]
     crate::frame::title_row_changed(&app);
@@ -415,12 +425,21 @@ mod tests {
         // forced Dark is not the desktop's mode (chrome.rs gives the desktop's colors only in its mode).
         let desktop = desktop_gtk_dark(Some(Some(false)), Some(true));
         assert_eq!(desktop, Some(false));
-        assert_eq!(resolve(Setting::System, linux_dark(None, desktop)), Mode::Light);
+        assert_eq!(
+            resolve(Setting::System, linux_dark(None, desktop)),
+            Mode::Light
+        );
         // Likewise a dark desktop with Light forced.
         let desktop = desktop_gtk_dark(Some(Some(true)), Some(false));
-        assert_eq!(resolve(Setting::System, linux_dark(None, desktop)), Mode::Dark);
+        assert_eq!(
+            resolve(Setting::System, linux_dark(None, desktop)),
+            Mode::Dark
+        );
         // The portal, which the app never writes, still comes first.
-        assert_eq!(linux_dark(Some(1), desktop_gtk_dark(Some(Some(false)), Some(false))), Some(true));
+        assert_eq!(
+            linux_dark(Some(1), desktop_gtk_dark(Some(Some(false)), Some(false))),
+            Some(true)
+        );
         // Not read at start (no GTK then): the live preference.
         assert_eq!(desktop_gtk_dark(None, Some(true)), Some(true));
         assert_eq!(desktop_gtk_dark(Some(None), Some(true)), None);

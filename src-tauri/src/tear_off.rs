@@ -33,7 +33,13 @@ impl TearOffs {
         within: Duration,
         release: impl FnOnce(&[String]),
     ) -> String {
-        self.offer_as(uuid::Uuid::new_v4().to_string(), payload, sessions, within, release)
+        self.offer_as(
+            uuid::Uuid::new_v4().to_string(),
+            payload,
+            sessions,
+            within,
+            release,
+        )
     }
 
     /// `offer` under a token of the caller's (a parked window's, `parked_token`): an earlier offer under it
@@ -95,12 +101,20 @@ impl TearOffs {
     /// Every parked window (offered under `parked_token`), taken: its window id, payload and sessions.
     pub fn take_parked(&self) -> Vec<(String, String, Vec<String>)> {
         let mut offers = self.locked();
-        let tokens: Vec<String> = offers.keys().filter(|t| t.starts_with("window:")).cloned().collect();
+        let tokens: Vec<String> = offers
+            .keys()
+            .filter(|t| t.starts_with("window:"))
+            .cloned()
+            .collect();
         tokens
             .into_iter()
             .filter_map(|t| {
                 let offer = offers.remove(&t)?;
-                Some((t["window:".len()..].to_string(), offer.payload, offer.sessions))
+                Some((
+                    t["window:".len()..].to_string(),
+                    offer.payload,
+                    offer.sessions,
+                ))
             })
             .collect()
     }
@@ -118,7 +132,7 @@ impl TearOffs {
 
     /// The offers, the expired ones dropped.
     fn locked(&self) -> std::sync::MutexGuard<'_, HashMap<String, Offer>> {
-        let mut offers = self.0.lock().unwrap();
+        let mut offers = self.0.lock().unwrap_or_else(crate::applog::recovered);
         let now = Instant::now();
         offers.retain(|_, o| o.until > now);
         offers
@@ -141,6 +155,7 @@ pub fn offer_tab(
 ) -> String {
     offers.offer(payload, ids, within, |ids| {
         for id in ids {
+            // Err only for a session that has already ended: nothing to hold.
             let _ = sessions.release(id, None, within);
         }
     })
@@ -168,6 +183,7 @@ pub fn park_window(
 ) -> String {
     offers.offer_as(parked_token(window_id), payload, ids, within, |ids| {
         for id in ids {
+            // Err only for a session that has already ended: nothing to hold.
             let _ = sessions.release(id, None, within);
         }
     })
@@ -186,6 +202,7 @@ pub fn retarget_tab(
     offers
         .extend(token, target, within, |ids| {
             for id in ids {
+                // Err only for a session that has already ended: nothing to hold.
                 let _ = sessions.release(id, Some(target), within);
             }
         })
@@ -304,7 +321,13 @@ mod tests {
         let token = offers.offer_as(parked_token("w1"), "old".into(), ids(&["s1"]), LONG, |_| {});
         assert_eq!(token, "window:w1");
         // Parked again (the page parked, then parked once more before it went): the later one counts.
-        offers.offer_as(parked_token("w1"), "new".into(), ids(&["s1", "s2"]), LONG, |_| {});
+        offers.offer_as(
+            parked_token("w1"),
+            "new".into(),
+            ids(&["s1", "s2"]),
+            LONG,
+            |_| {},
+        );
         assert_eq!(offers.claim(&parked_token("w2"), |_| {}), None);
         assert_eq!(
             offers.claim(&parked_token("w1"), |_| {}),

@@ -352,7 +352,7 @@ pub fn icon_for(name: &str, id: &str, command: &str) -> Icon {
     let (fill, stroke) = PALETTE[(h % PALETTE.len() as u32) as usize];
     let border =
         [Border::Solid, Border::None, Border::Double, Border::Dashed][((h / 12) % 4) as usize];
-    let round = (h / 48) % 2 == 0;
+    let round = (h / 48).is_multiple_of(2);
     let ink = ink_on(fill);
     // A name with no letter or digit (a symbol, a blank) takes the command's, else the prompt.
     let (glyph, mark) = match letter(name).or_else(|| letter(&program(command))) {
@@ -392,7 +392,12 @@ fn ink_on(fill: &str) -> &'static str {
 fn luminance(hex: &str) -> f64 {
     let hex = hex.trim_start_matches('#');
     let channel = |i: usize| {
-        let v = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)) / 255.0;
+        // A short or non-ASCII color reads as black rather than panic (`contrast` is public).
+        let byte = hex
+            .get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .unwrap_or(0);
+        let v = f64::from(byte) / 255.0;
         if v <= 0.039_28 {
             v / 12.92
         } else {
@@ -456,6 +461,13 @@ pub fn ensure(dir: &Path, name: &str, id: &str, command: &str) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_malformed_color_reads_as_black_without_panicking() {
+        assert_eq!(luminance("#"), 0.0);
+        assert_eq!(luminance("#é1"), 0.0);
+        assert!((contrast(WHITE, "#1") - 21.0).abs() < 1e-9);
+    }
 
     /// The icons once shipped in src-tauri/shells/icons, as they were.
     const SHIPPED: [(&str, &str, &str, &str); 6] = [

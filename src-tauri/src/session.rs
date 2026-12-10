@@ -666,7 +666,11 @@ impl SessionManager {
     /// reader cut (waiting up to `within`), what it held taken, and its handles as this process has them.
     /// It is this run's no more: nothing here ends it (its entry is kept from dropping, which would close
     /// it), and an exit of this run leaves it be. None if it is not on its way (or not there).
-    pub fn take_moving(&self, id: &str, within: std::time::Duration) -> Option<crate::restart::MovedSession> {
+    pub fn take_moving(
+        &self,
+        id: &str,
+        within: std::time::Duration,
+    ) -> Option<crate::restart::MovedSession> {
         let entry = lock(&self.sessions).get(id).cloned();
         if let Some(entry) = entry {
             if !entry.owner.lock().moving {
@@ -674,7 +678,9 @@ impl SessionManager {
             }
             lock(&self.sessions).remove(id);
             if !entry.owner.flow().cut(within) {
-                crate::applog::warn(&format!("restart: session {id}'s reader did not stop in time"));
+                crate::applog::warn(&format!(
+                    "restart: session {id}'s reader did not stop in time"
+                ));
             }
             let (held, exited, code) = crate::restart::held_parts(entry.owner.take_held());
             let moved = {
@@ -688,7 +694,11 @@ impl SessionManager {
                     cols: size.map_or(80, |s| s.cols),
                     rows: size.map_or(24, |s| s.rows),
                     history_token: pty.history_token.clone(),
-                    handles: if exited { None } else { crate::restart::handles_of(&pty) },
+                    handles: if exited {
+                        None
+                    } else {
+                        crate::restart::handles_of(&pty)
+                    },
                 }
             };
             // Its pseudo console and its input are the next run's: never closed here.
@@ -1104,7 +1114,9 @@ impl SessionManager {
             .map(|e| std::thread::spawn(move || end(e)))
             .collect();
         for kill in kills {
-            let _ = kill.join();
+            if kill.join().is_err() {
+                crate::applog::warn("a session's end panicked while every session was ended");
+            }
         }
     }
 }
@@ -1159,6 +1171,8 @@ fn discard_output(
     master: Option<std::os::unix::io::RawFd>,
     killer: crate::pty::Killer,
 ) {
+    // SAFETY: fcntl(2) on the pseudo terminal's descriptor, which `master` keeps open for the call;
+    // plain integers in and out.
     let polled = master.is_some_and(|fd| unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL);
         flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
@@ -2210,7 +2224,13 @@ mod flow_tests {
         got.lock()
             .unwrap()
             .iter()
-            .flat_map(|o| if let Out::Data(d) = o { d.clone() } else { Vec::new() })
+            .flat_map(|o| {
+                if let Out::Data(d) = o {
+                    d.clone()
+                } else {
+                    Vec::new()
+                }
+            })
             .collect()
     }
 
@@ -2272,7 +2292,13 @@ mod flow_tests {
     #[test]
     fn a_growing_tail_asks_for_a_checkpoint_once() {
         let (owner, got) = collect();
-        let asks = |got: &Got| got.lock().unwrap().iter().filter(|o| **o == Out::Checkpoint).count();
+        let asks = |got: &Got| {
+            got.lock()
+                .unwrap()
+                .iter()
+                .filter(|o| **o == Out::Checkpoint)
+                .count()
+        };
         owner.send(Out::Data(vec![0; TAIL_ASK as usize - 1]));
         owner.flow().ack(1, TAIL_ASK as usize - 1);
         assert_eq!(asks(&got), 0);

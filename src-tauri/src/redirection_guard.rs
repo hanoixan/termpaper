@@ -91,7 +91,7 @@ mod win {
         GetCurrentProcess, GetCurrentProcessId, GetProcessMitigationPolicy, OpenProcess,
         ProcessRedirectionTrustPolicy, PROCESS_QUERY_INFORMATION,
     };
-    use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
+    use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_BSTR, VT_I4};
     use windows::Win32::UI::Shell::{
         IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser,
         ShellWindows, CSIDL_DESKTOP, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH,
@@ -103,6 +103,8 @@ mod win {
     /// Whether `process` has the guard enforced (its policy's first bit).
     fn enforced(process: HANDLE) -> Result<bool, String> {
         let mut flags: u32 = 0;
+        // SAFETY: the redirection-trust policy is one DWORD of flags; `flags` is a live u32 and the size
+        // given is its own.
         unsafe {
             GetProcessMitigationPolicy(
                 process,
@@ -117,20 +119,24 @@ mod win {
 
     /// Whether this process has the guard enforced.
     pub fn guarded() -> Result<bool, String> {
+        // SAFETY: a pseudo handle for this process; it needs no closing.
         enforced(unsafe { GetCurrentProcess() })
     }
 
     /// Whether the process `pid` has the guard enforced.
     pub fn guarded_pid(pid: u32) -> Result<bool, String> {
+        // SAFETY: opening a process by id takes no pointers; the handle is closed below.
         let process = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) }
             .map_err(|e| format!("process {pid} not opened: {e}"))?;
         let guarded = enforced(process);
+        // SAFETY: the handle opened above, closed once. Its failure leaves nothing to do.
         let _ = unsafe { CloseHandle(process) };
         guarded
     }
 
     fn session_of(pid: u32) -> Option<u32> {
         let mut session = 0;
+        // SAFETY: `session` is a live u32 for the call to write.
         unsafe { ProcessIdToSessionId(pid, &mut session) }
             .ok()
             .map(|_| session)
@@ -138,11 +144,13 @@ mod win {
 
     /// Whether the desktop shell of this session has the guard: an error if there is none here.
     pub fn shell_guarded() -> Result<bool, String> {
+        // SAFETY: takes no arguments.
         let shell = unsafe { GetShellWindow() };
         if shell.is_invalid() {
             return Err("no desktop shell".into());
         }
         let mut pid = 0;
+        // SAFETY: `pid` is a live u32 for the call to write; GetCurrentProcessId takes no arguments.
         unsafe { GetWindowThreadProcessId(shell, Some(&mut pid)) };
         if pid == 0 || session_of(pid) != session_of(unsafe { GetCurrentProcessId() }) {
             return Err("no desktop shell in this session".into());
@@ -152,6 +160,7 @@ mod win {
 
     fn variant_i4(value: i32) -> VARIANT {
         let mut v = VARIANT::default();
+        // SAFETY: the tag and the union member written agree (VT_I4 with lVal).
         unsafe {
             let inner = &mut *v.Anonymous.Anonymous;
             inner.vt = VT_I4;
@@ -160,9 +169,11 @@ mod win {
         v
     }
 
-    /// A VARIANT holding `text`; its string is left to the process's end (one start, then an exit).
+    /// A VARIANT holding `text`, its string owned by it: freed with `VariantClear` once used.
     fn variant_text(text: &str) -> VARIANT {
         let mut v = VARIANT::default();
+        // SAFETY: the tag and the union member written agree (VT_BSTR with an owned BSTR, which the
+        // VARIANT, having no Drop, owns until `VariantClear` frees it).
         unsafe {
             let inner = &mut *v.Anonymous.Anonymous;
             inner.vt = VT_BSTR;
@@ -174,6 +185,9 @@ mod win {
     /// Starts `exe` with the command line `args` in `dir` through the desktop's folder view: Explorer
     /// starts it, as its own child, with its own token.
     pub fn start_through_shell(exe: &Path, args: &str, dir: &Path) -> Result<(), String> {
+        // SAFETY: COM is initialized on this thread for the calls and uninitialized only if this
+        // call initialized it; every interface is an owned reference dropped inside the closure,
+        // before CoUninitialize; the VARIANTs and BSTR outlive the call they are passed to.
         unsafe {
             let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let result = (|| -> windows::core::Result<()> {
@@ -195,13 +209,25 @@ mod win {
                 let background: IDispatch = view.GetItemObject(SVGIO_BACKGROUND)?;
                 let folder: IShellFolderViewDual = background.cast()?;
                 let shell: IShellDispatch2 = folder.Application()?.cast()?;
-                shell.ShellExecute(
+                let mut texts = [
+                    variant_text(args),
+                    variant_text(&dir.to_string_lossy()),
+                    variant_text("open"),
+                ];
+                let started = shell.ShellExecute(
                     &BSTR::from(exe.as_os_str().to_string_lossy().as_ref()),
-                    &variant_text(args),
-                    &variant_text(&dir.to_string_lossy()),
-                    &variant_text("open"),
+                    &texts[0],
+                    &texts[1],
+                    &texts[2],
                     &variant_i4(SW_SHOWNORMAL.0),
-                )
+                );
+                // The BSTRs freed, now the call that read them has returned. A
+                // failed clear only leaks a few bytes, and this file is shared
+                // with the harness, which has no applog, so it goes unreported.
+                for v in &mut texts {
+                    let _ = VariantClear(v);
+                }
+                started
             })();
             if init.is_ok() {
                 CoUninitialize();

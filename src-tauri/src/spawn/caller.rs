@@ -61,6 +61,7 @@ pub fn parent_exe() -> Option<String> {
 pub fn parent_exe() -> Option<String> {
     let ppid = std::os::unix::process::parent_id();
     let mut buf = vec![0u8; 4096];
+    // SAFETY: `buf` is writable for the length passed.
     let n = unsafe {
         libc::proc_pidpath(
             ppid as libc::c_int,
@@ -139,6 +140,7 @@ mod windows {
 
     fn created(process: Handle) -> Option<u64> {
         let (mut c, mut e, mut k, mut u) = Default::default();
+        // SAFETY: `process` is open for the call; the four out-pointers are live FILETIMEs.
         if unsafe { GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u) } == 0 {
             return None;
         }
@@ -147,6 +149,7 @@ mod windows {
     }
 
     fn parent_pid() -> Option<u32> {
+        // SAFETY: the snapshot is checked, walked with a live entry whose size field is set, and closed once.
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == -1 {
             return None;
@@ -169,6 +172,7 @@ mod windows {
 
     pub fn parent_exe() -> Option<String> {
         let ppid = parent_pid()?;
+        // SAFETY: the handle is checked and closed once below; `name` is writable for `size` units, and `size` comes back as the length written.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, ppid) };
         if process == 0 {
             return None;

@@ -91,6 +91,8 @@ fn key_event(window: &gdk::Window, keyval: u32, state: gdk::ModifierType, press:
         gdk::EventType::KeyRelease
     };
     let mut event = gdk::Event::new(ty);
+    // SAFETY: `event` was made as a key event, so its GdkEvent union holds a GdkEventKey; the window
+    // reference given to it (to_glib_full) is the event's to release when it is freed.
     unsafe {
         let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
         let k = raw as *mut gdk::ffi::GdkEventKey;
@@ -114,6 +116,8 @@ fn key_event(window: &gdk::Window, keyval: u32, state: gdk::ModifierType, press:
 /// focus, not the desktop's, which no window takes.
 fn focus_in(window: &gdk::Window) {
     let mut event = gdk::Event::new(gdk::EventType::FocusChange);
+    // SAFETY: `event` was made as FocusChange, so its union holds a GdkEventFocus; the window reference
+    // given to it is the event's to release, and the device pointer is borrowed for the call only.
     unsafe {
         let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
         let f = raw as *mut gdk::ffi::GdkEventFocus;
@@ -136,6 +140,7 @@ fn on_view(
     window
         .with_webview(move |wv| {
             f(&wv.inner());
+            // The receiver gone (timed out): nobody waits for it.
             let _ = tx.send(());
         })
         .map_err(|e| e.to_string())?;
@@ -272,6 +277,9 @@ fn pointer_event(
     let device = pointer
         .as_ref()
         .map_or(std::ptr::null_mut(), |p| p.to_glib_none().0);
+    // SAFETY: each arm casts to the struct of the type `event` was made with (from `ev`); the window
+    // reference given to it is the event's to release; `device` is null or borrowed from `pointer`,
+    // which outlives this block.
     unsafe {
         let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
         match ev {

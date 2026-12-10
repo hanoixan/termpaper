@@ -87,7 +87,7 @@ pub struct EchoLog {
 pub type SharedEchoLog = Arc<Mutex<EchoLog>>;
 
 fn lock(log: &SharedEchoLog) -> MutexGuard<'_, EchoLog> {
-    log.lock().unwrap_or_else(|e| e.into_inner())
+    log.lock().unwrap_or_else(crate::applog::recovered)
 }
 
 impl EchoLog {

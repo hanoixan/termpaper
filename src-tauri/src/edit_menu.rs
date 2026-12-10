@@ -303,9 +303,7 @@ struct Shown {
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 
 fn shown() -> std::sync::MutexGuard<'static, Option<Shown>> {
-    SHOWN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    SHOWN.lock().unwrap_or_else(crate::applog::recovered)
 }
 
 /// Makes the menus of `nodes`, noting each item's key in `keys`.

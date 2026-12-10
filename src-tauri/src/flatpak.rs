@@ -239,7 +239,7 @@ impl Drop for HostPane {
 #[cfg(unix)]
 fn watch(dir: &Path) {
     static WATCHER: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
-    let mut watcher = WATCHER.lock().unwrap_or_else(|p| p.into_inner());
+    let mut watcher = WATCHER.lock().unwrap_or_else(crate::applog::recovered);
     if let Some(child) = watcher.as_mut() {
         match child.try_wait() {
             Ok(None) => return,
@@ -371,6 +371,7 @@ pub fn login_shell(text: &str, uid: u32) -> Option<String> {
 /// user of LDAP, SSSD, systemd-homed) from its own `getent passwd`, asked on the host.
 #[cfg(unix)]
 pub fn host_login_shell() -> Option<String> {
+    // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     let from_file = std::fs::read_to_string(Path::new(HOST).join("etc/passwd"))
         .ok()

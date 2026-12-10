@@ -482,6 +482,8 @@ mod win {
         if all.contains(&hwnd) {
             return;
         }
+        // SAFETY: `hwnd` is this process's live window, read from Tauri on its own thread; `subclass`
+        // has SubclassProc's signature and keeps no data (0), so nothing is freed with the window.
         if unsafe { SetWindowSubclass(hwnd, subclass, ID, 0) } != 0 {
             all.push(hwnd);
         }
@@ -502,6 +504,9 @@ mod win {
                     Some(buffer) => buffer,
                     None => {
                         let env = webview.environment().cast::<ICoreWebView2Environment12>()?;
+                        // SAFETY (this closure's calls): WebView2's COM methods through typed
+                        // wrappers, on the main thread where WebView2 lives; `mem` is checked non-null
+                        // and lives as long as `buffer`, which BUFFERS keeps until WM_NCDESTROY.
                         let buffer = unsafe { env.CreateSharedBuffer(SHARED_BYTES)? };
                         let mut mem: *mut u8 = std::ptr::null_mut();
                         unsafe { buffer.Buffer(&mut mem)? };
@@ -559,6 +564,8 @@ mod win {
 
     /// Where the window's client area's top left is on the screen (the page's: `Geometry`'s place).
     fn client_origin(hwnd: isize) -> Option<(i32, i32)> {
+        // SAFETY (here and in `write_client`, `send_move_loop`): plain Win32 calls on a window handle,
+        // with out-pointers to locals; a stale handle makes them fail, never UB.
         let mut at = Point::default();
         (unsafe { ClientToScreen(hwnd, &mut at) } != 0).then_some((at.x, at.y))
     }
@@ -573,6 +580,9 @@ mod win {
         }
     }
 
+    /// # Safety
+    /// Called by comctl32 alone, on the window's thread, with `lparam` what `msg` documents (a WINDOWPOS
+    /// the system owns for the call, for WM_WINDOWPOSCHANGING).
     unsafe extern "system" fn subclass(
         hwnd: isize,
         msg: u32,
@@ -687,11 +697,12 @@ mod win {
         }
         const SRCCOPY: u32 = 0x00CC_0020;
         let width = (x1 - x0).max(1);
-        let mut white = vec![true; width as usize];
         let (Some(&top), Some(&bottom)) = (rows.iter().min(), rows.iter().max()) else {
             return Vec::new();
         };
         let height = bottom - top + 1;
+        // SAFETY: GDI objects made and released here alone; GetDIBits writes at most `height` rows of
+        // `width` 32-bit pixels, the size of `bits`.
         unsafe {
             let screen = GetDC(0);
             let dc = CreateCompatibleDC(screen);
@@ -724,25 +735,11 @@ mod win {
                 &mut info,
                 0,
             );
-            for &y in rows {
-                let row =
-                    &bits[((y - top) * width * 4) as usize..((y - top + 1) * width * 4) as usize];
-                for (i, px) in row.chunks(4).enumerate() {
-                    if px[0] < 200 || px[1] < 200 || px[2] < 200 {
-                        white[i] = false;
-                    }
-                }
-            }
             DeleteObject(bitmap);
             DeleteDC(dc);
             ReleaseDC(0, screen);
+            super::duplication::white_of(&bits, x0, width, top, rows)
         }
-        white
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| **w)
-            .map(|(i, _)| x0 + i as i32)
-            .collect()
     }
 
     /// For the dev harness: a drag's start or end as the system's move loop sends them (to this
@@ -864,11 +861,7 @@ mod duplication {
                     .map(|_| Mutex::new(tx))
             })
             .as_ref()
-            .map(|m| {
-                m.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone()
-            })
+            .map(|m| crate::session::lock(m).clone())
     }
 
     /// The reader thread: answers each reading still waited for, from its one duplication; never ends (its
@@ -939,7 +932,7 @@ mod duplication {
     }
 
     /// The columns (screen px) where every row is near white, from the rows' block's BGRA bytes.
-    fn white_of(bits: &[u8], x0: i32, width: i32, top: i32, rows: &[i32]) -> Vec<i32> {
+    pub(super) fn white_of(bits: &[u8], x0: i32, width: i32, top: i32, rows: &[i32]) -> Vec<i32> {
         let mut white = vec![true; width as usize];
         for &y in rows {
             let at = ((y - top) * width * 4) as usize;
@@ -978,9 +971,7 @@ mod duplication {
 
     pub fn note(what: String) {
         crate::applog::info(&format!("screen read (dxgi): {what}"));
-        let mut notes = NOTES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut notes = crate::session::lock(&NOTES);
         if notes.len() >= NOTES_KEPT {
             notes.remove(0);
         }
@@ -992,11 +983,7 @@ mod duplication {
         if let Some(line) = take_frames() {
             note(line);
         }
-        std::mem::take(
-            &mut *NOTES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        std::mem::take(&mut *crate::session::lock(&NOTES))
     }
 
     /// The frames the reader thread acquired since last asked: how many, how many timed out (nothing new),
@@ -1013,17 +1000,11 @@ mod duplication {
     static FRAMES: Mutex<Option<Frames>> = Mutex::new(None);
 
     fn frames<T>(f: impl FnOnce(&mut Frames) -> T) -> T {
-        f(FRAMES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_or_insert_with(Frames::default))
+        f(crate::session::lock(&FRAMES).get_or_insert_with(Frames::default))
     }
 
     fn take_frames() -> Option<String> {
-        let f = FRAMES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()?;
+        let f = crate::session::lock(&FRAMES).take()?;
         let with_image = f.acquired - f.pointer_only;
         Some(format!(
             "frames: {} acquired ({} the pointer alone, at most {} accumulated), {} timed out; a new \
@@ -1049,6 +1030,7 @@ mod duplication {
             fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
         }
         let (mut now, mut hz) = (0, 1);
+        // SAFETY: each writes one i64 to a local.
         unsafe {
             QueryPerformanceCounter(&mut now);
             QueryPerformanceFrequency(&mut hz);
@@ -1065,6 +1047,8 @@ mod duplication {
     fn make(x0: i32, x1: i32, y: i32) -> windows::core::Result<Dup> {
         let began = std::time::Instant::now();
         let took = || began.elapsed().as_millis();
+        // SAFETY: COM calls through the `windows` crate's typed wrappers, each object owned by its
+        // smart pointer; the out-params are locals.
         unsafe {
             let factory: IDXGIFactory1 = CreateDXGIFactory1().inspect_err(|e| {
                 note(format!("CreateDXGIFactory1 {}", hr(e)));
@@ -1181,6 +1165,9 @@ mod duplication {
         bottom: i32,
         wait_ms: u32,
     ) -> windows::core::Result<Option<Vec<u8>>> {
+        // SAFETY: the COM calls as in `make`. The copy out of the mapped band stays inside it: the band
+        // is the output's width (`d.left..d.right`) by `top..=bottom`, `serve` keeps `x0..x0 + width`
+        // within the output and the rows within the band, and each row starts `RowPitch` bytes on.
         unsafe {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource: Option<IDXGIResource> = None;
@@ -1489,6 +1476,8 @@ mod mac {
     /// The window server's place for window `number`: its frame's top left, in points from the primary
     /// display's top left (as tao's places are). Its own window's bounds need no permission.
     fn server_origin(number: u32) -> Option<(f64, f64)> {
+        // SAFETY: the list is a CFArray of CFDictionaries owned by this call (Copy rule) and released
+        // once; the values read from it are borrowed while it lives. `rect` is a local CGRect.
         unsafe {
             let list = CGWindowListCopyWindowInfo(INCLUDING_WINDOW, number);
             if list.is_null() {
@@ -1507,6 +1496,8 @@ mod mac {
 
     /// Whether the left mouse button is down. On the main thread.
     fn button_down() -> bool {
+        // SAFETY (this module's msg_send calls): AppKit's and Foundation's own selectors, with the
+        // types they declare, on the main thread, on live objects (tao's NSWindow, the default center).
         let pressed: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
         pressed & 1 != 0
     }

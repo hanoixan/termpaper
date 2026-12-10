@@ -52,6 +52,7 @@ use windows::core::{Interface, BOOL};
 
 #[cfg(windows)]
 fn webview8(webview: &tauri::webview::PlatformWebview) -> windows::core::Result<ICoreWebView2_8> {
+    // SAFETY: called inside with_webview, on the main thread, while the controller is alive.
     unsafe {
         webview
             .controller()
@@ -64,6 +65,7 @@ fn webview8(webview: &tauri::webview::PlatformWebview) -> windows::core::Result<
 fn state(webview: &ICoreWebView2_8) -> windows::core::Result<AudioState> {
     let mut muted = BOOL::default();
     let mut playing = BOOL::default();
+    // SAFETY: COM calls on a live interface, with live out-pointers.
     unsafe {
         webview.IsMuted(&mut muted)?;
         webview.IsDocumentPlayingAudio(&mut playing)?;
@@ -88,6 +90,7 @@ where
         let result = webview8(&webview)
             .and_then(|wv| f(&wv))
             .map_err(|e| WebviewError::Platform(e.to_string()));
+        // The receiver is gone only when the wait timed out, which reports NoAnswer itself.
         let _ = tx.send(result);
     })?;
     let answer = tauri::async_runtime::spawn_blocking(move || {
@@ -120,6 +123,7 @@ pub async fn set_window_muted(
     #[cfg(windows)]
     {
         Ok(on_webview(&window, move |wv| {
+            // SAFETY: a COM call on a live interface, on the main thread.
             unsafe { wv.SetIsMuted(muted)? };
             state(wv)
         })
@@ -150,7 +154,14 @@ pub async fn watch_window_audio(window: tauri::WebviewWindow) -> Result<AudioSta
                             if let Ok(now) =
                                 sender.cast::<ICoreWebView2_8>().and_then(|w| state(&w))
                             {
-                                let _ = emitter.emit_to(emitter.label(), "window-audio", now);
+                                if let Err(e) =
+                                    emitter.emit_to(emitter.label(), "window-audio", now)
+                                {
+                                    crate::applog::warn(&format!(
+                                        "window {}: its audio state was not sent: {e}",
+                                        emitter.label()
+                                    ));
+                                }
                             }
                         }
                         Ok(())
@@ -160,6 +171,7 @@ pub async fn watch_window_audio(window: tauri::WebviewWindow) -> Result<AudioSta
                 // controller closes with the window, so no
                 // remove_IsDocumentPlayingAudioChanged is needed.
                 let mut token = 0i64;
+                // SAFETY: a COM call on a live interface; `token` is a live out-pointer.
                 unsafe { wv.add_IsDocumentPlayingAudioChanged(&handler, &mut token) }
             })?;
             state(wv)

@@ -320,7 +320,10 @@ impl Log {
             let _ = file.flush();
         }
         // The dev harness hears each line as it is written (nothing without the dev-harness feature).
+        // Under the log's lock: a poisoned lock it recovers must not log here (`recovered`).
+        WRITING.with(|w| w.set(true));
         crate::dev_harness::log_line(line.trim_end());
+        WRITING.with(|w| w.set(false));
         if self.size > MAX_LOG_BYTES {
             self.rotate();
         }
@@ -406,6 +409,12 @@ static LOG: Mutex<Log> = Mutex::new(Log::new());
 /// Times the run has said it went on after a panic: once at most.
 pub(crate) static RECOVERY_NOTICES: AtomicUsize = AtomicUsize::new(0);
 static RECOVERED: AtomicBool = AtomicBool::new(false);
+/// The recovery notice, due but not written: its lock was recovered by code the log itself called.
+static NOTICE_DUE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// This thread holds the log's lock and is in code that may lock others (`Log::put`).
+    static WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 const RECOVERY_NOTICE: &str =
     "a thread panicked holding a lock; going on with its data (said once per run)";
 
@@ -424,7 +433,12 @@ fn first_recovery() -> bool {
 pub fn recovered<G>(poisoned: PoisonError<G>) -> G {
     let guard = poisoned.into_inner();
     if first_recovery() {
-        warn(RECOVERY_NOTICE);
+        if WRITING.with(|w| w.get()) {
+            // Logging now would lock the log again on this thread: a deadlock. Said at the next line.
+            NOTICE_DUE.store(true, Ordering::SeqCst);
+        } else {
+            warn(RECOVERY_NOTICE);
+        }
     }
     guard
 }
@@ -518,7 +532,7 @@ fn lock_log() -> std::sync::MutexGuard<'static, Log> {
         notice = first_recovery();
         poisoned.into_inner()
     });
-    if notice {
+    if notice || NOTICE_DUE.swap(false, Ordering::SeqCst) {
         log.put_all(&[format!("warn {RECOVERY_NOTICE}")]);
     }
     log

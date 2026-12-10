@@ -60,8 +60,9 @@ impl Hello {
                 // A CSI sequence: ESC [ parameters, then a final byte in 0x40..=0x7e.
                 let Some(len) = csi_len(&input[i..]) else {
                     if csi_unfinished(&input[i..]) && self.looked + (input.len() - i) < LOOK_BYTES {
-                        self.held = input[i..].to_vec(); // cut by the read: the rest comes next
-                        self.looked += input.len() - i;
+                        // Cut by the read: the rest comes next. Not counted in `looked` yet: the
+                        // whole sequence is, once read (counted here too, it was counted twice).
+                        self.held = input[i..].to_vec();
                         return (pass, answers);
                     }
                     // Not a CSI sequence (an OSC, a lone ESC): passed on, and looking ends.
@@ -150,6 +151,18 @@ mod tests {
         assert!(answers.is_empty());
         let (pass, answers) = h.read(b"6n\x1b[c\x1b[?1004h");
         assert_eq!(pass, b"\x1b[?1004h");
+        assert_eq!(answers, b"\x1b[1;1R\x1b[?1;2c");
+    }
+
+    #[test]
+    fn a_sequence_cut_by_a_read_counts_once_toward_the_look() {
+        // 143 bytes: counted twice (held, then whole) it would pass LOOK_BYTES and end the look.
+        let long = format!("\x1b[{}", "1;".repeat(70));
+        let mut h = Hello::new(1, 1);
+        let (pass, answers) = h.read(long.as_bytes());
+        assert!(pass.is_empty() && answers.is_empty());
+        let (pass, answers) = h.read(b"t\x1b[6n\x1b[c");
+        assert_eq!(pass, format!("{long}t").as_bytes());
         assert_eq!(answers, b"\x1b[1;1R\x1b[?1;2c");
     }
 

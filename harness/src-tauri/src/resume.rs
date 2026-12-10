@@ -204,6 +204,7 @@ pub fn alive(pid: u32) -> bool {
             OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
             PROCESS_SYNCHRONIZE,
         };
+        // SAFETY: the handle opened here is closed before the block ends.
         unsafe {
             match OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -220,6 +221,7 @@ pub fn alive(pid: u32) -> bool {
         }
     }
     #[cfg(unix)]
+    // SAFETY: kill with signal 0 only checks the pid; it takes plain integers.
     unsafe {
         libc::kill(pid as libc::pid_t, 0) == 0
     }
@@ -354,17 +356,6 @@ pub fn read_log(text: &str) -> Earlier {
     earlier
 }
 
-/// Whether the run asks step `line` (on this platform, and not left out by --auto-only, --manual or the
-/// regression schedule).
-fn asked(line: &StepLine) -> bool {
-    !line.skipped_here
-        && !line.release_only
-        && !line.focus_only
-        && !line.not_run
-        && !line.not_rechecked
-        && !line.not_due
-}
-
 /// What a resumed run keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Kept {
@@ -401,7 +392,7 @@ pub fn keep(lines: &mut [StepLine], earlier: &Earlier) -> Kept {
         restarts: earlier.restarts,
     };
     for (i, line) in lines.iter_mut().enumerate() {
-        if !asked(line) {
+        if !line.asked() {
             continue;
         }
         let answer = earlier.answers.get(&line.id);

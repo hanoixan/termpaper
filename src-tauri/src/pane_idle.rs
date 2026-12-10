@@ -146,24 +146,61 @@ pub fn children(pid: u32) -> Vec<String> {
     children_in(&crate::conpty_host::processes(), pid)
 }
 
+/// One process as `/proc/<pid>/stat` has it: its name (comm), parent and start time (clock ticks
+/// after boot).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+pub struct ProcStat {
+    pub pid: u32,
+    pub comm: String,
+    pub ppid: u32,
+    pub started: u64,
+}
+
+/// A `/proc/<pid>/stat` line read: `pid (comm) state ppid ...`, comm possibly holding spaces and
+/// parentheses, so the fields are read after its last ')'. None for a line not of that shape.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn parse_stat(pid: u32, stat: &str) -> Option<ProcStat> {
+    let (open, close) = (stat.find('(')?, stat.rfind(')')?);
+    let fields: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
+    // After comm: state (field 3), ppid (4), ... starttime (22).
+    Some(ProcStat {
+        pid,
+        comm: stat.get(open + 1..close)?.to_string(),
+        ppid: fields.get(1)?.parse().ok()?,
+        started: fields.get(19)?.parse().ok()?,
+    })
+}
+
+/// Every process in /proc that could be read.
 #[cfg(target_os = "linux")]
-pub fn children(pid: u32) -> Vec<String> {
+pub fn processes() -> Vec<ProcStat> {
     let Ok(dir) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
     dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter_map(|p| {
-            let stat = std::fs::read_to_string(format!("/proc/{p}/stat")).ok()?;
-            let (open, close) = (stat.find('(')?, stat.rfind(')')?);
-            let ppid: u32 = stat[close + 1..].split_whitespace().nth(1)?.parse().ok()?;
-            (ppid == pid).then(|| stat[open + 1..close].to_string())
+        .filter_map(|pid| {
+            parse_stat(
+                pid,
+                &std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?,
+            )
         })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn children(pid: u32) -> Vec<String> {
+    processes()
+        .into_iter()
+        .filter(|p| p.ppid == pid)
+        .map(|p| p.comm)
         .collect()
 }
 
 #[cfg(target_os = "macos")]
 pub fn children(pid: u32) -> Vec<String> {
     let mut pids = vec![0 as libc::pid_t; 256];
+    // SAFETY: the buffer and the byte size given match; the call writes at most that much.
     let bytes = unsafe {
         libc::proc_listchildpids(
             pid as libc::pid_t,
@@ -178,11 +215,12 @@ pub fn children(pid: u32) -> Vec<String> {
         .filter(|&&p| p > 0)
         .map(|&p| {
             let mut name = [0u8; 256];
+            // SAFETY: the buffer and its length match; the call writes at most that many bytes.
             let len = unsafe {
                 libc::proc_name(p, name.as_mut_ptr() as *mut libc::c_void, name.len() as u32)
             };
             if len > 0 {
-                String::from_utf8_lossy(&name[..len as usize]).into_owned()
+                String::from_utf8_lossy(&name[..(len as usize).min(name.len())]).into_owned()
             } else {
                 format!("pid {p}")
             }
@@ -198,6 +236,21 @@ pub fn children(_pid: u32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stat_line_is_read_after_the_names_last_parenthesis() {
+        let fields = (4..=22)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("42 (a (b) c) S {fields}");
+        let st = parse_stat(42, &line).expect("parses");
+        assert_eq!(st.comm, "a (b) c");
+        // Field 4 is ppid, field 22 the start time; the test writes each field's own number.
+        assert_eq!((st.ppid, st.started), (4, 22));
+        assert_eq!(parse_stat(1, "1 (short) S 0"), None);
+        assert_eq!(parse_stat(1, "no parentheses"), None);
+    }
 
     /// A pane whose terminal's foreground group is not known (the Flatpak's host shell before its
     /// watcher has seen it, or a group the sandbox cannot read): judged by its programs and its prompt.

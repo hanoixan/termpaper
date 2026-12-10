@@ -338,6 +338,7 @@ pub(crate) mod devtools {
     use windows::core::{Interface, HSTRING, PWSTR};
 
     fn core(webview: &tauri::webview::PlatformWebview) -> windows::core::Result<ICoreWebView2> {
+        // SAFETY: the controller is live inside the with_webview callback.
         unsafe { webview.controller().CoreWebView2() }
     }
 
@@ -348,6 +349,7 @@ pub(crate) mod devtools {
     /// Sends a method whose answer nobody waits for.
     fn send(core: &ICoreWebView2, method: &str, params: Value) -> windows::core::Result<()> {
         let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: the strings and handler are live for the call.
         unsafe {
             core.CallDevToolsProtocolMethod(
                 &HSTRING::from(method),
@@ -360,12 +362,14 @@ pub(crate) mod devtools {
     /// Registers `frames` for FRAME_EVENTS on the webview's DevTools event receivers.
     fn register(core: &ICoreWebView2, state: &Arc<WindowDevtools>) -> windows::core::Result<()> {
         for name in FRAME_EVENTS {
+            // SAFETY: the name is a live HSTRING.
             let receiver = unsafe { core.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))? };
             let state = state.clone();
             let handler =
                 DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         let mut json = PWSTR::null();
+                        // SAFETY: `json` is a valid out pointer, taken by take_pwstr.
                         unsafe { args.ParameterObjectAsJson(&mut json)? };
                         let params: Value = serde_json::from_str(&webview2_com::take_pwstr(json))
                             .unwrap_or(Value::Null);
@@ -374,6 +378,7 @@ pub(crate) mod devtools {
                             .cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>()
                         {
                             Ok(args) => {
+                                // SAFETY: `session` is a valid out pointer, taken by take_pwstr.
                                 unsafe { args.SessionId(&mut session)? };
                                 webview2_com::take_pwstr(session)
                             }
@@ -389,6 +394,7 @@ pub(crate) mod devtools {
                 }));
             // The token is dropped: the webview releases the handler when it closes with the window.
             let mut token = 0i64;
+            // SAFETY: the handler is live and `token` a valid out pointer.
             unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &mut token)? };
         }
         Ok(())
@@ -432,7 +438,12 @@ pub(crate) mod devtools {
         tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(CAPTURE_TIMEOUT))
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|_| format!("{what}: the webview did not answer within 2 s"))?
+            .map_err(|_| {
+                format!(
+                    "{what}: the webview did not answer within {} s",
+                    CAPTURE_TIMEOUT.as_secs()
+                )
+            })?
     }
 
     /// One DevTools method on the window's page, or on an attached session (an out-of-process frame).
@@ -460,6 +471,7 @@ pub(crate) mod devtools {
                         Ok(())
                     },
                 ));
+                // SAFETY: the strings and handler are live for the call.
                 let sent = core(&webview).and_then(|core| unsafe {
                     match &session {
                         None => core.CallDevToolsProtocolMethod(&name, &params, &handler),
@@ -590,21 +602,27 @@ pub(crate) mod devtools {
         }
         .await;
         // Released and detached whatever happened.
-        let _ = call(
+        if let Err(e) = call(
             window,
             session.as_deref(),
             "Runtime.releaseObjectGroup",
             json!({ "objectGroup": super::OBJECT_GROUP }),
         )
-        .await;
+        .await
+        {
+            crate::applog::warn(&format!("capture: the pause's objects not released: {e}"));
+        }
         if let Some(id) = ours {
-            let _ = call(
+            if let Err(e) = call(
                 window,
                 None,
                 "Target.detachFromTarget",
                 json!({ "sessionId": id }),
             )
-            .await;
+            .await
+            {
+                crate::applog::warn(&format!("capture: the pause's session not detached: {e}"));
+            }
         }
         paused
     }
@@ -711,6 +729,8 @@ pub mod mac {
             .ok_or("the snapshot has no TIFF representation")?;
         let rep =
             NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the snapshot is not a bitmap")?;
+        // SAFETY: `rep` is a live bitmap rep; the properties dictionary is empty, which the method
+        // accepts.
         let png = unsafe {
             rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
         }
@@ -729,7 +749,9 @@ pub mod mac {
             done(Err("not on the main thread".into()));
             return;
         };
+        // SAFETY: main thread (`mtm`); a plain allocation and init.
         let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        // SAFETY: `config` is live; every NSObject answers `respondsToSelector:`.
         let responds = |s: Sel| -> bool { unsafe { msg_send![&*config, respondsToSelector: s] } };
         // Private (macOS 14.2+ and 15+): without them the snapshot is opaque white, or only the viewport.
         if !responds(sel!(_setUsesTransparentBackground:))
@@ -738,6 +760,8 @@ pub mod mac {
             done(Err("this macOS cannot take transparent snapshots".into()));
             return;
         }
+        // SAFETY: main thread; `config` answers the private setters used (checked above) and takes
+        // a BOOL; the public setters are WKSnapshotConfiguration's.
         unsafe {
             let _: () = msg_send![&*config, _setUsesTransparentBackground: Bool::YES];
             if whole_document {
@@ -764,7 +788,10 @@ pub mod mac {
             done(Err("not on the main thread".into()));
             return;
         };
+        // SAFETY: main thread (`mtm`); a plain allocation and init.
         let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        // SAFETY: main thread; `config` is live; the private setter is sent only where it answers
+        // (checked here).
         unsafe {
             let transparent: bool =
                 msg_send![&*config, respondsToSelector: sel!(_setUsesTransparentBackground:)];
@@ -785,10 +812,12 @@ pub mod mac {
     ) {
         let done = RefCell::new(Some(done));
         let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            // SAFETY: WebKit passes null or a live NSError for the block's length.
             let failed = || match unsafe { error.as_ref() } {
                 Some(error) => format!("the snapshot failed: {}", error.localizedDescription()),
                 None => "the snapshot failed".to_string(),
             };
+            // SAFETY: WebKit passes null or a live NSImage for the block's length.
             let result = unsafe { image.as_ref() }
                 .ok_or_else(failed)
                 .and_then(png_of);
@@ -798,6 +827,8 @@ pub mod mac {
         });
         // One run-loop turn: the web process applies the hide (when asked), paints the snapshot from the DOM,
         // then restores.
+        // SAFETY: main thread (the caller's, with_webview); `webview` is live and the block lives
+        // through the calls.
         unsafe {
             if hide {
                 webview.evaluateJavaScript_completionHandler(
@@ -923,6 +954,8 @@ async fn platform_capture(
             };
             #[cfg(target_os = "macos")]
             {
+                // SAFETY: on the main thread in with_webview, `inner()` is the window's live
+                // WKWebView, borrowed only for the call.
                 let wk = unsafe { &*(webview.inner() as *const objc2_web_kit::WKWebView) };
                 mac::snapshot(wk, rect, false, done);
             }

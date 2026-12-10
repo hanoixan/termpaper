@@ -86,11 +86,22 @@ struct SecurityAttributes {
 }
 
 extern "system" {
-    fn CreatePipe(read: *mut Handle, write: *mut Handle, attrs: *const SecurityAttributes, size: u32) -> i32;
+    fn CreatePipe(
+        read: *mut Handle,
+        write: *mut Handle,
+        attrs: *const SecurityAttributes,
+        size: u32,
+    ) -> i32;
     fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
     fn GetModuleHandleW(name: *const u16) -> Handle;
     fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
-    fn WriteFile(file: Handle, buf: *const c_void, len: u32, written: *mut u32, overlapped: *mut c_void) -> i32;
+    fn WriteFile(
+        file: Handle,
+        buf: *const c_void,
+        len: u32,
+        written: *mut u32,
+        overlapped: *mut c_void,
+    ) -> i32;
     fn CreateProcessW(
         app: *const u16,
         cmdline: *mut u16,
@@ -103,7 +114,12 @@ extern "system" {
         startup: *const StartupInfoW,
         info: *mut ProcessInformation,
     ) -> i32;
-    fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, size: *mut usize) -> i32;
+    fn InitializeProcThreadAttributeList(
+        list: *mut c_void,
+        count: u32,
+        flags: u32,
+        size: *mut usize,
+    ) -> i32;
     fn UpdateProcThreadAttribute(
         list: *mut c_void,
         flags: u32,
@@ -160,7 +176,10 @@ struct Functions {
     from: String,
 }
 
+// SAFETY: two function pointers into a module that is never unloaded, and a String: nothing tied to
+// the thread that loaded them.
 unsafe impl Send for Functions {}
+// SAFETY: as for Send; nothing in it is ever mutated.
 unsafe impl Sync for Functions {}
 
 fn wide(s: &OsStr) -> Vec<u16> {
@@ -169,13 +188,20 @@ fn wide(s: &OsStr) -> Vec<u16> {
 
 /// ConPTY's functions from `conpty.dll` in `dir` (its OpenConsole.exe beside it), else Windows' own.
 fn load(dir: Option<&Path>) -> Result<Functions, IoError> {
+    // SAFETY: every name passed is a NUL-terminated string alive for its call. The module loaded is
+    // never freed, so the addresses stay valid for the process's life, and they are transmuted to
+    // the signatures `CreatePseudoConsole` and `ClosePseudoConsole` are documented to have.
     unsafe {
         let mut module: Handle = 0;
         let mut from = String::from("kernel32");
         if let Some(dir) = dir {
             let path = dir.join("conpty.dll");
             if path.is_file() {
-                module = LoadLibraryExW(wide(path.as_os_str()).as_ptr(), 0, LOAD_WITH_ALTERED_SEARCH_PATH);
+                module = LoadLibraryExW(
+                    wide(path.as_os_str()).as_ptr(),
+                    0,
+                    LOAD_WITH_ALTERED_SEARCH_PATH,
+                );
                 if module != 0 {
                     from = path.display().to_string();
                 }
@@ -187,7 +213,9 @@ fn load(dir: Option<&Path>) -> Result<Functions, IoError> {
         let create = GetProcAddress(module, c"CreatePseudoConsole".as_ptr().cast());
         let close = GetProcAddress(module, c"ClosePseudoConsole".as_ptr().cast());
         if create.is_null() || close.is_null() {
-            return Err(IoError::other("this Windows has no ConPTY (Windows 10 1809 or later is needed)"));
+            return Err(IoError::other(
+                "this Windows has no ConPTY (Windows 10 1809 or later is needed)",
+            ));
         }
         Ok(Functions {
             create: std::mem::transmute::<*const c_void, CreateFn>(create),
@@ -213,16 +241,24 @@ fn functions() -> Result<&'static Functions, IoError> {
         .map_err(|e| IoError::other(e.clone()))
 }
 
+/// `handle` owned, if it is one: the caller gives up a handle that nothing else will close.
 fn owned(handle: Handle) -> Option<OwnedHandle> {
-    (handle != 0 && handle != INVALID_HANDLE).then(|| unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
+    // SAFETY: neither null nor INVALID_HANDLE_VALUE, and the caller's to give (see above).
+    (handle != 0 && handle != INVALID_HANDLE)
+        .then(|| unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
 }
 
 fn pipe() -> IoResult<(OwnedHandle, OwnedHandle)> {
     let (mut read, mut write): (Handle, Handle) = (0, 0);
+    // SAFETY: both out-pointers are to locals; null security attributes are allowed.
     if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), 0) } == 0 {
         return Err(IoError::last_os_error());
     }
-    Ok((owned(read).unwrap(), owned(write).unwrap()))
+    // Both are set when CreatePipe succeeds; owned first, so neither leaks if one were not.
+    match (owned(read), owned(write)) {
+        (Some(read), Some(write)) => Ok((read, write)),
+        _ => Err(IoError::other("CreatePipe gave no handles")),
+    }
 }
 
 /// A pseudo console's own handles: what keeps it, and its host, alive.
@@ -248,6 +284,8 @@ struct Inner {
     process: Option<Process>,
 }
 
+// SAFETY: the only field that is not Send is the HPCON, a raw pointer ConPTY allows any thread to
+// use; it is reached only under the Console's mutex.
 unsafe impl Send for Inner {}
 
 /// A pseudo console: its handles, its pipes, its size. Dropped, it closes (the host ends).
@@ -261,12 +299,21 @@ impl Console {
         let (in_read, in_write) = pipe()?;
         let (out_read, out_write) = pipe()?;
         let mut hpcon: Handle = INVALID_HANDLE;
+        // A COORD's fields are signed: a size past them would wrap negative.
+        let dim = |n: u16| n.min(i16::MAX as u16) as i16;
+        // SAFETY: `create` is CreatePseudoConsole (`load`); the pipe ends are open for the call and
+        // `hpcon` is a local it writes.
         let hr = unsafe {
             (functions.create)(
-                Coord { x: size.cols as i16, y: size.rows as i16 },
+                Coord {
+                    x: dim(size.cols),
+                    y: dim(size.rows),
+                },
                 in_read.as_raw_handle() as Handle,
                 out_write.as_raw_handle() as Handle,
-                PSEUDOCONSOLE_INHERIT_CURSOR | PSEUDOCONSOLE_RESIZE_QUIRK | PSEUDOCONSOLE_WIN32_INPUT_MODE,
+                PSEUDOCONSOLE_INHERIT_CURSOR
+                    | PSEUDOCONSOLE_RESIZE_QUIRK
+                    | PSEUDOCONSOLE_WIN32_INPUT_MODE,
                 &mut hpcon,
             )
         };
@@ -287,7 +334,13 @@ impl Console {
 
     /// A console another process made (a restart: restart.rs), from its handles and pipes, `size` as
     /// it was there. Its shell's process handle comes as the child (`Process::adopt`).
-    pub fn adopt(handles: ConsoleHandles, output: OwnedHandle, input: OwnedHandle, size: PtySize, process: Process) -> Console {
+    pub fn adopt(
+        handles: ConsoleHandles,
+        output: OwnedHandle,
+        input: OwnedHandle,
+        size: PtySize,
+        process: Process,
+    ) -> Console {
         Console(Arc::new(Mutex::new(Inner {
             hpcon: None,
             handles: Some(handles),
@@ -306,7 +359,9 @@ impl Console {
     /// Starts `cmd` in the console, its one shell.
     pub fn spawn(&self, cmd: &CommandBuilder) -> anyhow::Result<Process> {
         let mut inner = self.lock();
-        let hpcon = inner.hpcon.ok_or_else(|| anyhow::anyhow!("the console already runs its shell"))?;
+        let hpcon = inner
+            .hpcon
+            .ok_or_else(|| anyhow::anyhow!("the console already runs its shell"))?;
         let process = spawn_in(hpcon, cmd)?;
         take_handles(&mut inner, functions()?);
         inner.process = Some(process.clone());
@@ -324,8 +379,22 @@ impl Console {
             .as_raw_handle() as Handle;
         let message = resize_message(size.cols, size.rows);
         let mut written = 0u32;
-        let ok = unsafe { WriteFile(signal, message.as_ptr() as *const c_void, message.len() as u32, &mut written, std::ptr::null_mut()) };
-        anyhow::ensure!(ok != 0 && written == 6, "resizing the console failed: {}", IoError::last_os_error());
+        // SAFETY: `signal` is open while `inner` is held; `message` and `written` outlive the
+        // synchronous call.
+        let ok = unsafe {
+            WriteFile(
+                signal,
+                message.as_ptr() as *const c_void,
+                message.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        anyhow::ensure!(
+            ok != 0 && written == 6,
+            "resizing the console failed: {}",
+            IoError::last_os_error()
+        );
         inner.size = size;
         Ok(())
     }
@@ -334,6 +403,7 @@ impl Console {
     pub fn host_pid(&self) -> Option<u32> {
         let inner = self.lock();
         let host = inner.handles.as_ref()?.host.as_raw_handle() as Handle;
+        // SAFETY: `host` is open while `inner` is held.
         Some(unsafe { GetProcessId(host) }).filter(|p| *p != 0)
     }
 
@@ -348,7 +418,11 @@ impl Console {
             reference: handles.reference.as_ref().map(|r| r.as_raw_handle()),
             host: handles.host.as_raw_handle(),
             output: inner.output.as_raw_handle(),
-            input: inner.input.as_ref().or(inner.input_kept.as_ref()).map(|i| i.as_raw_handle()),
+            input: inner
+                .input
+                .as_ref()
+                .or(inner.input_kept.as_ref())
+                .map(|i| i.as_raw_handle()),
             process: inner.process.as_ref()?.raw_handle(),
             cols: inner.size.cols,
             rows: inner.size.rows,
@@ -372,13 +446,17 @@ pub struct RawParts {
 /// Whether `handle` is open in this process.
 fn is_open(handle: Handle) -> bool {
     let mut flags = 0u32;
-    handle != 0 && handle != INVALID_HANDLE && unsafe { GetHandleInformation(handle, &mut flags) } != 0
+    // SAFETY: GetHandleInformation fails on a value that is not a handle; `flags` is a local.
+    handle != 0
+        && handle != INVALID_HANDLE
+        && unsafe { GetHandleInformation(handle, &mut flags) } != 0
 }
 
 /// Whether `fields`, read from an HPCON, look like winconpty.h's `{ hSignal, hPtyReference,
 /// hConPtyProcess }`: an open pipe, nothing or an open handle, and an open process.
 fn looks_like_hpcon([signal, reference, host]: [Handle; 3]) -> bool {
     const FILE_TYPE_PIPE: u32 = 3;
+    // SAFETY: each call is made only once `is_open` has found the value an open handle.
     is_open(signal)
         && unsafe { GetFileType(signal) } == FILE_TYPE_PIPE
         && (reference == 0 || is_open(reference))
@@ -399,6 +477,10 @@ fn take_handles(inner: &mut Inner, functions: &Functions) {
         crate::applog::warn("ConPTY: no pseudo console to take the handles from");
         return;
     }
+    // SAFETY: `hpcon` is the live HPCON CreatePseudoConsole gave, pointing to ConPTY's
+    // `PseudoConsole`, whose first three fields are handles (winconpty.h; checked against the shipped
+    // DLL by `tests`). They are read, checked to be open handles of the kinds expected, and only then
+    // owned here and zeroed there, so ClosePseudoConsole closes none of them.
     unsafe {
         let fields = hpcon as *mut [Handle; 3];
         let read = std::ptr::read(fields);
@@ -415,7 +497,11 @@ fn take_handles(inner: &mut Inner, functions: &Functions) {
         };
         inner.hpcon = None;
         std::ptr::write(fields, [0; 3]);
-        inner.handles = Some(ConsoleHandles { signal, reference: owned(reference), host });
+        inner.handles = Some(ConsoleHandles {
+            signal,
+            reference: owned(reference),
+            host,
+        });
         (functions.close)(hpcon);
     }
 }
@@ -425,6 +511,7 @@ impl Drop for Inner {
         if let Some(hpcon) = self.hpcon.take() {
             // Never given a shell: closed as ConPTY closes one.
             if let Ok(functions) = functions() {
+                // SAFETY: an HPCON from CreatePseudoConsole, closed once (it was taken out above).
                 unsafe { (functions.close)(hpcon) };
             }
         }
@@ -456,28 +543,49 @@ impl MasterPty for Master {
 
     fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
         let mut inner = self.0.lock();
-        let input = inner.input.take().ok_or_else(|| anyhow::anyhow!("writer already taken"))?;
+        let input = inner
+            .input
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("writer already taken"))?;
         inner.input_kept = Some(input.try_clone()?);
         Ok(Box::new(input))
     }
 }
 
 fn spawn_in(hpcon: Handle, cmd: &CommandBuilder) -> anyhow::Result<Process> {
+    // SAFETY: the attribute list is a buffer of the size Windows asked for, pointer-aligned, alive
+    // (with `hpcon`) until after CreateProcessW, and deleted once by `Attrs`. Every string passed is
+    // NUL-terminated and outlives the call; the structs are plain C data, zeroed as Windows expects.
     unsafe {
         let mut size = 0usize;
+        // Fails by design (no buffer), giving the size needed.
         InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size);
-        let mut list = vec![0u8; size];
+        // usize-backed: the list holds pointers and must be aligned for them, which a Vec<u8> need not be.
+        let mut list = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
         let attrs = list.as_mut_ptr() as *mut c_void;
-        anyhow::ensure!(InitializeProcThreadAttributeList(attrs, 1, 0, &mut size) != 0, "InitializeProcThreadAttributeList: {}", IoError::last_os_error());
+        anyhow::ensure!(
+            InitializeProcThreadAttributeList(attrs, 1, 0, &mut size) != 0,
+            "InitializeProcThreadAttributeList: {}",
+            IoError::last_os_error()
+        );
         struct Attrs(*mut c_void);
         impl Drop for Attrs {
             fn drop(&mut self) {
+                // SAFETY: a list initialized above, its buffer still alive, deleted once.
                 unsafe { DeleteProcThreadAttributeList(self.0) };
             }
         }
         let _attrs = Attrs(attrs);
         anyhow::ensure!(
-            UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpcon as *const c_void, std::mem::size_of::<Handle>(), std::ptr::null_mut(), std::ptr::null_mut()) != 0,
+            UpdateProcThreadAttribute(
+                attrs,
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                hpcon as *const c_void,
+                std::mem::size_of::<Handle>(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ) != 0,
             "UpdateProcThreadAttribute: {}",
             IoError::last_os_error()
         );
@@ -510,11 +618,14 @@ fn spawn_in(hpcon: Handle, cmd: &CommandBuilder) -> anyhow::Result<Process> {
             anyhow::bail!(
                 "CreateProcessW `{}` in `{}` failed: {err}",
                 String::from_utf16_lossy(&cmdline[..cmdline.len().saturating_sub(1)]),
-                cwd.map(|c| String::from_utf16_lossy(&c[..c.len().saturating_sub(1)])).unwrap_or_default()
+                cwd.map(|c| String::from_utf16_lossy(&c[..c.len().saturating_sub(1)]))
+                    .unwrap_or_default()
             );
         }
         drop(owned(pi.thread));
-        Ok(Process(Arc::new(owned(pi.process).expect("a new process's handle"))))
+        let process = owned(pi.process)
+            .ok_or_else(|| anyhow::anyhow!("CreateProcessW gave no process handle"))?;
+        Ok(Process(Arc::new(process)))
     }
 }
 
@@ -538,6 +649,7 @@ impl Process {
 
     fn exit_code(&self) -> IoResult<Option<u32>> {
         let mut code = 0u32;
+        // SAFETY (this and the other calls on `self.raw()`): the handle is owned by `self` and open.
         if unsafe { GetExitCodeProcess(self.raw(), &mut code) } == 0 {
             return Err(IoError::last_os_error());
         }
@@ -547,6 +659,7 @@ impl Process {
 
 impl ChildKiller for Process {
     fn kill(&mut self) -> IoResult<()> {
+        // SAFETY: the process handle is owned by `self` and open.
         if unsafe { TerminateProcess(self.raw(), 1) } == 0 {
             return Err(IoError::last_os_error());
         }
@@ -564,11 +677,17 @@ impl Child for Process {
     }
 
     fn wait(&mut self) -> IoResult<ExitStatus> {
-        unsafe { WaitForSingleObject(self.raw(), INFINITE) };
-        Ok(ExitStatus::with_exit_code(self.exit_code()?.unwrap_or(STILL_ACTIVE)))
+        // SAFETY: the process handle is owned by `self` and open.
+        if unsafe { WaitForSingleObject(self.raw(), INFINITE) } != 0 {
+            return Err(IoError::last_os_error());
+        }
+        Ok(ExitStatus::with_exit_code(
+            self.exit_code()?.unwrap_or(STILL_ACTIVE),
+        ))
     }
 
     fn process_id(&self) -> Option<u32> {
+        // SAFETY: the process handle is owned by `self` and open.
         Some(unsafe { GetProcessId(self.raw()) }).filter(|p| *p != 0)
     }
 
@@ -604,10 +723,15 @@ mod command {
 
     pub fn current_directory(cmd: &CommandBuilder) -> Option<Vec<u16>> {
         let home = cmd.get_env("USERPROFILE").filter(|p| Path::new(p).is_dir());
-        let cwd = cmd.get_cwd().map(|c| c.as_os_str()).filter(|p| Path::new(p).is_dir());
+        let cwd = cmd
+            .get_cwd()
+            .map(|c| c.as_os_str())
+            .filter(|p| Path::new(p).is_dir());
         cwd.or(home).map(|dir| {
             let dir: PathBuf = if Path::new(dir).is_relative() {
-                std::env::current_dir().map(|c| c.join(dir)).unwrap_or_else(|_| dir.into())
+                std::env::current_dir()
+                    .map(|c| c.join(dir))
+                    .unwrap_or_else(|_| dir.into())
             } else {
                 dir.into()
             };
@@ -630,7 +754,9 @@ mod command {
     pub fn cmdline(cmd: &CommandBuilder) -> anyhow::Result<(Vec<u16>, Vec<u16>)> {
         let mut cmdline = Vec::<u16>::new();
         let exe: OsString = if cmd.is_default_prog() {
-            cmd.get_env("ComSpec").unwrap_or(OsStr::new("cmd.exe")).into()
+            cmd.get_env("ComSpec")
+                .unwrap_or(OsStr::new("cmd.exe"))
+                .into()
         } else {
             search_path(cmd, &cmd.get_argv()[0])
         };
@@ -638,7 +764,10 @@ mod command {
         let exe = super::wide(&exe);
         for arg in cmd.get_argv().iter().skip(1) {
             cmdline.push(' ' as u16);
-            anyhow::ensure!(!arg.encode_wide().any(|c| c == 0), "invalid encoding for command line argument {arg:?}");
+            anyhow::ensure!(
+                !arg.encode_wide().any(|c| c == 0),
+                "invalid encoding for command line argument {arg:?}"
+            );
             append_quoted(arg, &mut cmdline);
         }
         cmdline.push(0);
@@ -648,7 +777,11 @@ mod command {
     /// ArgvQuote (as rust-subprocess and portable-pty have it).
     pub fn append_quoted(arg: &OsStr, cmdline: &mut Vec<u16>) {
         let plain = !arg.is_empty()
-            && !arg.encode_wide().any(|c| [' ', '\t', '\n', '\x0b', '"'].iter().any(|q| c == *q as u16));
+            && !arg.encode_wide().any(|c| {
+                [' ', '\t', '\n', '\x0b', '"']
+                    .iter()
+                    .any(|q| c == *q as u16)
+            });
         if plain {
             cmdline.extend(arg.encode_wide());
             return;
@@ -714,7 +847,9 @@ pub mod files {
     }
 
     fn root() -> Option<PathBuf> {
-        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())?;
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())?;
         Some(local.join(crate::IDENTIFIER).join("conpty"))
     }
 
@@ -731,7 +866,11 @@ pub mod files {
                 Some(dir)
             }
             Err(e) => {
-                crate::applog::warn(&format!("ConPTY: no copy in {} ({e}); run from {}", root.display(), from.display()));
+                crate::applog::warn(&format!(
+                    "ConPTY: no copy in {} ({e}); run from {}",
+                    root.display(),
+                    from.display()
+                ));
                 Some(from)
             }
         }
@@ -739,7 +878,10 @@ pub mod files {
 
     /// The files of `from` copied into `root\<hash>` (kept if already there, the same bytes).
     pub fn copy_into(from: &Path, root: &Path) -> IoResult<PathBuf> {
-        let bytes: Vec<Vec<u8>> = NAMES.iter().map(|n| std::fs::read(from.join(n))).collect::<IoResult<_>>()?;
+        let bytes: Vec<Vec<u8>> = NAMES
+            .iter()
+            .map(|n| std::fs::read(from.join(n)))
+            .collect::<IoResult<_>>()?;
         let parts: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
         let dir = root.join(format!("{:016x}", fnv(&parts)));
         std::fs::create_dir_all(&dir)?;
@@ -763,7 +905,9 @@ pub mod files {
 
     /// The other copies, each removed unless a file of it is in use (a host still runs from it).
     pub fn remove_unused(root: &Path, keep: &Path) {
-        let Ok(entries) = std::fs::read_dir(root) else { return };
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path == keep || !path.is_dir() {
@@ -798,16 +942,38 @@ mod tests {
     /// `PseudoConsole` or resize message changed fails here.
     #[test]
     fn the_shipped_conpty_resizes_through_its_signal_pipe() {
-        let _one = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let f = functions().expect("ConPTY");
-        assert!(f.from.ends_with("conpty.dll"), "ConPTY came from {}, not the shipped conpty.dll", f.from);
-        let console = Console::open(PtySize { rows: 25, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        assert!(
+            f.from.ends_with("conpty.dll"),
+            "ConPTY came from {}, not the shipped conpty.dll",
+            f.from
+        );
+        let console = Console::open(PtySize {
+            rows: 25,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let mut cmd = CommandBuilder::new("cmd.exe");
         cmd.args(["/c", "ping -n 3 127.0.0.1 >nul & mode con"]);
         let mut child = console.spawn(&cmd).unwrap();
-        assert!(console.lock().hpcon.is_none(), "the handles were taken out of the HPCON");
+        assert!(
+            console.lock().hpcon.is_none(),
+            "the handles were taken out of the HPCON"
+        );
         let master = Master(console.clone());
-        master.resize(PtySize { rows: 33, cols: 101, pixel_width: 0, pixel_height: 0 }).unwrap();
+        master
+            .resize(PtySize {
+                rows: 33,
+                cols: 101,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         let mut reader = master.try_clone_reader().unwrap();
         let _writer = master.take_writer().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -826,13 +992,25 @@ mod tests {
                 }
             }
         });
-        let text = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("mode con's report");
+        let text = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("mode con's report");
         assert!(child.wait().unwrap().success());
         let number = |label: &str| -> u32 {
             let after = &text[text.find(label).unwrap() + label.len()..];
-            after.trim_start().chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
+            after
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap()
         };
-        assert_eq!((number("Columns:"), number("Lines:")), (101, 33), "mode con said:\n{text}");
+        assert_eq!(
+            (number("Columns:"), number("Lines:")),
+            (101, 33),
+            "mode con said:\n{text}"
+        );
     }
 
     #[test]
@@ -841,7 +1019,10 @@ mod tests {
         cmd.args(["plain", "two words", "say \"hi\"", "end\\", ""]);
         let (_, line) = command::cmdline(&cmd).unwrap();
         let line = String::from_utf16_lossy(&line[..line.len() - 1]);
-        assert_eq!(line, r#""C:\no such\thing.exe" plain "two words" "say \"hi\"" end\ """#);
+        assert_eq!(
+            line,
+            r#""C:\no such\thing.exe" plain "two words" "say \"hi\"" end\ """#
+        );
     }
 
     #[test]
@@ -853,7 +1034,11 @@ mod tests {
         std::fs::write(from.join("OpenConsole.exe"), b"exe v1").unwrap();
         let first = files::copy_into(&from, &root).unwrap();
         assert_eq!(std::fs::read(first.join("conpty.dll")).unwrap(), b"dll v1");
-        assert_eq!(files::copy_into(&from, &root).unwrap(), first, "the same files, the same copy");
+        assert_eq!(
+            files::copy_into(&from, &root).unwrap(),
+            first,
+            "the same files, the same copy"
+        );
         std::fs::write(from.join("OpenConsole.exe"), b"exe v2").unwrap();
         let second = files::copy_into(&from, &root).unwrap();
         assert_ne!(second, first, "other files, another copy");
@@ -861,7 +1046,11 @@ mod tests {
         // As a running exe is held: open with no sharing of delete.
         let held = {
             use std::os::windows::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new().read(true).share_mode(1).open(first.join("OpenConsole.exe")).unwrap()
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(first.join("OpenConsole.exe"))
+                .unwrap()
         };
         files::remove_unused(&root, &second);
         assert!(second.is_dir());

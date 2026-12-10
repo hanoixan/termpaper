@@ -38,6 +38,7 @@ pub const NOT_ALLOWED: &str = "the screen recording permission is not given (Sys
 /// Whether the screen recording permission is given, asking nothing (the dev harness reads it).
 #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
 pub fn allowed() -> Option<bool> {
+    // SAFETY: CoreGraphics' preflight takes nothing and may be called from any thread.
     Some(unsafe { CGPreflightScreenCaptureAccess() })
 }
 
@@ -62,6 +63,9 @@ struct CMTime {
     epoch: i64,
 }
 
+// SAFETY: CMTime's C layout ({int64 value; int32 timescale; uint32 flags; int64 epoch}), matched by
+// the
+// #[repr(C)] struct above field for field.
 unsafe impl Encode for CMTime {
     const ENCODING: Encoding = Encoding::Struct(
         "?",
@@ -74,6 +78,9 @@ static HEARD: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
 /// An Objective-C object handed between threads (the completion handlers' queues and the capture's).
 struct Sent(Retained<AnyObject>);
+// SAFETY: it only ever holds an SCShareableContent, which ScreenCaptureKit documents as safe to use
+// from
+// any thread; it is moved, never shared.
 unsafe impl Send for Sent {}
 
 fn class(name: &CStr) -> Result<&'static AnyClass, String> {
@@ -83,6 +90,7 @@ fn class(name: &CStr) -> Result<&'static AnyClass, String> {
 /// ScreenCaptureKit, loaded once.
 fn framework() -> Result<(), String> {
     static LOADED: OnceLock<bool> = OnceLock::new();
+    // SAFETY: the path is a NUL-terminated literal; the handle is kept for the process's life.
     let loaded = *LOADED.get_or_init(|| unsafe {
         !libc::dlopen(
             c"/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit".as_ptr(),
@@ -115,6 +123,9 @@ fn describe(error: *mut AnyObject) -> String {
     if error.is_null() {
         return "no reason given".into();
     }
+    // SAFETY: `error` is a non-null NSError, immutable and usable from any thread; the selectors
+    // are
+    // NSError's own.
     unsafe {
         let text = text_of(msg_send![error, localizedDescription]);
         let domain = text_of(msg_send![error, domain]);
@@ -131,6 +142,7 @@ fn describe(error: *mut AnyObject) -> String {
 /// The current thread as the log names it.
 fn thread_name() -> String {
     let current = std::thread::current();
+    // SAFETY: libSystem's pthread_main_np takes nothing.
     let main = unsafe { pthread_main_np() } != 0;
     format!(
         "{}{}",
@@ -246,8 +258,11 @@ fn send_request(request: Request) {
         } else {
             ""
         };
+        // SAFETY: `content` is null or a live SCShareableContent ScreenCaptureKit hands the block.
         let result = match unsafe { Retained::retain(content) } {
             Some(content) if error.is_null() => {
+                // SAFETY: `content` is a live SCShareableContent; `displays` is an NSArray or null,
+                // checked.
                 let displays: usize = unsafe {
                     let list: *mut AnyObject = msg_send![&*content, displays];
                     if list.is_null() {
@@ -281,6 +296,9 @@ fn send_request(request: Request) {
         thread_name(),
         asked.elapsed().as_millis()
     ));
+    // SAFETY: SCShareableContent has both class methods (macOS 12.3+; the framework is checked);
+    // the block
+    // is copied by ScreenCaptureKit and outlives the call.
     unsafe {
         if ask.on_screen() {
             let _: () = msg_send![
@@ -297,6 +315,7 @@ fn send_request(request: Request) {
 
 /// The main queue's side of a request: sent from the main thread.
 extern "C" fn send_on_main(context: *mut c_void) {
+    // SAFETY: `context` is the Box `shareable_content` leaked for this call alone, taken back once.
     let request = unsafe { Box::from_raw(context.cast::<Request>()) };
     send_request(*request);
 }
@@ -311,6 +330,7 @@ fn shareable_content(ask: Ask) -> Result<Sent, String> {
         asked: Instant::now(),
         late: late.clone(),
     };
+    // SAFETY: libSystem's pthread_main_np takes nothing.
     let on_main = ask.on_main() && unsafe { pthread_main_np() } == 0;
     if on_main {
         log(&format!(
@@ -319,6 +339,8 @@ fn shareable_content(ask: Ask) -> Result<Sent, String> {
             thread_name()
         ));
         let context = Box::into_raw(Box::new(request)).cast::<c_void>();
+        // SAFETY: `_dispatch_main_q` is libdispatch's main queue; `context` is a leaked Box that
+        // `send_on_main` takes back.
         unsafe {
             dispatch_async_f(
                 std::ptr::addr_of!(_dispatch_main_q).cast(),
@@ -363,6 +385,8 @@ extern "C-unwind" fn heard(
     if kind != AUDIO || buffer.is_null() {
         return;
     }
+    // SAFETY: `buffer` is the live CMSampleBuffer ScreenCaptureKit hands the callback; at most the
+    // block's length is copied into `samples`, which holds `n` f32s.
     unsafe {
         let frames = CMSampleBufferGetNumSamples(buffer).max(0) as usize;
         let block = CMSampleBufferGetDataBuffer(buffer);
@@ -393,6 +417,9 @@ fn output_class() -> Result<&'static AnyClass, String> {
             if let Some(p) = AnyProtocol::get(c"SCStreamOutput") {
                 builder.add_protocol(p);
             }
+            // SAFETY: `heard`'s signature is the selector's: (id, SEL, SCStream *,
+            // CMSampleBufferRef,
+            // NSInteger) -> void.
             unsafe {
                 builder.add_method(
                     sel!(stream:didOutputSampleBuffer:ofType:),
@@ -409,13 +436,16 @@ struct Tap {
     _output: Retained<AnyObject>,
 }
 
-// Its objects are used from the capture's thread alone (ScreenCaptureKit's are thread-safe).
+// SAFETY: its objects are used from the capture's thread alone, and ScreenCaptureKit's SCStream may
+// be
+// used from any thread.
 unsafe impl Send for Tap {}
 
 pub fn open() -> Result<Box<dyn Source>, String> {
     framework()?;
     // Not given yet: asked for (the system's prompt, once; after a refusal it asks no more and this is
     // false at once). Not given, nothing is captured: the pages hear silence.
+    // SAFETY: CoreGraphics' preflight takes nothing and may be called from any thread.
     let preflight = unsafe { CGPreflightScreenCaptureAccess() };
     log(&format!(
         "opening ScreenCaptureKit's capture on thread {}: the screen recording permission's preflight {}",
@@ -423,6 +453,7 @@ pub fn open() -> Result<Box<dyn Source>, String> {
         if preflight { "given" } else { "not given" }
     ));
     if !preflight {
+        // SAFETY: CoreGraphics' request takes nothing.
         let requested = unsafe { CGRequestScreenCaptureAccess() };
         log(&format!(
             "the screen recording permission asked for: {}",
@@ -450,6 +481,10 @@ pub fn open() -> Result<Box<dyn Source>, String> {
     let Some(content) = content else {
         return Err(why.join("; "));
     };
+    // SAFETY: ScreenCaptureKit's classes and selectors are as its headers declare them (macOS 13+,
+    // checked
+    // by `framework`); each object is live (Retained) or checked for null (a message to nil answers nil);
+    // the completion block outlives the call.
     unsafe {
         let displays: *mut AnyObject = msg_send![&*content, displays];
         let display: *mut AnyObject = msg_send![displays, firstObject];
@@ -516,7 +551,15 @@ pub fn open() -> Result<Box<dyn Source>, String> {
             ),
             Err(e) => format!("ScreenCaptureKit's capture did not start: {e}"),
         });
-        started?;
+        if let Err(e) = started {
+            // A capture that never said it started may start later: stopped, so it does not run on with
+            // nobody reading it.
+            let _: () = msg_send![
+                &*stream,
+                stopCaptureWithCompletionHandler: std::ptr::null_mut::<AnyObject>()
+            ];
+            return Err(e);
+        }
         Ok(Box::new(Tap {
             stream,
             _output: output,
@@ -538,6 +581,7 @@ impl Source for Tap {
 
 impl Drop for Tap {
     fn drop(&mut self) {
+        // SAFETY: `stream` is live; a null completion handler is allowed.
         unsafe {
             let _: () = msg_send![
                 &*self.stream,

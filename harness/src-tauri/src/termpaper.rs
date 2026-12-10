@@ -130,6 +130,7 @@ impl Running {
             #[cfg(target_os = "macos")]
             Running::Pid(pid) => {
                 let mut status = 0;
+                // SAFETY: waitpid on our own child's pid, with a valid status pointer.
                 match unsafe { libc::waitpid(*pid, &mut status, libc::WNOHANG) } {
                     0 => Ok(None),
                     r if r < 0 => Err(std::io::Error::last_os_error()),
@@ -151,6 +152,7 @@ impl Running {
                 let _ = child.kill();
             }
             #[cfg(target_os = "macos")]
+            // SAFETY: kill takes plain integers; the pid is our own unreaped child.
             Running::Pid(pid) => unsafe {
                 libc::kill(*pid, libc::SIGKILL);
             },
@@ -225,13 +227,17 @@ mod disclaimed {
             .get_current_dir()
             .map(|d| c(d.as_os_str()))
             .transpose()?;
+        // SAFETY: every pointer passed is to a local (attr, actions, the CStrings, argv/envp) that outlives
+        // posix_spawn; attr and actions are destroyed after it.
         unsafe {
             let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
             let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
-            if libc::posix_spawnattr_init(&mut attr) != 0
-                || libc::posix_spawn_file_actions_init(&mut actions) != 0
-            {
+            if libc::posix_spawnattr_init(&mut attr) != 0 {
                 return Err("posix_spawn's attributes could not be made".into());
+            }
+            if libc::posix_spawn_file_actions_init(&mut actions) != 0 {
+                libc::posix_spawnattr_destroy(&mut attr);
+                return Err("posix_spawn's file actions could not be made".into());
             }
             let result = (|| {
                 // A process group of its own, which its shells join (`Process::kill`).
@@ -320,6 +326,7 @@ pub struct Process {
 /// Linux: the CPU time (user and system) of every process in process group `group`, from /proc.
 #[cfg(target_os = "linux")]
 fn group_cpu_time(group: u32) -> Option<Duration> {
+    // SAFETY: sysconf takes and returns plain integers.
     let tick = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     if tick <= 0 {
         return None;
@@ -361,7 +368,8 @@ mod job {
 
     pub struct Job(HANDLE);
 
-    // The handle is only ever used to count, end and close the job, from any thread.
+    // SAFETY: the handle is only ever used to count, end and close the job, calls Windows allows from any
+    // thread; it is closed once, on drop.
     unsafe impl Send for Job {}
     unsafe impl Sync for Job {}
 
@@ -369,6 +377,7 @@ mod job {
         /// A new job holding `child` (its processes from here on are in it too).
         pub fn holding(child: &std::process::Child) -> Result<Job, String> {
             use std::os::windows::io::AsRawHandle;
+            // SAFETY: the job handle is owned by `Job` (closed on drop); the child's handle is live.
             unsafe {
                 let job = Job(CreateJobObjectW(None, windows::core::PCWSTR::null())
                     .map_err(|e| e.to_string())?);
@@ -390,6 +399,7 @@ mod job {
         /// How many processes in the job are running; none when it cannot be asked.
         pub fn running(&self) -> u32 {
             let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: `info` is a live local of the size passed; the job handle is open.
             unsafe {
                 QueryInformationJobObject(
                     Some(self.0),
@@ -405,6 +415,7 @@ mod job {
         /// The CPU time every process the job has held used (user and kernel), in 100 ns units.
         pub fn cpu_time(&self) -> Option<i64> {
             let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: `info` is a live local of the size passed; the job handle is open.
             unsafe {
                 QueryInformationJobObject(
                     Some(self.0),
@@ -422,12 +433,20 @@ mod job {
         /// shells leaves them (and their console hosts, and its holder) in the job, but the next start
         /// waits only for the web views, whose profile folder it opens.
         pub fn web_views_running(&self) -> u32 {
-            use windows::Win32::System::JobObjects::{JobObjectBasicProcessIdList, JOBOBJECT_BASIC_PROCESS_ID_LIST};
-            use windows::Win32::System::Threading::{
-                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            use windows::Win32::System::JobObjects::{
+                JobObjectBasicProcessIdList, JOBOBJECT_BASIC_PROCESS_ID_LIST,
             };
-            // A header and room for 1024 ids.
-            let mut buf = vec![0usize; 2 + 1024];
+            use windows::Win32::System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+            // The list's ids start after its two u32 counts: one usize in on 64-bit, two on 32-bit.
+            const IDS_AT: usize =
+                std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
+                    / std::mem::size_of::<usize>();
+            // A header and room for 1024 ids; a usize buffer keeps the list's alignment.
+            let mut buf = vec![0usize; IDS_AT + 1024];
+            // SAFETY: the pointer and byte length describe `buf`, which outlives the call.
             let ok = unsafe {
                 QueryInformationJobObject(
                     Some(self.0),
@@ -440,24 +459,37 @@ mod job {
             if ok.is_err() {
                 return self.running();
             }
+            // SAFETY: `buf` is usize-aligned, larger than the header, and the call filled it.
             let list = unsafe { &*(buf.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
-            let ids = &buf[2..2 + (list.NumberOfProcessIdsInList as usize).min(1024)];
+            let ids = &buf[IDS_AT..IDS_AT + (list.NumberOfProcessIdsInList as usize).min(1024)];
             ids.iter()
+                // SAFETY: `name` and `size` describe a live local buffer; the handle is closed here.
                 .filter(|&&pid| unsafe {
-                    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) else {
+                    let Ok(process) =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32)
+                    else {
                         return false;
                     };
                     let mut name = [0u16; 1024];
                     let mut size = name.len() as u32;
-                    let got = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(name.as_mut_ptr()), &mut size);
+                    let got = QueryFullProcessImageNameW(
+                        process,
+                        PROCESS_NAME_WIN32,
+                        windows::core::PWSTR(name.as_mut_ptr()),
+                        &mut size,
+                    );
                     let _ = CloseHandle(process);
-                    got.is_ok() && String::from_utf16_lossy(&name[..size as usize]).to_lowercase().ends_with("msedgewebview2.exe")
+                    got.is_ok()
+                        && String::from_utf16_lossy(&name[..size as usize])
+                            .to_lowercase()
+                            .ends_with("msedgewebview2.exe")
                 })
                 .count() as u32
         }
 
         /// Ends every process in the job.
         pub fn end(&self) {
+            // SAFETY: the job handle is open until drop.
             unsafe {
                 let _ = TerminateJobObject(self.0, 1);
             }
@@ -466,6 +498,7 @@ mod job {
 
     impl Drop for Job {
         fn drop(&mut self) {
+            // SAFETY: the handle is owned by this Job and closed only here.
             unsafe {
                 let _ = CloseHandle(self.0);
             }
@@ -525,7 +558,9 @@ impl Process {
                     exited(code, signal);
                     return;
                 }
-                Err(_) => return,
+                // A failed look is not an exit: the process may still run, and is still stopped through
+                // its handle (`kill`), so the watch goes on.
+                Err(_) => {}
             }
         });
         Process {
@@ -568,10 +603,6 @@ impl Process {
         true
     }
 
-    /// Waits up to `timeout`, once it has exited, for what it started to end too (Windows: its web
-    /// views, which hold the profile's WebView2 folder a moment after it; a Termpaper started on that
-    /// folder before they end can wait a minute and never load its page); whether they did. Elsewhere
-    /// there is nothing to wait for.
     /// As `settle`, but for its web views alone: after a restart that keeps the shells, they and what
     /// keeps them stay (see `Job::web_views_running`).
     pub fn settle_web_views(&self, timeout: Duration) -> bool {
@@ -590,6 +621,10 @@ impl Process {
         true
     }
 
+    /// Waits up to `timeout`, once it has exited, for what it started to end too (Windows: its web
+    /// views, which hold the profile's WebView2 folder a moment after it; a Termpaper started on that
+    /// folder before they end can wait a minute and never load its page); whether they did. Elsewhere
+    /// there is nothing to wait for.
     pub fn settle(&self, timeout: Duration) -> bool {
         #[cfg(windows)]
         if let Some(job) = &self.job {
@@ -617,6 +652,7 @@ impl Process {
         }
         if let Some(child) = lock(&self.child).as_mut() {
             #[cfg(unix)]
+            // SAFETY: killpg takes plain integers; the group is our child's.
             unsafe {
                 libc::killpg(self.pid as libc::pid_t, libc::SIGKILL);
             }
@@ -704,6 +740,18 @@ mod tests {
         );
     }
 
+    /// Windows: the job's process ids start one usize in on 64-bit (two u32 counts), not two; reading them
+    /// from the second usize skipped the first process and read one empty slot.
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn the_job_list_ids_start_after_its_two_counts() {
+        use windows::Win32::System::JobObjects::JOBOBJECT_BASIC_PROCESS_ID_LIST;
+        assert_eq!(
+            std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList),
+            std::mem::size_of::<usize>()
+        );
+    }
+
     #[test]
     fn the_token_is_not_in_what_is_logged() {
         assert!(!launch(false).describe().to_string().contains("t0k"));
@@ -750,7 +798,7 @@ mod tests {
         };
         let heard = Arc::new(Mutex::new(None));
         let into = heard.clone();
-        let child = Command::new(program).args(args).spawn().unwrap();
+        let child = crate::spawn::helper(program).args(args).spawn().unwrap();
         let pid = child.id();
         let process = Process::watch(Running::Child(child), pid, move |code, _| {
             *lock(&into) = Some(code)

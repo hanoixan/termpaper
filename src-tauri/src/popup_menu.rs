@@ -108,10 +108,18 @@ mod mac {
         if item.is_null() {
             return;
         }
+        // SAFETY: AppKit calls this action with the NSMenuItem that was chosen (checked non-null);
+        // representedObject is a plain getter returning a borrowed object or nil.
         let id: *mut AnyObject = unsafe { msg_send![item, representedObject] };
         if id.is_null() {
             return;
         }
+        // SAFETY: `id` is non-null and alive while the item is (the item retains it).
+        let is_string: bool = unsafe { msg_send![id, isKindOfClass: NSString::class()] };
+        if !is_string {
+            return;
+        }
+        // SAFETY: `id` is an NSString (checked above) and outlives this borrow.
         let id = unsafe { &*(id as *const NSString) }.to_string();
         CHOSEN.with(|c| *c.borrow_mut() = Some(id));
     }
@@ -120,6 +128,8 @@ mod mac {
         static CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
         *CLASS.get_or_init(|| {
             let mut builder = ClassBuilder::new(c"TermpaperMenuTarget", NSObject::class())?;
+            // SAFETY: `choose`'s signature (receiver, selector, one object) matches the `choose:`
+            // selector's type encoding.
             unsafe {
                 builder.add_method(sel!(choose:), choose as extern "C-unwind" fn(_, _, _));
             }
@@ -128,6 +138,9 @@ mod mac {
     }
 
     /// `entries` as an NSMenu whose actions go to `target` (main thread).
+    ///
+    /// # Safety
+    /// On the main thread, with `target` an instance of `target_class` (it answers `choose:`).
     unsafe fn menu(entries: &[Entry], target: &AnyObject) -> Retained<AnyObject> {
         let menu: Retained<AnyObject> = msg_send![class!(NSMenu), new];
         let _: () = msg_send![&*menu, setAutoenablesItems: false];
@@ -167,6 +180,10 @@ mod mac {
         menu
     }
 
+    /// A new menu item titled `label`, sending `action` (if any).
+    ///
+    /// # Safety
+    /// On the main thread.
     unsafe fn new_item(label: &str, action: Option<Sel>, key: &NSString) -> Retained<AnyObject> {
         let item: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
         let title = NSString::from_str(label);
@@ -191,8 +208,11 @@ mod mac {
             let chosen = if view.is_null() {
                 None
             } else {
+                // SAFETY: `with_webview` runs this on the main thread with the live WKWebView,
+                // checked non-null.
                 unsafe { show(&entries, &*view, x, y) }
             };
+            // The receiver gone (the command dropped): nobody waits for the choice.
             let _ = tx.send(chosen);
         }) {
             crate::applog::warn(&format!(
@@ -204,6 +224,9 @@ mod mac {
     }
 
     /// The menu shown at `x`, `y` of `view` (main thread); returns once it has closed.
+    ///
+    /// # Safety
+    /// On the main thread, with `view` a live NSView in a window.
     unsafe fn show(entries: &[Entry], view: &AnyObject, x: f64, y: f64) -> Option<String> {
         let class = target_class()?;
         let target: Retained<AnyObject> = msg_send![class, new];

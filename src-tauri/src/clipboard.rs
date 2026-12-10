@@ -48,6 +48,10 @@ mod imp {
     /// the main thread, so 50 ms at most).
     const OPEN_TRIES: u32 = 10;
 
+    // SAFETY (every unsafe in this module): Win32 clipboard and global-memory calls. The clipboard
+    // is only read or written while `Open` holds it; a block is only touched between GlobalLock and
+    // GlobalUnlock, within GlobalSize; a block is freed only when SetClipboardData did not take it.
+
     /// The clipboard, open until it is dropped.
     struct Open;
 
@@ -132,6 +136,7 @@ mod imp {
 
     pub fn read_text() -> Result<Option<String>, String> {
         let board = NSPasteboard::generalPasteboard();
+        // SAFETY: NSPasteboardTypeString is an immutable AppKit constant.
         Ok(board
             .stringForType(unsafe { NSPasteboardTypeString })
             .map(|s| s.to_string()))
@@ -140,6 +145,7 @@ mod imp {
     pub fn write_text(text: &str, _owner: Option<usize>) -> Result<(), String> {
         let board = NSPasteboard::generalPasteboard();
         board.clearContents();
+        // SAFETY: NSPasteboardTypeString is an immutable AppKit constant.
         if board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
             Ok(())
         } else {
@@ -188,6 +194,7 @@ pub fn access() -> &'static str {
     {
         use objc2_app_kit::{NSPasteboard, NSPasteboardAccessBehavior};
         let board = NSPasteboard::generalPasteboard();
+        // SAFETY: respondsToSelector: is NSObject's, returns BOOL, and takes a selector.
         let responds: bool =
             unsafe { objc2::msg_send![&board, respondsToSelector: objc2::sel!(accessBehavior)] };
         if !responds {
@@ -230,8 +237,11 @@ pub fn native_paste(window: tauri::WebviewWindow) -> Result<(), String> {
                 let Some(mtm) = objc2::MainThreadMarker::new() else {
                     return;
                 };
+                // SAFETY: on macOS webview.inner() is the live WKWebView, an Objective-C object, for
+                // the length of this callback on the main thread.
                 let view = unsafe { &*(webview.inner() as *const AnyObject) };
                 let app = objc2_app_kit::NSApp(mtm);
+                // SAFETY: paste: is a standard responder action taking one sender argument.
                 let sent = unsafe { app.sendAction_to_from(objc2::sel!(paste:), Some(view), None) };
                 if !sent {
                     crate::applog::warn("native paste: the page's view took no paste:");
@@ -388,6 +398,8 @@ pub fn watch_keys(platform: &tauri::webview::PlatformWebview, label: String) {
     let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        // SAFETY (each unsafe in this handler): COM calls on the event's own live arguments, with
+        // live out-pointers; GetKeyState has no preconditions.
         unsafe { args.KeyEventKind(&mut kind)? };
         if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
             return Ok(());
@@ -414,6 +426,7 @@ pub fn watch_keys(platform: &tauri::webview::PlatformWebview, label: String) {
         Ok(())
     }));
     let mut token = 0i64;
+    // SAFETY: called with the window's live controller; `token` is a live out-pointer.
     if let Err(e) = unsafe {
         platform
             .controller()

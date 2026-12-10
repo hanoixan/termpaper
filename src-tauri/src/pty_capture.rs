@@ -3,7 +3,7 @@
 //! each: `t` (ms since the first), `k` (`o` the pty's output as read, `i` input as written, `r` a resize
 //! as applied, with `rows` and `cols`) and `b`, the bytes in Base64. For item 6 of the soak (the Windows
 //! stale characters after a full-screen program ends, panes refitted under it): what ConPTY sent, in
-//! order with the resizes and the keys (tmp/probe/resize/capture.ps1, scripts/repro/pty-capture.mjs).
+//! order with the resizes and the keys.
 //! A file stops at CAP_BYTES.
 
 #[cfg(feature = "dev-harness")]
@@ -76,7 +76,9 @@ mod on {
             else {
                 return;
             };
-            files.insert(session.to_string(), (file, 0));
+            // Appended to: what a file already holds counts against its cap.
+            let held = file.metadata().map_or(0, |m| m.len());
+            files.insert(session.to_string(), (file, held));
         }
         if let Some((file, written)) = files.get_mut(session) {
             let text = format!("{line}\n");
@@ -88,7 +90,8 @@ mod on {
     }
 }
 
-/// The session ended: its file closed (kept open, a soak's thousands of panes ran out of handles).
+/// The session ended: its file closed (were every file kept open, a soak's thousands of panes would run
+/// out of handles).
 pub fn end(session: &str) {
     #[cfg(feature = "dev-harness")]
     on::end(session);

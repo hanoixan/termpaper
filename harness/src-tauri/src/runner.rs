@@ -255,6 +255,14 @@ impl Runner<'_> {
         vars
     }
 
+    /// Termpaper's profile, from the run's `{{profile}}`.
+    fn profile(&self) -> Option<std::path::PathBuf> {
+        self.vars
+            .iter()
+            .find(|(name, _)| *name == "profile")
+            .map(|(_, p)| std::path::PathBuf::from(p))
+    }
+
     fn event(&self, kind: &str, fields: Value) {
         lock(self.results).event(kind, fields);
     }
@@ -474,10 +482,7 @@ impl Runner<'_> {
             "harness.clipboardRestore" => crate::clipboard::restore(),
             "harness.files" => {
                 let profile = self
-                    .vars
-                    .iter()
-                    .find(|(name, _)| *name == "profile")
-                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .profile()
                     .ok_or("harness.files: the run has no profile")?;
                 files_in(&profile, params)
             }
@@ -509,10 +514,7 @@ impl Runner<'_> {
                     .clamp(0.5, crate::beat::LONGEST);
                 let volume = params["volume"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0);
                 let dir = self
-                    .vars
-                    .iter()
-                    .find(|(name, _)| *name == "profile")
-                    .map(|(_, p)| std::path::PathBuf::from(p))
+                    .profile()
                     .filter(|p| p.is_dir())
                     .unwrap_or_else(|| lock(self.results).dir().to_path_buf());
                 let path = dir.join("harness-beat.wav");

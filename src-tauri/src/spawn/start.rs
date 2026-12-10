@@ -283,6 +283,7 @@ pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
         cmd.current_dir(dir);
     }
     let limit = descriptor_limit();
+    // SAFETY: the closure makes only async-signal-safe calls (setsid, fcntl), as the child of a fork must.
     unsafe {
         cmd.pre_exec(move || {
             libc::setsid();
@@ -329,6 +330,7 @@ pub fn open_args(bundle: &Path, args: &[OsString], env: &Env) -> Vec<OsString> {
 /// How many descriptors to go through (the soft limit, at most 65536).
 #[cfg(unix)]
 pub fn descriptor_limit() -> libc::c_int {
+    // SAFETY: an rlimit is plain data, valid zeroed; getrlimit writes one into the live `limit`.
     let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
         return 1024;
@@ -342,6 +344,7 @@ pub fn descriptor_limit() -> libc::c_int {
 pub fn close_others(keep: libc::c_int) {
     for fd in 3..descriptor_limit() {
         if fd != keep {
+            // SAFETY: closing a descriptor number: the waiter, single-threaded, owns every descriptor it closes.
             unsafe { libc::close(fd) };
         }
     }
@@ -442,6 +445,7 @@ mod windows {
 
     impl Process {
         pub fn exited(&self) -> bool {
+            // SAFETY: `self.0` is a process handle owned until drop.
             unsafe { WaitForSingleObject(self.0, 0) == 0 }
         }
         pub fn kill(&self) {
@@ -451,6 +455,7 @@ mod windows {
 
     impl Drop for Process {
         fn drop(&mut self) {
+            // SAFETY: closed once, on drop.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -505,6 +510,10 @@ mod windows {
             block.extend(v.encode_wide());
             block.push(0);
         }
+        // Ended by an empty string: an empty block is two NULs, as CreateProcessW needs.
+        if block.is_empty() {
+            block.push(0);
+        }
         block.push(0);
         block
     }
@@ -526,17 +535,20 @@ mod windows {
         let env = environment_block(env);
         let cwd = cwd.map(wide);
         let mut info = StartupInfoEx {
+            // SAFETY: STARTUPINFOW is plain data; zeroed is its documented initial state.
             info: unsafe { std::mem::zeroed() },
             attributes: std::ptr::null_mut(),
         };
         info.info.cb = std::mem::size_of::<StartupInfoEx>() as u32;
         // Null stdio: never the caller's pipes.
         info.info.flags = STARTF_USESTDHANDLES;
-        let mut list = Vec::<u8>::new();
+        // In usizes: the attribute list holds pointers, so it must be pointer-aligned.
+        let mut list = Vec::<usize>::new();
         if !inherit.is_empty() {
             let mut size = 0usize;
+            // SAFETY: a null list with size 0 only asks for the size needed; then `list` is writable for `size` bytes.
             unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
-            list = vec![0u8; size];
+            list = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
             if unsafe {
                 InitializeProcThreadAttributeList(list.as_mut_ptr().cast(), 1, 0, &mut size)
             } == 0
@@ -544,6 +556,7 @@ mod windows {
                 return Err(io::Error::last_os_error());
             }
             info.attributes = list.as_mut_ptr().cast();
+            // SAFETY: `inherit` outlives the list's use by CreateProcessW below.
             if unsafe {
                 UpdateProcThreadAttribute(
                     info.attributes,
@@ -557,6 +570,7 @@ mod windows {
             } == 0
             {
                 let e = io::Error::last_os_error();
+                // SAFETY: the list was initialized above; it is deleted once.
                 unsafe { DeleteProcThreadAttributeList(info.attributes) };
                 return Err(e);
             }
@@ -570,6 +584,7 @@ mod windows {
             } else {
                 EXTENDED_STARTUPINFO_PRESENT
             };
+        // SAFETY: `line` is a writable NUL-terminated command line, `env` a double-NUL-terminated UTF-16 block, `cwd` NUL-terminated; `info` and `process` live through the call.
         let ok = unsafe {
             CreateProcessW(
                 std::ptr::null(),
@@ -586,11 +601,13 @@ mod windows {
         };
         let error = io::Error::last_os_error();
         if !list.is_empty() {
+            // SAFETY: the list was initialized above; it is deleted once.
             unsafe { DeleteProcThreadAttributeList(info.attributes) };
         }
         if ok == 0 {
             return Err(error);
         }
+        // SAFETY: CreateProcessW handed over this thread handle; it is closed once.
         unsafe { CloseHandle(process.thread) };
         Ok(Process(process.process))
     }
@@ -623,6 +640,7 @@ mod windows {
         const TOKEN_IMPERSONATE: u32 = 0x0004;
         let mut token = 0;
         let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE;
+        // SAFETY: `token` is a live out-pointer; the token is closed once below.
         if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
             return None;
         }
@@ -636,6 +654,7 @@ mod windows {
         let mut at = 0usize;
         loop {
             let len = (0..)
+                // SAFETY: CreateEnvironmentBlock's block is NUL-terminated strings ended by an empty one; reads stay inside it, and it is destroyed once.
                 .take_while(|&i| unsafe { *block.add(at + i) } != 0)
                 .count();
             if len == 0 {
@@ -658,6 +677,7 @@ mod windows {
 
     /// Starts the `-W` waiter (`exe --spawn-waiter <handle>`), inheriting `pipe` and nothing else.
     pub fn start_waiter(exe: &Path, pipe: Handle) -> io::Result<()> {
+        // SAFETY: `pipe` is a handle this process holds open.
         if unsafe { SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -669,6 +689,7 @@ mod windows {
             .filter(|(k, _)| !termenv::not_inherited(&k.to_string_lossy()))
             .collect();
         let started = start(exe, &args, super::home().as_deref(), &env, &[pipe]);
+        // SAFETY: `pipe` is a handle this process holds open.
         unsafe { SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0) };
         started.map(drop)
     }
@@ -892,6 +913,9 @@ mod tests {
         let text = String::from_utf16_lossy(&block);
         let names: Vec<&str> = text.split('\0').filter(|e| !e.is_empty()).collect();
         assert_eq!(names, ["=C:=C:\\", "A=2", "b=1", "Path=p"]);
+        assert!(block.ends_with(&[0, 0]));
+        // An empty environment is still a block: two NULs.
+        assert_eq!(environment_block(&env(&[])), [0, 0]);
     }
 
     #[test]

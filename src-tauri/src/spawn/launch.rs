@@ -423,6 +423,7 @@ fn owned_by_this_user(path: &Path) -> bool {
     {
         use std::os::unix::fs::MetadataExt;
         std::fs::symlink_metadata(path)
+            // SAFETY: geteuid takes nothing and cannot fail.
             .is_ok_and(|m| m.file_type().is_file() && m.uid() == unsafe { libc::geteuid() })
     }
     #[cfg(not(unix))]

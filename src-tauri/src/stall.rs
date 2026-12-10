@@ -166,10 +166,16 @@ pub fn watch(id: String, owner: &crate::session::Owner) {
         .store(now_ms(), Ordering::SeqCst);
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(1));
-            look();
-        });
+        // Builder, not thread::spawn, which panics when no thread can be made.
+        let started = std::thread::Builder::new()
+            .name("stall-watch".into())
+            .spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(1));
+                look();
+            });
+        if let Err(e) = started {
+            crate::applog::warn(&format!("stall watch not started: {e}"));
+        }
     });
     let mut watched = WATCHED.lock().unwrap_or_else(crate::applog::recovered);
     watched.push(Watched {

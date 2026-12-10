@@ -313,7 +313,6 @@ fn steady(samples: &[Sample]) -> Vec<&Sample> {
     }
 }
 
-/// A sample's web view processes by name, with how many of each: "msedgewebview2 x8".
 /// Why a process's growth is a known residual, judged as a warning, not a failure: the engine's or the
 /// driver's memory, which Termpaper neither holds nor can give back (reference/designs/soak-test.md, known
 /// issues). WebKit's network processes (WebKitGTK's, the Mac's), the Mac's GPU process (memory it owns for
@@ -422,6 +421,7 @@ fn web_content(p: &Proc) -> bool {
             || p.name.contains("WebContent"))
 }
 
+/// A sample's web view processes by name, with how many of each: "msedgewebview2 x8".
 pub fn web_views(s: &Sample) -> String {
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
     for p in s.procs.iter().filter(|p| p.role == "webview") {
@@ -715,10 +715,10 @@ pub fn analyze(info: &RunInfo, samples: &[Sample]) -> Analysis {
     // The pages' processes together (WebView2's renderers, WebKitGTK's web processes, the Mac's WebContent),
     // less the stills every window holds: the stills are judged against their budget (below), and what
     // is left must level off. Stills counted once (their bytes as the page holds them).
-    // On the Mac that growth warns (the ruling of 2026-11-16: WebKit's memory there, bounded by page
-    // recycling); what fails there is a page past its recycle threshold and not recycled, or past the
-    // hard ceiling (`bounded_pages`, below).
-    let mac = bounded;
+    // Where the pages are judged by their recycle bound (`pages_bounded`: the Mac, Windows, WSL) that
+    // growth warns (the ruling of 2026-11-16: the engine's memory there, bounded by page recycling); what
+    // fails there is a page past its recycle threshold and not recycled, or past the hard ceiling
+    // (`bounded_pages`, below). Elsewhere it fails as any trend.
     if used.iter().all(|s| s.procs.iter().any(web_content)) {
         let net = trend(
             "Pages' processes, net of the stills held",
@@ -737,7 +737,13 @@ pub fn analyze(info: &RunInfo, samples: &[Sample]) -> Analysis {
             0.0,
             th.mem_min_growth_mb,
         );
-        if let (true, Some(mut t)) = (mac, net) {
+        if !bounded {
+            add(
+                net,
+                "Memory growth in the pages' processes, net of the stills held",
+                &mut findings,
+            );
+        } else if let Some(mut t) = net {
             if t.over {
                 findings.push(warn(
                     "Memory growth in the pages' processes, net of the stills held: bounded here by page recycling".to_string(),
@@ -754,29 +760,6 @@ pub fn analyze(info: &RunInfo, samples: &[Sample]) -> Analysis {
             add(Some(t), "", &mut findings);
         }
         findings.extend(bounded_pages(samples, recycle_mb(&info.os)));
-    }
-    if !mac && used.iter().all(|s| s.procs.iter().any(web_content)) {
-        add(
-            trend(
-                "Pages' processes, net of the stills held",
-                "MB",
-                &series(&|s| {
-                    let pages: f64 = s
-                        .procs
-                        .iter()
-                        .filter(|p| web_content(p))
-                        .map(|p| p.private_mb.or(p.rss_mb).unwrap_or(0.0))
-                        .sum();
-                    let stills: f64 = s.renderer.values().map(|r| r.frozen_bytes / MB).sum();
-                    pages - stills
-                }),
-                th.mem_mb_per_h,
-                0.0,
-                th.mem_min_growth_mb,
-            ),
-            "Memory growth in the pages' processes, net of the stills held",
-            &mut findings,
-        );
     }
 
     // Each window's renderer: its counts level off, and its contexts are not lost again and again. Read
@@ -1041,15 +1024,13 @@ pub fn analyze(info: &RunInfo, samples: &[Sample]) -> Analysis {
     }
 
     // The loops' pace: the last hour's against the first hour after the warm-up.
-    if let (Some(a), Some(b)) = (
-        used.first(),
-        used.iter()
+    if let (Some(a), Some(z)) = (used.first(), used.last()) {
+        let b = used
+            .iter()
             .rev()
-            .find(|s| s.elapsed_min <= used.last().map_or(0.0, |l| l.elapsed_min) - 60.0),
-    ) {
-        let z = used.last().unwrap();
+            .find(|s| s.elapsed_min <= z.elapsed_min - 60.0);
         let a_end = used.iter().find(|s| s.elapsed_min >= a.elapsed_min + 60.0);
-        if let Some(a_end) = a_end.filter(|e| e.elapsed_min <= b.elapsed_min) {
+        if let Some((a_end, b)) = a_end.zip(b).filter(|(e, b)| e.elapsed_min <= b.elapsed_min) {
             for id in z.cycles.keys() {
                 let n = |s: &Sample| s.cycles.get(id).map_or(0.0, |c| (c.ok + c.failed) as f64);
                 let rate = |x: &Sample, y: &Sample| {

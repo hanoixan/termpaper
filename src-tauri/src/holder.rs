@@ -16,8 +16,6 @@
 //! `WAIT`, the holder starts the app itself (as the old run was started), and if none comes within
 //! `WAIT` again, it lets everything go: the consoles close and their shells end.
 
-#![cfg(windows)]
-
 use std::ffi::OsStr;
 use std::io::{BufRead, Read, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -44,7 +42,15 @@ type Handle = isize;
 
 extern "system" {
     fn GetCurrentProcess() -> Handle;
-    fn DuplicateHandle(sp: Handle, h: Handle, tp: Handle, out: *mut Handle, access: u32, inherit: i32, options: u32) -> i32;
+    fn DuplicateHandle(
+        sp: Handle,
+        h: Handle,
+        tp: Handle,
+        out: *mut Handle,
+        access: u32,
+        inherit: i32,
+        options: u32,
+    ) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
     fn CloseHandle(h: Handle) -> i32;
     fn CreateEventW(attrs: *const u8, manual: i32, initial: i32, name: *const u16) -> Handle;
@@ -53,7 +59,12 @@ extern "system" {
     fn WaitForSingleObject(h: Handle, ms: u32) -> u32;
     fn GetCurrentThread() -> Handle;
     fn CancelSynchronousIo(thread: Handle) -> i32;
-    fn QueryFullProcessImageNameW(process: Handle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn QueryFullProcessImageNameW(
+        process: Handle,
+        flags: u32,
+        name: *mut u16,
+        size: *mut u32,
+    ) -> i32;
 }
 
 const DUPLICATE_SAME_ACCESS: u32 = 2;
@@ -69,7 +80,9 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// The user's own folder for a restart's note and hand-over.
 fn folder() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())?;
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())?;
     Some(local.join(crate::IDENTIFIER).join("restart"))
 }
 
@@ -86,7 +99,9 @@ struct Note {
 /// The holder's program: this one, copied by its content (as conpty.rs `files` copies ConPTY's).
 fn holder_exe() -> std::io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute());
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
     let Some(root) = local.map(|l| l.join(crate::IDENTIFIER).join("holder")) else {
         return Err(std::io::Error::other("no LOCALAPPDATA"));
     };
@@ -118,27 +133,62 @@ fn holder_exe() -> std::io::Result<PathBuf> {
 
 fn duplicate(from: Handle, h: u64, to: Handle) -> Option<u64> {
     let mut out: Handle = 0;
-    let ok = unsafe { DuplicateHandle(from, h as Handle, to, &mut out, 0, 0, DUPLICATE_SAME_ACCESS) };
+    // SAFETY: `from` and `to` are process handles (pseudo or with PROCESS_DUP_HANDLE); a bad `h`
+    // fails the call rather than touching memory, and `out` is written only on success.
+    let ok =
+        unsafe { DuplicateHandle(from, h as Handle, to, &mut out, 0, 0, DUPLICATE_SAME_ACCESS) };
     (ok != 0).then_some(out as u64)
 }
 
 /// Each handle of `h` duplicated from process `from` into process `to`: None if one cannot be.
 fn duplicate_all(h: &Handles, from: Handle, to: Handle) -> Option<Handles> {
-    let one = |v: Option<u64>| -> Option<Option<u64>> {
-        match v {
-            None => Some(None),
-            Some(v) => duplicate(from, v, to).map(Some),
+    let wanted = [h.signal, h.reference, h.host, h.output, h.input, h.process];
+    let mut copies = [None; 6];
+    for (copy, v) in copies.iter_mut().zip(wanted) {
+        let Some(v) = v else { continue };
+        match duplicate(from, v, to) {
+            Some(c) => *copy = Some(c),
+            None => {
+                // The copies already made would stay open in `to` with nothing naming them.
+                copies.iter().flatten().for_each(|&c| close_in(to, c));
+                return None;
+            }
         }
-    };
+    }
+    let [signal, reference, host, output, input, process] = copies;
     Some(Handles {
-        signal: one(h.signal)?,
-        reference: one(h.reference)?,
-        host: one(h.host)?,
-        output: one(h.output)?,
-        input: one(h.input)?,
-        process: one(h.process)?,
+        signal,
+        reference,
+        host,
+        output,
+        input,
+        process,
         ..Handles::default()
     })
+}
+
+/// Closes handle `h` of process `process` (one this process duplicated into it).
+fn close_in(process: Handle, h: u64) {
+    const DUPLICATE_CLOSE_SOURCE: u32 = 1;
+    // SAFETY: `process` is a live process handle with PROCESS_DUP_HANDLE (or this process); with
+    // DUPLICATE_CLOSE_SOURCE and no target, the call only closes `h` there and writes nothing.
+    let ok = unsafe {
+        DuplicateHandle(
+            process,
+            h as Handle,
+            0,
+            std::ptr::null_mut(),
+            0,
+            0,
+            DUPLICATE_CLOSE_SOURCE,
+        )
+    };
+    if ok == 0 {
+        crate::applog::warn(&format!(
+            "restart: a handle could not be closed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
 }
 
 /// The old run's side: a holder started, given every session's handles and the hand-over, and ready.
@@ -157,19 +207,26 @@ pub fn start(mut hand: HandOver, start_now: bool) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| format!("the holder could not start: {e}"))?;
+    // SAFETY: returns a pseudo handle; no arguments, nothing to close.
     let me = unsafe { GetCurrentProcess() };
     let holder = child.as_raw_handle() as Handle;
     for moved in &mut hand.sessions {
         if let Some(h) = moved.handles.take() {
             moved.handles = duplicate_all(&h, me, holder);
             if moved.handles.is_none() {
-                crate::applog::warn(&format!("restart: session {}'s handles could not go to the holder", moved.id));
+                crate::applog::warn(&format!(
+                    "restart: session {}'s handles could not go to the holder",
+                    moved.id
+                ));
             }
         }
     }
     let text = serde_json::to_string(&hand).map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    stdin.write_all(text.as_bytes()).and_then(|_| stdin.write_all(b"\n")).map_err(|e| format!("the holder could not be told: {e}"))?;
+    stdin
+        .write_all(text.as_bytes())
+        .and_then(|_| stdin.write_all(b"\n"))
+        .map_err(|e| format!("the holder could not be told: {e}"))?;
     drop(stdin);
     // It says it is ready once it has the hand-over and is reading.
     let mut said = String::new();
@@ -181,7 +238,10 @@ pub fn start(mut hand: HandOver, start_now: bool) -> Result<(), String> {
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(line) if line.trim() == "ready" => {
-            crate::applog::info(&format!("restart: the holder (process {}) has the shells", child.id()));
+            crate::applog::info(&format!(
+                "restart: the holder (process {}) has the shells",
+                child.id()
+            ));
             Ok(())
         }
         other => Err(format!("the holder did not say it was ready: {other:?}")),
@@ -202,27 +262,53 @@ fn read_session(output: u64) -> Reading {
     let thread: Arc<Mutex<Option<OwnedHandle>>> = Arc::default();
     let (d, s, t) = (data.clone(), stop.clone(), thread.clone());
     // A copy of the pipe: the hand-over still names the holder's own.
+    // SAFETY: returns a pseudo handle; no arguments, nothing to close.
     let me = unsafe { GetCurrentProcess() };
     let copy = duplicate(me, output, me);
     let join = std::thread::spawn(move || {
         let mut h: Handle = 0;
-        unsafe { DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &mut h, 0, 0, DUPLICATE_SAME_ACCESS) };
-        *t.lock().unwrap() = Some(unsafe { OwnedHandle::from_raw_handle(h as RawHandle) });
+        // SAFETY: the pseudo handles are valid for the call; h is written only on success, and a real
+        // handle then, owned by nothing else. Without it the read can only end by its pipe closing.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                GetCurrentThread(),
+                GetCurrentProcess(),
+                &mut h,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if ok != 0 && h != 0 {
+            *t.lock().unwrap_or_else(crate::applog::recovered) =
+                Some(unsafe { OwnedHandle::from_raw_handle(h as RawHandle) });
+        }
         let Some(copy) = copy else { return };
-        let mut pipe = std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(copy as RawHandle) });
+        // SAFETY: `copy` is a fresh duplicate made above for this thread alone.
+        let mut pipe =
+            std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(copy as RawHandle) });
         let mut buf = vec![0u8; 64 << 10];
         while !s.load(std::sync::atomic::Ordering::SeqCst) {
-            if d.lock().unwrap().len() >= HOLD_CAP {
+            if d.lock().unwrap_or_else(crate::applog::recovered).len() >= HOLD_CAP {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
             match pipe.read(&mut buf) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => d.lock().unwrap().extend_from_slice(&buf[..n]),
+                Ok(n) => d
+                    .lock()
+                    .unwrap_or_else(crate::applog::recovered)
+                    .extend_from_slice(&buf[..n]),
             }
         }
     });
-    Reading { data, stop, thread, join }
+    Reading {
+        data,
+        stop,
+        thread,
+        join,
+    }
 }
 
 impl Reading {
@@ -235,17 +321,27 @@ impl Reading {
             if self.join.is_finished() {
                 break;
             }
-            if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if let Some(t) = self
+                .thread
+                .lock()
+                .unwrap_or_else(crate::applog::recovered)
+                .as_ref()
+            {
+                // SAFETY: `t` is a live thread handle owned by `self.thread`, held under its lock.
                 unsafe { CancelSynchronousIo(t.as_raw_handle() as Handle) };
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         if self.join.is_finished() {
-            let _ = self.join.join();
+            if self.join.join().is_err() {
+                crate::applog::warn("restart: a session's reader panicked");
+            }
         } else {
-            crate::applog::warn("restart: a session's reader did not stop; its read is left behind");
+            crate::applog::warn(
+                "restart: a session's reader did not stop; its read is left behind",
+            );
         }
-        std::mem::take(&mut *self.data.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *self.data.lock().unwrap_or_else(crate::applog::recovered))
     }
 }
 
@@ -254,7 +350,11 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1).map(|a| a.as_os_str()) != Some(OsStr::new(ARG)) {
         return None;
     }
-    let old: u32 = args.get(2).and_then(|a| a.to_str()).and_then(|a| a.parse().ok()).unwrap_or(0);
+    let old: u32 = args
+        .get(2)
+        .and_then(|a| a.to_str())
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(0);
     let start_now = args.get(3).is_some_and(|a| a == "start");
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line).is_err() {
@@ -264,11 +364,36 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
         return Some(2);
     };
     let me = std::process::id();
-    let Some(folder) = folder() else { return Some(2) };
+    let Some(folder) = folder() else {
+        return Some(2);
+    };
     let _ = std::fs::create_dir_all(&folder);
-    let give = unsafe { CreateEventW(std::ptr::null(), 1, 0, wide(&event_name("give", me)).as_ptr()) };
-    let given = unsafe { CreateEventW(std::ptr::null(), 1, 0, wide(&event_name("given", me)).as_ptr()) };
-    let taken = unsafe { CreateEventW(std::ptr::null(), 1, 0, wide(&event_name("taken", me)).as_ptr()) };
+    // SAFETY (the three events): the names are NUL-terminated wide strings alive for each call; a
+    // null attribute pointer is allowed. The handles live until this process exits.
+    let give = unsafe {
+        CreateEventW(
+            std::ptr::null(),
+            1,
+            0,
+            wide(&event_name("give", me)).as_ptr(),
+        )
+    };
+    let given = unsafe {
+        CreateEventW(
+            std::ptr::null(),
+            1,
+            0,
+            wide(&event_name("given", me)).as_ptr(),
+        )
+    };
+    let taken = unsafe {
+        CreateEventW(
+            std::ptr::null(),
+            1,
+            0,
+            wide(&event_name("taken", me)).as_ptr(),
+        )
+    };
     if give == 0 || given == 0 || taken == 0 {
         return Some(2);
     }
@@ -294,6 +419,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
     let ms = |d: Duration| d.as_millis() as u32;
     if start_now && old != 0 {
         // The old run goes first: started while it runs, the new one would hand itself to it.
+        // SAFETY: plain FFI on a process id; the handle is closed below once waited on.
         let process = unsafe { OpenProcess(SYNCHRONIZE, 0, old) };
         if process != 0 {
             unsafe {
@@ -303,6 +429,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
         }
         start_app(&hand);
     }
+    // SAFETY (the waits and SetEvent below): the events were created above and stay open.
     let mut asked = unsafe { WaitForSingleObject(give, ms(WAIT)) } == WAIT_OBJECT_0;
     if !asked {
         if !start_now {
@@ -342,6 +469,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Option<i32> {
 fn image_of(process: Handle) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let mut size = buf.len() as u32;
+    // SAFETY: `buf` holds `size` u16s; the call writes at most that many and sets `size` to the length.
     let ok = unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut size) };
     use std::os::windows::ffi::OsStringExt;
     (ok != 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..size as usize])))
@@ -354,13 +482,21 @@ pub fn take() -> Option<HandOver> {
     let note_path = folder.join("hold.json");
     let note: Note = serde_json::from_str(&std::fs::read_to_string(&note_path).ok()?).ok()?;
     let _ = std::fs::remove_file(&note_path);
-    let holder = unsafe { OpenProcess(PROCESS_DUP_HANDLE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, note.pid) };
+    // SAFETY: plain FFI on a process id; the handle is closed by `Closing`.
+    let holder = unsafe {
+        OpenProcess(
+            PROCESS_DUP_HANDLE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            note.pid,
+        )
+    };
     if holder == 0 {
         return None;
     }
     struct Closing(Handle);
     impl Drop for Closing {
         fn drop(&mut self) {
+            // SAFETY: `Closing` holds a handle opened here and closes it once.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -373,7 +509,15 @@ pub fn take() -> Option<HandOver> {
     if !ours || unsafe { WaitForSingleObject(holder, 0) } == WAIT_OBJECT_0 {
         return None;
     }
-    let open = |what: &str| unsafe { OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, 0, wide(&event_name(what, note.pid)).as_ptr()) };
+    // SAFETY: the name is a NUL-terminated wide string alive for the call; every event opened is
+    // closed by `Closing`, and `holder` stays open until this function returns.
+    let open = |what: &str| unsafe {
+        OpenEventW(
+            EVENT_MODIFY_STATE | SYNCHRONIZE,
+            0,
+            wide(&event_name(what, note.pid)).as_ptr(),
+        )
+    };
     let (give, given, taken) = (open("give"), open("given"), open("taken"));
     if give == 0 || given == 0 || taken == 0 {
         return None;
@@ -388,14 +532,25 @@ pub fn take() -> Option<HandOver> {
     let text = std::fs::read_to_string(&hand_path).ok();
     let _ = std::fs::remove_file(&hand_path);
     let mut hand: HandOver = serde_json::from_str(&text?).ok()?;
+    // SAFETY (this and the calls below): a pseudo handle needs no closing; `taken` is an event this
+    // function opened and still holds.
     let me = unsafe { GetCurrentProcess() };
     for moved in &mut hand.sessions {
         if let Some(h) = moved.handles.take() {
             moved.handles = duplicate_all(&h, holder, me);
+            if moved.handles.is_none() {
+                crate::applog::warn(&format!(
+                    "restart: session {}'s handles could not be taken from the holder",
+                    moved.id
+                ));
+            }
         }
     }
     unsafe { SetEvent(taken) };
-    crate::applog::info(&format!("restart: took what the holder (process {}) held", note.pid));
+    crate::applog::info(&format!(
+        "restart: took what the holder (process {}) held",
+        note.pid
+    ));
     Some(hand)
 }
 
@@ -403,13 +558,28 @@ pub fn take() -> Option<HandOver> {
 pub fn make_session(moved: &MovedSession) -> Option<crate::pty::PtySession> {
     use portable_pty::{ChildKiller, MasterPty, PtySize};
     let h = moved.handles.as_ref()?;
-    let own = |v: Option<u64>| v.map(|v| unsafe { OwnedHandle::from_raw_handle(v as usize as RawHandle) });
-    let (signal, reference, host) = (own(h.signal)?, own(h.reference), own(h.host)?);
-    let (output, input, process) = (own(h.output)?, own(h.input)?, own(h.process)?);
-    let size = PtySize { rows: moved.rows, cols: moved.cols, pixel_width: 0, pixel_height: 0 };
+    // SAFETY: `take` duplicated each of these into this process, and nothing else owns them. All six
+    // are owned before any is found missing, so a session given up closes every one it had.
+    let own = |v: Option<u64>| {
+        v.map(|v| unsafe { OwnedHandle::from_raw_handle(v as usize as RawHandle) })
+    };
+    let owned = [h.signal, h.reference, h.host, h.output, h.input, h.process].map(own);
+    let [signal, reference, host, output, input, process] = owned;
+    let (signal, host) = (signal?, host?);
+    let (output, input, process) = (output?, input?, process?);
+    let size = PtySize {
+        rows: moved.rows,
+        cols: moved.cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
     let process = crate::conpty::Process::adopt(process);
     let console = crate::conpty::Console::adopt(
-        crate::conpty::ConsoleHandles { signal, reference, host },
+        crate::conpty::ConsoleHandles {
+            signal,
+            reference,
+            host,
+        },
         output,
         input,
         size,

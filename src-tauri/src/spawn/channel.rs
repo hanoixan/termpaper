@@ -206,6 +206,7 @@ mod unix {
         let candidates = runtime_candidates(
             std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             darwin_temp_dir(),
+            // SAFETY: geteuid takes nothing and cannot fail.
             unsafe { libc::geteuid() },
             |p| is_private(p).is_ok(),
         );
@@ -260,8 +261,10 @@ mod unix {
                 return Ok(dir);
             }
         }
+        // SAFETY: geteuid takes nothing and cannot fail.
         let uid = unsafe { libc::geteuid() };
         let mut template = format!("/tmp/termpaper-{uid}-XXXXXX\0").into_bytes();
+        // SAFETY: `template` is writable, NUL-terminated and ends in XXXXXX, as mkdtemp requires.
         let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
         if made.is_null() {
             return Err(io::Error::last_os_error());
@@ -277,6 +280,7 @@ mod unix {
     #[cfg(target_os = "macos")]
     fn darwin_temp_dir() -> Option<PathBuf> {
         let mut buf = vec![0u8; 1024];
+        // SAFETY: `buf` is writable for the length passed.
         let n = unsafe {
             libc::confstr(
                 libc::_CS_DARWIN_USER_TEMP_DIR,
@@ -312,6 +316,7 @@ mod unix {
     /// saying whose it is and how open.
     pub fn is_private(dir: &Path) -> io::Result<()> {
         let meta = std::fs::symlink_metadata(dir)?;
+        // SAFETY: geteuid takes nothing and cannot fail.
         let uid = unsafe { libc::geteuid() };
         if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
             return Err(io::Error::new(
@@ -357,6 +362,7 @@ mod unix {
         let fd = stream.as_raw_fd();
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
+            // SAFETY: a ucred is plain data, valid zeroed; getsockopt writes at most `len` bytes into it, on a descriptor `stream` keeps open.
             let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
             let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
             let r = unsafe {
@@ -376,6 +382,7 @@ mod unix {
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
             let (mut uid, mut gid) = (0, 0);
+            // SAFETY: `fd` is open for the call; the out-pointers are live.
             if unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } != 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -385,6 +392,7 @@ mod unix {
 
     fn same_user(stream: &UnixStream) -> io::Result<()> {
         let uid = peer_uid(stream)?;
+        // SAFETY: geteuid takes nothing and cannot fail.
         if uid != unsafe { libc::geteuid() } {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -509,6 +517,7 @@ mod unix {
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
                 .open(PathBuf::from(name))?;
             loop {
+                // SAFETY: `file` is open for the call.
                 if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
                     return Ok(BindLock(file));
                 }
@@ -522,6 +531,7 @@ mod unix {
 
     impl Drop for BindLock {
         fn drop(&mut self) {
+            // SAFETY: the descriptor is open until `self.0` drops, after this.
             unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
         }
     }
@@ -656,6 +666,7 @@ mod windows {
     struct Owned(Handle);
     impl Drop for Owned {
         fn drop(&mut self) {
+            // SAFETY: `Owned` holds the only copy of a handle it was given open; it is closed once.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -663,12 +674,14 @@ mod windows {
     /// A token's information of `class`, in u64s (so pointers inside are aligned; they point into it).
     fn token_info(token: Handle, class: u32) -> io::Result<Vec<u64>> {
         let mut needed = 0u32;
+        // SAFETY: a null buffer of size 0 only asks for the size needed.
         unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut needed) };
         if needed == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
         let size = (buf.len() * 8) as u32;
+        // SAFETY: `buf` is writable for `size` bytes and u64-aligned for the structures written into it.
         if unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &mut needed) }
             == 0
         {
@@ -687,6 +700,7 @@ mod windows {
 
     fn token_of(process: Handle) -> io::Result<Owned> {
         let mut token = 0;
+        // SAFETY: `token` is a live out-pointer; the handle is closed by `Owned`.
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -699,6 +713,7 @@ mod windows {
         // TOKEN_USER starts with the SID's pointer, into `info`.
         let sid = info[0] as usize as *mut std::ffi::c_void;
         let mut out: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `sid` points into `info`, which outlives these calls; on success `out` is a NUL-terminated string LocalAlloc'd for us, read up to its NUL and freed once.
         if unsafe { ConvertSidToStringSidW(sid, &mut out) } == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -728,6 +743,7 @@ mod windows {
         use std::os::windows::ffi::OsStringExt;
         let mut name = vec![0u16; 32768];
         let mut size = name.len() as u32;
+        // SAFETY: `name` is writable for `size` units; `size` comes back as the length written.
         if unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) } == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -741,6 +757,7 @@ mod windows {
         let label = token_info(token.0, TOKEN_INTEGRITY_LEVEL)?;
         // TOKEN_MANDATORY_LABEL starts with its SID's pointer; the level is the SID's last RID.
         let sid = label[0] as usize as *mut std::ffi::c_void;
+        // SAFETY: `sid` points to the SID inside `label`, live here; the sub-authority read is below its count.
         let integrity = unsafe {
             let count = *GetSidSubAuthorityCount(sid);
             if count == 0 {
@@ -752,6 +769,7 @@ mod windows {
         let app_container = token_info(token.0, TOKEN_IS_APP_CONTAINER)
             .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
             .unwrap_or(true);
+        // SAFETY: `token` is open until it drops below.
         let restricted = unsafe { IsTokenRestricted(token.0) } != 0;
         let elevated = token_elevated(token.0);
         Ok(Peer {
@@ -765,6 +783,7 @@ mod windows {
     }
 
     fn process_peer(pid: u32) -> io::Result<Peer> {
+        // SAFETY: the handle is checked and closed by `Owned`.
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process == 0 {
             return Err(io::Error::last_os_error());
@@ -775,6 +794,7 @@ mod windows {
 
     /// This process, as `Peer`.
     pub fn this_process() -> io::Result<Peer> {
+        // SAFETY: GetCurrentProcess takes nothing; its pseudo handle needs no closing.
         peer_of(unsafe { GetCurrentProcess() })
     }
 
@@ -872,11 +892,13 @@ mod windows {
 
     /// This process's user, as a SID string.
     pub fn current_user() -> io::Result<String> {
+        // SAFETY: GetCurrentProcess takes nothing; its pseudo handle needs no closing.
         user_sid(unsafe { GetCurrentProcess() })
     }
 
     /// Whether this process runs elevated.
     pub fn elevated() -> bool {
+        // SAFETY: GetCurrentProcess takes nothing; its pseudo handle needs no closing.
         token_of(unsafe { GetCurrentProcess() }).is_ok_and(|token| token_elevated(token.0))
     }
 
@@ -889,6 +911,7 @@ mod windows {
     /// This process's logon session (Remote Desktop, a second sign-in): each has its own app.
     pub fn current_session() -> io::Result<u32> {
         let mut session = 0;
+        // SAFETY: `session` is a live out-pointer.
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -1023,12 +1046,13 @@ mod windows {
         descriptor: *mut std::ffi::c_void,
     }
 
-    // The descriptor is only read, by CreateNamedPipeW.
+    // SAFETY: the descriptor is only read (by CreateNamedPipeW) once made, and freed once, on drop.
     unsafe impl Send for Pipe {}
     unsafe impl Sync for Pipe {}
 
     impl Drop for Pipe {
         fn drop(&mut self) {
+            // SAFETY: `descriptor` was LocalAlloc'd by ConvertStringSecurityDescriptorToSecurityDescriptorW and is freed only here.
             unsafe { LocalFree(self.descriptor) };
         }
     }
@@ -1046,6 +1070,7 @@ mod windows {
                 } else {
                     0
                 };
+            // SAFETY: `name` is NUL-terminated; `security` and its descriptor live through the call.
             let h = unsafe {
                 CreateNamedPipeW(
                     self.name.as_ptr(),
@@ -1067,6 +1092,7 @@ mod windows {
         /// Waits for a caller on instance `pipe`: the instance (closed when dropped), and whether
         /// one came.
         fn wait(&self, pipe: Handle) -> (std::fs::File, io::Result<()>) {
+            // SAFETY: `pipe` is an instance this listener made and still owns; ownership passes to the File below.
             let connected = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
                 Ok(())
             } else {
@@ -1084,6 +1110,7 @@ mod windows {
         /// The caller on `file`, checked: one of this user's (else the instance is closed).
         fn check(&self, file: std::fs::File) -> io::Result<Conn> {
             let mut peer = 0;
+            // SAFETY: `file` keeps the handle open for the call; `peer` is a live out-pointer.
             if unsafe { GetNamedPipeClientProcessId(file.as_raw_handle() as Handle, &mut peer) }
                 == 0
             {
@@ -1115,6 +1142,7 @@ mod windows {
     impl Drop for Listener {
         fn drop(&mut self) {
             for h in crate::session::lock(&self.ready).drain(..) {
+                // SAFETY: these instances were never handed to a thread; each is closed once.
                 unsafe { CloseHandle(h) };
             }
         }
@@ -1150,6 +1178,7 @@ mod windows {
                 current_user()?
             )));
             let mut descriptor = std::ptr::null_mut();
+            // SAFETY: `sddl` is NUL-terminated; `descriptor` receives a LocalAlloc'd descriptor, which `Pipe` owns from here.
             if unsafe {
                 ConvertStringSecurityDescriptorToSecurityDescriptorW(
                     sddl.as_ptr(),
@@ -1221,6 +1250,7 @@ mod windows {
                             };
                             if sent.is_err() {
                                 if let Ok(h) = next {
+                                    // SAFETY: the next instance was never handed out; it is closed once as the thread ends.
                                     unsafe { CloseHandle(h) };
                                 }
                                 return;
@@ -1248,6 +1278,7 @@ mod windows {
         let name = wide(channel.address.as_os_str());
         let deadline = std::time::Instant::now() + BUSY_WAIT;
         loop {
+            // SAFETY: `name` is NUL-terminated; the handle is checked and owned by `file` below.
             let h = unsafe {
                 CreateFileW(
                     name.as_ptr(),
@@ -1268,13 +1299,16 @@ mod windows {
                             "the app's channel stayed busy",
                         ));
                     }
+                    // SAFETY: `name` is NUL-terminated.
                     unsafe { WaitNamedPipeW(name.as_ptr(), 2000) };
                     continue;
                 }
                 return Err(e);
             }
+            // SAFETY: `h` is a valid handle nothing else owns.
             let file = unsafe { std::fs::File::from_raw_handle(h as RawHandle) };
             let mut peer = 0;
+            // SAFETY: `file` keeps `h` open; `peer` is a live out-pointer.
             if unsafe { GetNamedPipeServerProcessId(h, &mut peer) } == 0 {
                 return Err(io::Error::last_os_error());
             }

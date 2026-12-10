@@ -46,9 +46,9 @@ fn heaptrack_self() {
 }
 #[cfg(test)]
 mod bench;
-mod checkpoint;
 pub mod capture;
 mod channel_post;
+mod checkpoint;
 pub mod chrome;
 mod cli;
 mod clipboard;
@@ -182,7 +182,11 @@ fn launch_window_gone(window: &tauri::Window) {
             "launch window: window {} closed with it up; the windows waiting on it save from now on",
             window.label()
         ));
-        let _ = window.emit("launch-chosen", serde_json::json!({}));
+        if let Err(e) = window.emit("launch-chosen", serde_json::json!({})) {
+            applog::warn(&format!(
+                "launch window: the waiting windows were not told: {e}"
+            ));
+        }
     }
 }
 
@@ -294,6 +298,8 @@ mod mac_zoom {
     /// is on none).
     fn frames(window: &tauri::WebviewWindow) -> Result<(*mut AnyObject, Rect, Rect), String> {
         let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut AnyObject;
+        // SAFETY (the messages below): the window's live NSWindow and its NSScreen, on the main thread
+        // (the commands that call this are sync); each selector is one AppKit has, with its own types.
         let frame: NSRect = unsafe { msg_send![ns_window, frame] };
         let mut screen: *mut AnyObject = unsafe { msg_send![ns_window, screen] };
         if screen.is_null() {
@@ -324,6 +330,7 @@ mod mac_zoom {
         if let Some(to) = target {
             let to = NSRect::new(NSPoint::new(to.x, to.y), NSSize::new(to.width, to.height));
             // As macOS's own zoom: animated.
+            // SAFETY: the live NSWindow from `frames`, on the main thread.
             let _: () = unsafe {
                 msg_send![ns_window, setFrame: to, display: Bool::YES, animate: Bool::YES]
             };
@@ -339,6 +346,7 @@ mod mac_zoom {
         let Ok(ns_window) = window.ns_window() else {
             return false;
         };
+        // SAFETY: the window's live NSWindow; `styleMask` takes nothing and returns an integer.
         let mask: u64 = unsafe { msg_send![ns_window as *mut AnyObject, styleMask] };
         mask & NS_WINDOW_STYLE_MASK_FULL_SCREEN != 0
     }
@@ -363,6 +371,8 @@ fn keeping_keyboard<R>(
             return f(window);
         };
         let ns_window = ns_window as *mut AnyObject;
+        // SAFETY (the three messages): the window's live NSWindow, on the main thread; `before` is a
+        // responder the window held a moment ago, given back to it.
         let before: *mut AnyObject = unsafe { msg_send![ns_window, firstResponder] };
         let result = f(window);
         let after: *mut AnyObject = unsafe { msg_send![ns_window, firstResponder] };
@@ -387,6 +397,7 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
         let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut AnyObject;
+        // SAFETY: the window's live NSWindow, on the main thread; `setAlphaValue:` takes a CGFloat.
         let _: () = unsafe { msg_send![ns_window, setAlphaValue: opacity] };
     }
     #[cfg(target_os = "linux")]
@@ -407,11 +418,18 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
         const LWA_ALPHA: u32 = 0x02;
 
         let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        unsafe {
+        // SAFETY: plain Win32 calls on the window's own HWND, on the thread that made it.
+        let ok = unsafe {
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
             let alpha = (opacity * 255.0) as u8;
-            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)
+        };
+        if ok == 0 {
+            return Err(format!(
+                "the window's opacity was not set: {}",
+                std::io::Error::last_os_error()
+            ));
         }
     }
     Ok(())
@@ -522,6 +540,7 @@ fn os_build() -> u32 {
         platform: 0,
         service_pack: [0; 128],
     };
+    // SAFETY: `info` is the OSVERSIONINFOW layout with its size set, as RtlGetVersion requires.
     if unsafe { RtlGetVersion(&mut info) } == 0 {
         info.build
     } else {
@@ -1243,7 +1262,12 @@ pub(crate) fn apply_rounded_corners(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     if !frame::system() {
         let rounded = window.clone();
-        let _ = window.run_on_main_thread(move || chrome::round_corners(&rounded, true));
+        if let Err(e) = window.run_on_main_thread(move || chrome::round_corners(&rounded, true)) {
+            applog::warn(&format!(
+                "window {}: corners not rounded: {e}",
+                window.label()
+            ));
+        }
     }
     // In the system's frame a window's corners are the OS's own: no preference forced (the user's
     // decision, native-window-look.md).
@@ -1264,6 +1288,8 @@ fn round_with_dwm(window: &tauri::Window) {
     const DWMWCP_ROUND: u32 = 2;
 
     if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: the window's own HWND, and a pointer to a u32 constant of the size given. The
+        // result is not looked at: Windows 10 has no such attribute, and its corners stay square.
         unsafe {
             DwmSetWindowAttribute(
                 hwnd.0 as isize,
@@ -1371,12 +1397,14 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
 
     match spawn_behavior.as_str() {
         "newTab" => {
-            let _ = app.emit(
+            if let Err(e) = app.emit(
                 "new-tab-requested",
                 serde_json::json!({
                     "shell": parsed.shell,
                 }),
-            );
+            ) {
+                applog::warn(&format!("a launch's new tab was not asked for: {e}"));
+            }
             if let Some((_, win)) = app.webview_windows().into_iter().last() {
                 let _ = win.set_focus();
             }
@@ -1589,6 +1617,7 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
 fn cannot_start(reason: &str, log: Option<&std::path::Path>) -> ! {
     applog::fatal(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
     #[cfg(unix)]
+    // SAFETY: isatty(3) on a descriptor number; no memory involved.
     if unsafe { libc::isatty(2) } == 1 {
         eprintln!("{}", spawn::detach::could_not_start(reason, log));
     }
@@ -1936,17 +1965,22 @@ fn keep_app_page(webview: &tauri::Webview, url: &tauri::Url) {
         .and_then(|d| d.join("index.html").ok())
         .or_else(|| tauri::Url::parse("tauri://localhost/index.html").ok());
     if let Some(app) = app {
-        let _ = webview.navigate(app);
+        if let Err(e) = webview.navigate(app) {
+            applog::error(&format!(
+                "window {}: not sent back to the app's page: {e}",
+                webview.label()
+            ));
+        }
     }
 }
 
 pub fn run() {
-    // Dev harness only: heaptrack in Termpaper's own process (a leak hunt's; scripts/repro/heaptrack-hunt.sh
-    // traces its web processes), started again here, at once, with it preloaded: heaptrack takes itself out
+    // Dev harness only: heaptrack in Termpaper's own process (for a leak hunt, which traces
+    // its web processes too), started again here, at once, with it preloaded: heaptrack takes itself out
     // of LD_PRELOAD for the processes this one starts.
     #[cfg(all(feature = "dev-harness", target_os = "linux"))]
     heaptrack_self();
-    // Before anything loads conpty.dll (portable-pty, by bare name).
+    // Before any DLL is loaded by bare name: the current directory is no place to find one.
     let dll_search = harden_dll_search();
     // An installer's call (installer.rs): the processes run from the install folder, and nothing else.
     if let Some(status) = installer::run(&std::env::args_os().collect::<Vec<_>>()) {
@@ -2041,7 +2075,7 @@ pub fn run() {
     {
         // Dev harness only: WebKit's inspector server for this Termpaper alone (the harness's own
         // window, which shares its environment, would take WEBKIT_INSPECTOR_HTTP_SERVER first), for a
-        // leak hunt's heap snapshots (scripts/repro/webkit-heap.mjs).
+        // leak hunt's heap snapshots.
         #[cfg(feature = "dev-harness")]
         if let Some(at) = std::env::var_os("TERMPAPER_DEV_HARNESS_WEBKIT_INSPECTOR") {
             std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", at);
@@ -2057,7 +2091,7 @@ pub fn run() {
         }
         // Dev harness only: heaptrack in its launch mode (LD_PRELOAD, no ptrace) in the processes this
         // Termpaper starts from here on (its web and network processes), each writing its raw trace to
-        // <dir>/heaptrack.<pid>; kept from the panes. A leak hunt's (scripts/repro/heaptrack-hunt.sh).
+        // <dir>/heaptrack.<pid>; kept from the panes. For a leak hunt.
         #[cfg(feature = "dev-harness")]
         if let Some(dir) = std::env::var_os("TERMPAPER_DEV_HARNESS_HEAPTRACK") {
             let lib = std::env::var("TERMPAPER_DEV_HARNESS_HEAPTRACK_LIB")

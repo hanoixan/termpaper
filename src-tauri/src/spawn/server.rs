@@ -219,6 +219,7 @@ struct Gate {
 /// The pane's end (its exit, or its failure to start): the connection's last message.
 fn tell_end(writer: &Mutex<Conn>, message: &ToCaller) {
     let mut out = crate::session::lock(writer);
+    // A caller that has gone (closed its terminal) has no one to tell: nothing to report.
     let _ = protocol::write_message(&mut *out, message);
     out.shutdown();
 }

@@ -227,6 +227,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
 
     let scale = window.scale_factor().unwrap_or(1.0);
     let dpi = (96.0 * scale).round() as u32;
+    // SAFETY: a pure lookup by index and dpi.
     let metric = |index| css(unsafe { GetSystemMetricsForDpi(index, dpi) }, scale);
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (subkey, value) = (
@@ -235,6 +236,9 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     );
     let mut data = 0u32;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: both names are NUL-terminated wide strings alive for the call; `data` is a live u32
+    // whose size `size` gives, and RRF_RT_REG_DWORD makes the call write at most that; a null type
+    // pointer is allowed.
     let read = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,

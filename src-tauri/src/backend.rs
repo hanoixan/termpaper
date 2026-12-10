@@ -81,7 +81,11 @@ pub fn x11_at(display: Option<&str>) -> Result<X11At, String> {
         "" | "unix" => Ok(X11At::Socket(format!("/tmp/.X11-unix/X{number}").into())),
         // launchd's and others' own socket path.
         h if h.starts_with('/') => Ok(X11At::Socket(h.into())),
-        h => Ok(X11At::Tcp(h.to_string(), 6000 + number)),
+        // A display number past the port range is not one (and 6000 + it would overflow).
+        h => 6000u16
+            .checked_add(number)
+            .map(|port| X11At::Tcp(h.to_string(), port))
+            .ok_or_else(|| format!("DISPLAY={display} not understood")),
     }
 }
 
@@ -182,6 +186,7 @@ pub fn prepare() -> Vec<String> {
         set.push(ARENAS.to_string());
         // And this process's own (glibc read the variable as it started): GTK's and GLib's threads.
         #[cfg(target_env = "gnu")]
+        // SAFETY: mallopt takes plain integers; called before any other thread is started.
         unsafe {
             libc::mallopt(libc::M_ARENA_MAX, 2);
         }
@@ -348,6 +353,7 @@ pub fn start_gtk() -> Result<(), String> {
 fn xlib_threads() {
     match x11_dl::xlib::Xlib::open() {
         Ok(xlib) => {
+            // SAFETY: libX11's XInitThreads, called before any other thread or Xlib call, as it requires.
             let on = unsafe { (xlib.XInitThreads)() } != 0;
             crate::applog::log(
                 if on {
@@ -470,5 +476,11 @@ mod tests {
         assert!(x11_at(None).is_err());
         assert!(x11_at(Some("")).is_err());
         assert!(x11_at(Some("nonsense")).is_err());
+        // Past the TCP port range: not a display, not an overflow.
+        assert!(x11_at(Some("host:60000")).is_err());
+        assert_eq!(
+            x11_at(Some("host:59535")),
+            Ok(X11At::Tcp("host".into(), 65535))
+        );
     }
 }

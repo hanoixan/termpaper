@@ -235,9 +235,20 @@ mod mac {
         let flag = Arc::new(AtomicBool::new(true));
         all.insert(label.clone(), flag.clone());
         let window = window.clone();
+        let mine = label.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("menu-bar-{label}"))
-            .spawn(move || run(&window, &flag));
+            .spawn(move || {
+                run(&window, &flag);
+                // Ended on its own (the window gone, no window number): its entry goes too, so a
+                // later `watch` of the label starts a watch again. Only its own entry: a newer watch's
+                // flag stays.
+                if let Some(all) = watching().as_mut() {
+                    if all.get(&mine).is_some_and(|f| Arc::ptr_eq(f, &flag)) {
+                        all.remove(&mine);
+                    }
+                }
+            });
         if let Err(e) = spawned {
             all.remove(&label);
             crate::applog::warn(&format!("window {label}: the menu bar is not watched: {e}"));
@@ -305,7 +316,12 @@ mod mac {
                         bars
                     ));
                 }
-                let _ = window.emit_to(window.label(), super::EVENT, reading);
+                if let Err(e) = window.emit_to(window.label(), super::EVENT, reading) {
+                    crate::applog::warn(&format!(
+                        "window {}: menu bar reading not sent: {e}",
+                        window.label()
+                    ));
+                }
                 last = reading;
             }
         }
@@ -320,6 +336,7 @@ mod mac {
         let w = window.clone();
         window
             .run_on_main_thread(move || {
+                // The receiver gone (timed out): nobody waits for the answer.
                 let _ = tx.send(f(&w));
             })
             .ok()?;
@@ -336,6 +353,7 @@ mod mac {
 
     fn window_number(window: &tauri::WebviewWindow) -> Option<i64> {
         let w = ns_window(window)?;
+        // SAFETY: `w` is this window's live, non-null NSWindow, read on the main thread.
         let n: isize = unsafe { msg_send![w, windowNumber] };
         (n > 0).then_some(n as i64)
     }
@@ -344,6 +362,8 @@ mod mac {
     fn layout(window: &tauri::WebviewWindow) -> Option<Window> {
         const FULL_SCREEN: usize = 1 << 14;
         let w = ns_window(window)?;
+        // SAFETY: `w` is this window's live, non-null NSWindow, on the main thread; `view` is checked
+        // non-null; every getter returns the type declared here.
         unsafe {
             let frame: NSRect = msg_send![w, frame];
             let view: *mut AnyObject = msg_send![w, contentView];
@@ -363,6 +383,7 @@ mod mac {
 
     /// The pointer's place in global coordinates (points, y down).
     fn pointer() -> (f64, f64) {
+        // SAFETY: CGEventCreate(NULL) returns an owned event or null (checked); it is released once.
         unsafe {
             let event = CGEventCreate(std::ptr::null());
             if event.is_null() {
@@ -389,6 +410,8 @@ mod mac {
     }
 
     fn windows(option: u32, relative_to: u32) -> Vec<Listed> {
+        // SAFETY: the array is owned (a Copy function), checked non-null and released once after the
+        // last read; its elements are CFDictionary (toll-free NSDictionary), borrowed from it meanwhile.
         objc2::rc::autoreleasepool(|_| unsafe {
             let array = CGWindowListCopyWindowInfo(option, relative_to);
             if array.is_null() {
@@ -426,6 +449,9 @@ mod mac {
     }
 
     /// `dict`'s value for `key`, or null.
+    ///
+    /// # Safety
+    /// `dict` is null or a live NSDictionary (or toll-free CFDictionary).
     unsafe fn value(dict: *mut AnyObject, key: &str) -> *mut AnyObject {
         if dict.is_null() {
             return std::ptr::null_mut();
@@ -434,6 +460,10 @@ mod mac {
         msg_send![dict, objectForKey: &*key]
     }
 
+    /// `n`'s value as a double, 0 for null.
+    ///
+    /// # Safety
+    /// `n` is null or a live object that answers `doubleValue` (an NSNumber).
     unsafe fn number(n: *mut AnyObject) -> f64 {
         if n.is_null() {
             return 0.0;
@@ -441,6 +471,10 @@ mod mac {
         msg_send![n, doubleValue]
     }
 
+    /// `s`'s text, empty for null or anything not a string.
+    ///
+    /// # Safety
+    /// `s` is null or a live Objective-C object.
     unsafe fn text(s: *mut AnyObject) -> String {
         if s.is_null() {
             return String::new();

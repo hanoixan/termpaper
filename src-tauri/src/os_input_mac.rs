@@ -139,6 +139,7 @@ fn on_view(
     let (tx, rx) = mpsc::channel();
     window
         .with_webview(move |wv| {
+            // The receiver gone (timed out): nobody waits for the answer.
             let _ = tx.send(f(wv.inner() as *mut AnyObject));
         })
         .map_err(|e| e.to_string())?;
@@ -181,6 +182,9 @@ pub fn key(window: &tauri::WebviewWindow, params: &Value) -> Result<Value, Strin
     {
         let (chars, ignoring) = (chars.clone(), ignoring.clone());
         let is_repeat = ty == KEY_DOWN && i > 0;
+        // SAFETY: `view` is the live WKWebView `on_view` hands over on the main thread; every message
+        // sent is a public AppKit one with the argument types its selector declares, and `win` is
+        // checked non-null before use.
         let took = on_view(window, move |view| unsafe {
             let win: *mut AnyObject = msg_send![view, window];
             if win.is_null() {
@@ -268,8 +272,9 @@ pub fn mouse(window: &tauri::WebviewWindow, m: &Mouse, _params: &Value) -> Resul
             ))
         }
     }
-    let button = i64::from(m.button);
     for (ty, ex, ey, clicks) in events {
+        // SAFETY: as in `key`: the live WKWebView on the main thread, public AppKit messages with their
+        // declared argument types, `win` and `event` checked non-null.
         on_view(window, move |view| unsafe {
             let win: *mut AnyObject = msg_send![view, window];
             if win.is_null() {
@@ -291,7 +296,6 @@ pub fn mouse(window: &tauri::WebviewWindow, m: &Mouse, _params: &Value) -> Resul
             if event.is_null() {
                 return Err("NSEvent made no mouse event".into());
             }
-            let _ = button;
             let _: () = msg_send![win, sendEvent: event];
             Ok(Value::Null)
         })?;

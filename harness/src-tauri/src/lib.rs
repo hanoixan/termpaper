@@ -46,7 +46,7 @@ pub struct Args {
     /// The check list (harness/checks/<name>.json); or --soak
     #[arg(long)]
     pub check: Option<PathBuf>,
-    /// The Termpaper program to start: a dev-harness build (scripts/harness/build-termpaper.*)
+    /// The Termpaper program to start: a dev-harness build (scripts/harness/build.*)
     #[arg(long)]
     pub termpaper: Option<PathBuf>,
     /// Where results go: <results>/<platform>/<check>/<stamp>/ (harness-results in the current folder by default)
@@ -214,12 +214,7 @@ pub(crate) fn step_lines(
         .map(|s| StepLine {
             id: s.id.clone(),
             title: s.title.clone(),
-            kind: if s.kind == Kind::Auto {
-                "auto"
-            } else {
-                "manual"
-            }
-            .into(),
+            kind: s.kind.as_str().into(),
             skipped_here: !s.applies(platform),
             release_only: s.applies(platform) && !s.here(platform, release, true),
             focus_only: s.focus_held(platform, release, allow_focus),
@@ -551,12 +546,14 @@ impl Session {
         } else {
             process.settle(Duration::from_secs(10))
         };
-        if !settled && !(update && quit) {
+        // What it left running is ended too, unless it is kept for the next start.
+        let ended_rest = !(settled || update && quit);
+        if ended_rest {
             process.kill();
         }
         self.event(
             "termpaper.stop",
-            json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit, "settled": settled, "pid": process.pid }),
+            json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit || ended_rest, "settled": settled, "pid": process.pid }),
         );
         if update && quit {
             lock(&self.kept_runs).push(process);
@@ -971,13 +968,19 @@ impl runner::Target for Session {
         if update && cfg!(unix) {
             self.link.forget_ready();
             self.link
-                .request("app.quit", json!({ "update": true }), Duration::from_secs(5))
+                .request(
+                    "app.quit",
+                    json!({ "update": true }),
+                    Duration::from_secs(5),
+                )
                 .map_err(|e| format!("Termpaper was not asked to restart: {}", e.message))?;
             if self.link.wait_ready("main", runner::READY_WAIT) {
                 let pid = lock(&self.process).as_ref().map(|p| p.pid);
                 return Ok(json!({ "pid": pid, "inPlace": true }));
             }
-            return Err("Termpaper restarted in place, and its main window's page was not ready".into());
+            return Err(
+                "Termpaper restarted in place, and its main window's page was not ready".into(),
+            );
         }
         let mut tries = Vec::new();
         for attempt in 1..=2 {
@@ -1271,6 +1274,8 @@ fn own_picture(window: &tauri::WebviewWindow) -> Result<Vec<u8>, String> {
                     Ok(())
                 },
             ));
+            // SAFETY: COM calls on the web view's own thread, inside with_webview; the HSTRINGs and
+            // handler outlive the call.
             let sent = unsafe {
                 webview.controller().CoreWebView2().and_then(|core| {
                     core.CallDevToolsProtocolMethod(
@@ -1358,6 +1363,8 @@ fn refuse_activation() {
         }
         CallNextHookEx(0, code, wparam, lparam)
     }
+    // SAFETY: `hook` matches HOOKPROC and lives for the process; a thread hook needs no module. The
+    // hook is meant to last as long as the UI thread, so its handle is never unhooked.
     unsafe {
         SetWindowsHookExW(WH_CBT, hook, 0, GetCurrentThreadId());
     }
@@ -1853,9 +1860,11 @@ mod tests {
             assert!(!line.not_run);
         }
         // Without a filter, or under --auto-only, nothing is "not rechecked".
-        assert!(step_lines(&check, &windows, false, false, false, None, None)
-            .iter()
-            .all(|l| !l.not_rechecked));
+        assert!(
+            step_lines(&check, &windows, false, false, false, None, None)
+                .iter()
+                .all(|l| !l.not_rechecked)
+        );
         assert!(step_lines(&check, &windows, false, false, true, None, None)
             .iter()
             .all(|l| !l.not_rechecked && (l.kind == "auto" || l.not_run)));

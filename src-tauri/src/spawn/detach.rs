@@ -107,6 +107,7 @@ pub fn this_launch(args: &Args) -> Launch {
 /// Whether stdin, stdout or stderr is a terminal.
 pub fn on_a_terminal() -> bool {
     #[cfg(unix)]
+    // SAFETY: isatty takes any descriptor number.
     return (0..3).any(|fd| unsafe { libc::isatty(fd) } == 1);
     #[cfg(not(unix))]
     return false;

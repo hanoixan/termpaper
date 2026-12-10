@@ -772,6 +772,9 @@ mod linux {
             invocation: *mut ffi::GDBusMethodInvocation,
             on_call: *mut c_void,
         ) {
+            // SAFETY: `on_call` is the `fn` pointer `register` gave GLib as the user data, cast back to
+            // its own type; GLib passes `params` (borrowed) and `invocation` (transfer full) valid for
+            // the call, and `sender` null or a NUL-terminated string.
             let on_call: fn(Option<&str>, &Variant) = std::mem::transmute(on_call);
             let params: Variant = from_glib_none(params);
             let sender = (!sender.is_null())
@@ -794,6 +797,8 @@ mod linux {
         });
         let path = std::ffi::CString::new(object).map_err(|e| e.to_string())?;
         let mut error = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call (GLib copies the path and refs the interface);
+        // TABLE is static and `on_call` a plain fn pointer, so both outlive the registration.
         let id = unsafe {
             ffi::g_dbus_connection_register_object(
                 bus.to_glib_none().0,
@@ -808,6 +813,7 @@ mod linux {
         if error.is_null() {
             Ok(id)
         } else {
+            // SAFETY: GLib set `error` to a GError it hands over (transfer full).
             Err(unsafe { from_glib_full::<_, gtk::glib::Error>(error) }.to_string())
         }
     }
@@ -938,7 +944,9 @@ mod linux {
         else {
             return;
         };
+        // SAFETY: flock on the open file's own descriptor, which lives as long as `file`.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            crate::applog::warn("kwin: the watch list was not locked: left as it is");
             return;
         }
         let mut text = String::new();
@@ -953,9 +961,14 @@ mod linux {
         if !out.is_empty() {
             out.push('\n');
         }
-        let _ = file.set_len(0);
-        let _ = file.rewind();
-        let _ = file.write_all(out.as_bytes());
+        let written = file
+            .set_len(0)
+            .and_then(|_| file.rewind())
+            .and_then(|_| file.write_all(out.as_bytes()));
+        if let Err(e) = written {
+            crate::applog::warn(&format!("kwin: the watch list was not written ({e})"));
+        }
+        // SAFETY: as above; closing the file would release the lock too.
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
     }
 
@@ -1009,7 +1022,7 @@ mod linux {
         let had = {
             let mut reports = crate::session::lock(&REPORTS);
             let had = reports.watches.iter().any(|(l, _)| l == label);
-            reports.turns.bump(label);
+            // Its turns forgotten: no start or stop in flight is current any more.
             reports.watches.retain(|(l, _)| l != label);
             reports.places.retain(|(l, _)| l != label);
             reports.turns.forget(label);
@@ -1061,8 +1074,6 @@ mod linux {
             .is_ok_and(|c| c.trim_end().starts_with("termpaper"))
     }
 
-    /// The watch scripts an ended Termpaper left loaded (the list's, `stale_watches`), unloaded and
-    /// taken off the list. Logged.
     /// Whether the start-up cleanup (`clean_stale`) is done: no watch is loaded before it, or it could
     /// take this process's new script for an earlier one's with the same pid.
     static CLEANED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
@@ -1088,6 +1099,8 @@ mod linux {
         }
     }
 
+    /// The watch scripts an ended Termpaper left loaded (the list's, `stale_watches`), unloaded and
+    /// taken off the list. Logged.
     pub fn clean_stale() {
         clean_stale_now();
         cleaned();
@@ -1250,6 +1263,7 @@ mod linux {
             COUNT.fetch_add(1, Ordering::SeqCst);
         }
         pub fn watch(object: *mut gtk::glib::gobject_ffi::GObject) {
+            // SAFETY: `object` is the live invocation GLib just gave the call; `gone` holds no data.
             unsafe {
                 gtk::glib::gobject_ffi::g_object_weak_ref(object, Some(gone), std::ptr::null_mut())
             };

@@ -69,6 +69,8 @@ struct State {
 /// installed without SA_RESTART, so the read returns EINTR).
 struct ReaderThread(#[cfg(windows)] isize, #[cfg(unix)] libc::pthread_t);
 
+// SAFETY: a thread handle (Windows) or pthread_t (POSIX) is a plain identifier, usable from any
+// thread; `Paced` drops it on the reading thread before that thread ends (see `Drop for Paced`).
 unsafe impl Send for ReaderThread {}
 
 impl ReaderThread {
@@ -78,17 +80,40 @@ impl ReaderThread {
             extern "system" {
                 fn GetCurrentThread() -> isize;
                 fn GetCurrentProcess() -> isize;
-                fn DuplicateHandle(sp: isize, h: isize, tp: isize, out: *mut isize, access: u32, inherit: i32, options: u32) -> i32;
+                fn DuplicateHandle(
+                    sp: isize,
+                    h: isize,
+                    tp: isize,
+                    out: *mut isize,
+                    access: u32,
+                    inherit: i32,
+                    options: u32,
+                ) -> i32;
             }
             const DUPLICATE_SAME_ACCESS: u32 = 2;
             let mut handle = 0isize;
-            unsafe {
-                DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &mut handle, 0, 0, DUPLICATE_SAME_ACCESS);
+            // SAFETY: the pseudo-handles are always valid in this process, and `handle` is a live
+            // out-pointer. On failure `handle` stays 0, and the cut just cannot break a read.
+            let ok = unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    GetCurrentThread(),
+                    GetCurrentProcess(),
+                    &mut handle,
+                    0,
+                    0,
+                    DUPLICATE_SAME_ACCESS,
+                )
+            };
+            if ok == 0 {
+                crate::applog::warn("a session's reading thread could not be duplicated: a cut waits for its read to end");
+                handle = 0;
             }
             ReaderThread(handle)
         }
         #[cfg(unix)]
         {
+            // SAFETY: pthread_self has no preconditions.
             ReaderThread(unsafe { libc::pthread_self() })
         }
     }
@@ -100,6 +125,8 @@ impl ReaderThread {
             extern "system" {
                 fn CancelSynchronousIo(thread: isize) -> i32;
             }
+            // SAFETY: self.0 is this struct's own duplicated handle (or 0, which fails harmlessly).
+            // A failure means no read was under way, which is what was wanted.
             unsafe {
                 CancelSynchronousIo(self.0);
             }
@@ -107,6 +134,8 @@ impl ReaderThread {
         #[cfg(unix)]
         {
             interrupt_signal();
+            // SAFETY: the thread is alive: `Paced` drops this struct on that thread before it ends.
+            // SIGURG's handler (interrupt_signal) does nothing.
             unsafe {
                 libc::pthread_kill(self.0, libc::SIGURG);
             }
@@ -120,6 +149,10 @@ impl Drop for ReaderThread {
         extern "system" {
             fn CloseHandle(h: isize) -> i32;
         }
+        if self.0 == 0 {
+            return;
+        }
+        // SAFETY: self.0 is the handle DuplicateHandle gave this struct, closed once here.
         unsafe {
             CloseHandle(self.0);
         }
@@ -132,6 +165,7 @@ impl Drop for ReaderThread {
 fn interrupt_signal() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     extern "C" fn nothing(_: libc::c_int) {}
+    // SAFETY: a zeroed sigaction is a valid starting value, and `nothing` is async-signal-safe.
     ONCE.call_once(|| unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = nothing as usize;
@@ -361,7 +395,10 @@ mod tests {
         let got = Arc::new(Mutex::new(Vec::<u8>::new()));
         let g = got.clone();
         let thread = crate::pty::read_loop(
-            Box::new(Paced { reader: Box::new(reader), flow: flow.clone() }),
+            Box::new(Paced {
+                reader: Box::new(reader),
+                flow: flow.clone(),
+            }),
             move |d: &[u8]| g.lock().unwrap().extend_from_slice(d),
             || {},
         );

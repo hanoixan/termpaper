@@ -275,6 +275,7 @@ pub fn status(code: Option<i64>) -> i32 {
 
 #[cfg(unix)]
 fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
+    // SAFETY: fork is sound to call; the child is single-threaded after it. It then allocates (`wait_for_exit`), which could hang were another thread inside the allocator at the fork: a known limit of this waiter.
     match unsafe { libc::fork() } {
         -1 => Err(format!(
             "cannot leave a waiter: {}",
@@ -285,6 +286,7 @@ fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
             // the caller's but its connection.
             // INTERRUPTS is left as it is: its lock may have been held by another thread at the fork.
             drop(writer);
+            // SAFETY: plain calls on descriptor numbers; a failed one leaves the descriptor as it was.
             unsafe {
                 libc::setsid();
                 let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
@@ -323,6 +325,7 @@ pub fn run_waiter(handle: &str) -> i32 {
     let Ok(handle) = handle.parse::<usize>() else {
         return EXIT_FAILED;
     };
+    // SAFETY: the handle is the connection the caller made inheritable for this waiter alone (`start_waiter`); nothing else here uses it.
     let conn = unsafe { Conn::from_inherited(handle as std::os::windows::io::RawHandle) };
     wait_for_exit(&mut BufReader::new(conn), false)
 }
@@ -333,6 +336,7 @@ pub(crate) fn allow_foreground(pid: u32) {
     extern "system" {
         fn AllowSetForegroundWindow(pid: u32) -> i32;
     }
+    // SAFETY: takes a process id only.
     unsafe { AllowSetForegroundWindow(pid) };
 }
 
@@ -397,6 +401,7 @@ pub fn say(message: &str) {
         }
         const STD_ERROR_HANDLE: u32 = -12i32 as u32;
         const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        // SAFETY: plain calls, no pointers.
         let err = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
         if err == 0 || err == -1 {
             unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

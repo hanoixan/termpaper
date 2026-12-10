@@ -18,7 +18,8 @@
 
 use serde_json::Value;
 
-/// A key: its name as the harness gives it (a KeyboardEvent key: a, =, Enter, F10, ContextMenu ...).
+/// The modifiers held with a key or a mouse action, as the harness gives them (`ctrl`, `shift`, `alt`,
+/// `meta`, `altGr`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mods {
     pub ctrl: bool,
@@ -133,15 +134,18 @@ mod windows {
     /// The window that has the mouse captured on `hwnd`'s thread (the browser's), its class: where the
     /// system sends a held button's moves even outside it, as a real drag's. None when none has.
     fn captured_by(hwnd: isize) -> Option<String> {
+        // SAFETY: a null pid pointer is allowed; any hwnd is accepted (an invalid one yields 0).
         let thread = unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) };
         let mut info = GuiThreadInfo {
             size: std::mem::size_of::<GuiThreadInfo>() as u32,
             ..GuiThreadInfo::default()
         };
+        // SAFETY: `info` is a live, repr(C) GUITHREADINFO with cbSize set.
         if unsafe { GetGUIThreadInfo(thread, &mut info) } == 0 || info.capture == 0 {
             return None;
         }
         let mut name = [0u16; 128];
+        // SAFETY: the buffer and its length match; the call writes at most that many units.
         let n = unsafe { GetClassNameW(info.capture, name.as_mut_ptr(), name.len() as i32) };
         Some(String::from_utf16_lossy(&name[..n.max(0) as usize]))
     }
@@ -177,6 +181,7 @@ mod windows {
     /// The web view's windows under `top`: class names and handles, deepest last.
     fn children(top: isize) -> Vec<(isize, String)> {
         unsafe extern "system" fn each(hwnd: isize, data: isize) -> i32 {
+            // SAFETY: `data` is the `&mut found` that `children` passes, alive for the whole synchronous enumeration.
             let found = &mut *(data as *mut Vec<(isize, String)>);
             let mut name = [0u16; 128];
             let n = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32);
@@ -184,6 +189,7 @@ mod windows {
             1
         }
         let mut found: Vec<(isize, String)> = Vec::new();
+        // SAFETY: `each` matches EnumChildProc and `found` outlives the call (EnumChildWindows returns only when done).
         unsafe { EnumChildWindows(top, each, &mut found as *mut _ as isize) };
         found
     }
@@ -197,6 +203,7 @@ mod windows {
         // being made).
         let area = |h: isize| {
             let mut r = Rect::default();
+            // SAFETY: `r` is a live repr(C) RECT; an invalid hwnd leaves it zeroed.
             unsafe { GetClientRect(h, &mut r) };
             i64::from(r.right - r.left) * i64::from(r.bottom - r.top)
         };
@@ -250,6 +257,7 @@ mod windows {
         if let (Some(c), None) = (chars.next(), chars.next()) {
             let mut units = [0u16; 2];
             if c.encode_utf16(&mut units).len() == 1 {
+                // SAFETY: a pure lookup on a UTF-16 unit.
                 let scan = unsafe { VkKeyScanW(units[0]) };
                 if scan != -1 {
                     let shifts = (scan >> 8) as u8;
@@ -269,6 +277,7 @@ mod windows {
     }
 
     fn lparam(vk: u8, up: bool, extended: bool) -> isize {
+        // SAFETY: a pure lookup on a key code.
         let scan = unsafe { MapVirtualKeyW(vk as u32, 0) } as isize;
         let mut l = 1 | (scan << 16);
         if extended {
@@ -291,6 +300,7 @@ mod windows {
     /// thread shares its input queue). Run on the main thread.
     fn hold(mods: Mods) -> [u8; 256] {
         let mut saved = [0u8; 256];
+        // SAFETY: the buffer is the 256 bytes the call requires.
         unsafe { GetKeyboardState(saved.as_mut_ptr()) };
         let mut state = saved;
         for b in state.iter_mut() {
@@ -316,6 +326,7 @@ mod windows {
         if mods.meta {
             down(VK_LWIN);
         }
+        // SAFETY: the buffer is the 256 bytes the call reads.
         unsafe { SetKeyboardState(state.as_ptr()) };
         saved
     }
@@ -327,6 +338,7 @@ mod windows {
         let (tx, rx) = std::sync::mpsc::channel();
         window
             .run_on_main_thread(move || {
+                // The receiver gone (timed out): nobody waits for the answer.
                 let _ = tx.send(f());
             })
             .map_err(|e| e.to_string())?;
@@ -388,6 +400,7 @@ mod windows {
             if sys {
                 l |= 1 << 29;
             }
+            // SAFETY: posting a key message carries no pointers; a gone window only fails the call.
             unsafe { PostMessageW(hwnd, msg, vk as usize, l) };
             std::thread::sleep(SETTLE);
         };
@@ -406,6 +419,7 @@ mod windows {
             post(up_msg, *m, true);
         }
         std::thread::sleep(SETTLE * 2);
+        // SAFETY: `saved` is the 256-byte state `hold` read; given back on the thread it was read on.
         on_main(window, move || unsafe {
             SetKeyboardState(saved.as_ptr());
         })?;
@@ -433,12 +447,16 @@ mod windows {
         // is kept from being activated meanwhile (WS_EX_NOACTIVATE), its style given back after.
         const GWL_EXSTYLE: i32 = -20;
         const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+        // SAFETY: reads a style word of this process's own window.
         let ex_style = unsafe { GetWindowLongPtrW(top_hwnd, GWL_EXSTYLE) };
+        // SAFETY: sets a style word (no pointer value) on this process's own window.
         unsafe { SetWindowLongPtrW(top_hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE) };
         let result = mouse_in(window, m, params, top_hwnd);
+        // SAFETY: gives back the style word read above.
         unsafe { SetWindowLongPtrW(top_hwnd, GWL_EXSTYLE, ex_style) };
         let mut done = result?;
         // Whether the window has the desktop's foreground now (it must not, in a run that takes no focus).
+        // SAFETY: takes no arguments.
         done["foreground"] = json!(unsafe { GetForegroundWindow() } == top_hwnd);
         Ok(done)
     }
@@ -458,6 +476,7 @@ mod windows {
                 x: (x * scale).round() as i32,
                 y: (y * scale).round() as i32,
             };
+            // SAFETY: `p` is a live repr(C) POINT; both handles are windows of this process.
             unsafe {
                 ClientToScreen(top_hwnd, &mut p);
                 ScreenToClient(hwnd, &mut p);
@@ -479,8 +498,13 @@ mod windows {
             _ => (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON),
         };
         let mods = m.mods;
+        // Checked before the modifiers are held, so a failure leaves the keyboard state untouched.
+        if m.action == "drag" && m.to.is_none() {
+            return Err("a drag needs `to`".into());
+        }
         let saved = on_main(window, move || hold(mods))?;
         let post = |msg: u32, w: usize, l: isize| {
+            // SAFETY: mouse messages carry coordinates and flags, no pointers.
             unsafe { PostMessageW(hwnd, msg, w, l) };
             std::thread::sleep(SETTLE);
         };
@@ -502,6 +526,7 @@ mod windows {
                 (false, false) => WM_KEYDOWN,
                 (false, true) => WM_KEYUP,
             };
+            // SAFETY: key messages carry codes and flags, no pointers.
             unsafe { PostMessageW(hwnd, msg, vk as usize, lparam(vk, up, false)) };
             std::thread::sleep(SETTLE);
         };
@@ -565,11 +590,13 @@ mod windows {
             "wheel" => {
                 // The wheel's message carries screen coordinates; a notch is 120.
                 let mut s = p;
+                // SAFETY: `s` is a live repr(C) POINT.
                 unsafe { ClientToScreen(hwnd, &mut s) };
                 let delta = (-m.delta_y.signum() * 120.0) as i16;
                 post(WM_MOUSEWHEEL, ((delta as u16 as usize) << 16) | keys, lp(s));
             }
             other => {
+                // SAFETY: as below: the 256-byte state `hold` read, on its own thread.
                 on_main(window, move || unsafe {
                     SetKeyboardState(saved.as_ptr());
                 })?;
@@ -582,10 +609,12 @@ mod windows {
             key_msg(*vk, true);
         }
         std::thread::sleep(SETTLE * 2);
+        // SAFETY: `saved` is the 256-byte state `hold` read; given back on the thread it was read on.
         on_main(window, move || unsafe {
             SetKeyboardState(saved.as_ptr());
         })?;
         let mut pid = 0u32;
+        // SAFETY: `pid` is a live u32 for the call to write.
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         let mut done = json!({ "target": class, "views": views, "x": p.x, "y": p.y, "pid": pid });
         if m.action == "drag" {

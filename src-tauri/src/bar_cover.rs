@@ -24,7 +24,10 @@
 //!
 //! macOS only (elsewhere `{ "notHere": true }`), in the dev harness's build; the pixel sums are plain
 //! functions, tested everywhere.
-#![cfg_attr(not(all(target_os = "macos", feature = "dev-harness")), allow(dead_code))]
+#![cfg_attr(
+    not(all(target_os = "macos", feature = "dev-harness")),
+    allow(dead_code)
+)]
 
 use crate::menu_bar::Rect;
 use serde_json::{json, Value};
@@ -217,6 +220,8 @@ mod mac {
     type CreateImage = unsafe extern "C" fn(NSRect, u32, u32, u32) -> CFTypeRef;
 
     fn create_image() -> Option<CreateImage> {
+        // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name; a non-null result is
+        // CGWindowListCreateImage, whose C signature `CreateImage` matches.
         let symbol = unsafe {
             dlsym(
                 DEFAULT_HANDLE as *mut c_void,
@@ -251,6 +256,9 @@ mod mac {
         }
     }
 
+    // SAFETY (the unsafe fns and blocks below): Objective-C messages to live AppKit objects, sent
+    // on the main thread (on_main), with selectors and argument and return types as AppKit
+    // declares them; CoreGraphics objects created here are released here.
     unsafe fn class_name(object: &AnyObject) -> String {
         object.class().name().to_string_lossy().into_owned()
     }
@@ -532,7 +540,10 @@ mod mac {
     ) -> (Value, Option<Vec<u8>>) {
         let tw: Option<Retained<AnyObject>> = msg_send![catcher, window];
         let Some(tw) = tw else {
-            return (json!({ "down": false, "why": "the catcher is in no window" }), None);
+            return (
+                json!({ "down": false, "why": "the catcher is in no window" }),
+                None,
+            );
         };
         let whole = screen_frame(catcher, &tw);
         let bar = visible_frame(catcher, &tw);
@@ -638,11 +649,13 @@ mod mac {
                 answer["pixelsMatch"] = Value::Null;
             }
             Some(create) => {
-                let front = above_numbers
-                    .first()
-                    .copied()
-                    .unwrap_or(own_number as u32);
-                match capture(create, &global, ON_SCREEN_BELOW_WINDOW | INCLUDING_WINDOW, front) {
+                let front = above_numbers.first().copied().unwrap_or(own_number as u32);
+                match capture(
+                    create,
+                    &global,
+                    ON_SCREEN_BELOW_WINDOW | INCLUDING_WINDOW,
+                    front,
+                ) {
                     None => {
                         capture_json["error"] = json!(format!(
                             "CGWindowListCreateImage gave nothing (screen recording permission: {permission})"
@@ -778,8 +791,7 @@ mod mac {
                 }
                 // A dev harness run that takes no focus is an accessory app (lib.rs), and an accessory app's
                 // window does not go full screen: a regular app meanwhile (its icon in the Dock).
-                let app: Retained<AnyObject> =
-                    msg_send![class!(NSApplication), sharedApplication];
+                let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
                 let policy: isize = msg_send![&*app, activationPolicy];
                 if policy != REGULAR {
                     POLICY_BEFORE.store(policy, Ordering::SeqCst);
@@ -819,7 +831,9 @@ mod mac {
         if !now {
             let policy = POLICY_BEFORE.swap(-1, Ordering::SeqCst);
             if policy >= 0 {
-                on_main(window, Duration::from_secs(2), move || unsafe { set_policy(policy) });
+                on_main(window, Duration::from_secs(2), move || unsafe {
+                    set_policy(policy)
+                });
             }
         }
         if !on && toggled {
@@ -905,16 +919,41 @@ mod tests {
 
     #[test]
     fn rects_overlap_and_convert() {
-        let a = Rect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 };
-        let b = Rect { x: 9.0, y: 9.0, width: 5.0, height: 5.0 };
-        let c = Rect { x: 10.0, y: 0.0, width: 5.0, height: 5.0 };
+        let a = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let b = Rect {
+            x: 9.0,
+            y: 9.0,
+            width: 5.0,
+            height: 5.0,
+        };
+        let c = Rect {
+            x: 10.0,
+            y: 0.0,
+            width: 5.0,
+            height: 5.0,
+        };
         assert!(overlaps(&a, &b));
         assert!(!overlaps(&a, &c));
         // The accessory 36 pt high under a 32 pt title bar, at the top of a 2160 pt display.
-        let acc = Rect { x: 0.0, y: 2092.0, width: 3840.0, height: 36.0 };
+        let acc = Rect {
+            x: 0.0,
+            y: 2092.0,
+            width: 3840.0,
+            height: 36.0,
+        };
         assert_eq!(
             to_global(&acc, 2160.0),
-            Rect { x: 0.0, y: 32.0, width: 3840.0, height: 36.0 }
+            Rect {
+                x: 0.0,
+                y: 32.0,
+                width: 3840.0,
+                height: 36.0
+            }
         );
     }
 }

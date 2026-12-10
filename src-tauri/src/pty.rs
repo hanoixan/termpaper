@@ -544,6 +544,7 @@ pub fn spawn(
         extern "system" {
             fn SetConsoleCtrlHandler(handler: usize, add: i32) -> i32;
         }
+        // SAFETY: a null handler with add = FALSE only clears this process's ignore-Ctrl+C flag.
         unsafe {
             SetConsoleCtrlHandler(0, 0);
         }
@@ -712,6 +713,8 @@ impl Killer {
         {
             let mut state = crate::session::lock(&self.0);
             if !state.reaped {
+                // Fails only for a process already ended (access denied once it has exited):
+                // nothing to do then.
                 let _ = state.killer.kill();
             }
         }
@@ -777,6 +780,8 @@ impl Killer {
         match state.pid {
             Some(pid) if !state.reaped => {
                 let pid = pid as libc::pid_t;
+                // SAFETY: kill(2) takes plain integers; the pid is not reaped (checked under the lock
+                // the reap takes), so it is still the child's.
                 unsafe {
                     if libc::kill(-pid, signal) != 0 {
                         libc::kill(pid, signal);
@@ -796,6 +801,7 @@ impl Killer {
         #[cfg(unix)]
         if let Some(pid) = child.process_id() {
             loop {
+                // SAFETY: siginfo_t is plain C data, valid zeroed; waitid writes only into `info`.
                 let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
                 let r = unsafe {
                     libc::waitid(
@@ -972,7 +978,12 @@ pub fn start_session(
                 let (pass, answers) = hello.read(data);
                 if !answers.is_empty() {
                     crate::pty_capture::input(id, &answers);
-                    let _ = input.write(&answers);
+                    // Queued whole on the session's input; a failure (its input closed) is said.
+                    if let Err(e) = input.write(&answers) {
+                        crate::applog::warn(&format!(
+                            "session {id}: ConPTY's questions were not answered: {e}"
+                        ));
+                    }
                 }
                 pass
             };

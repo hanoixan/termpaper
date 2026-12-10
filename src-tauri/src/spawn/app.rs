@@ -531,12 +531,14 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
         fn DwmGetWindowAttribute(hwnd: isize, attr: u32, out: *mut RectI, size: u32) -> i32;
     }
     const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+    // SAFETY: GetForegroundWindow takes nothing; IsIconic takes any window handle (a stale one fails).
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd == 0 || unsafe { IsIconic(hwnd) } != 0 {
         return None;
     }
     let mut r = RectI::default();
     let size = std::mem::size_of::<RectI>() as u32;
+    // SAFETY: `r` is a live RECT of the size passed; when DWM fails, GetWindowRect is the fallback.
     if unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r, size) } != 0
         && unsafe { GetWindowRect(hwnd, &mut r) } == 0
     {
@@ -581,6 +583,7 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
     const ON_SCREEN_ONLY: u32 = 1;
     const EXCLUDE_DESKTOP: u32 = 16;
     const SINT32: isize = 3;
+    // SAFETY: `list` is checked for null and released once; the values read from it are borrowed (CF's Get rule) and used only while it lives; the out-pointers are live locals of the types asked for.
     unsafe {
         // Front to back: the first window of the normal layer (0) is the frontmost window.
         let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
@@ -642,6 +645,7 @@ fn frontmost(app: &tauri::AppHandle) -> Option<Source> {
     // GDK on its own thread, the main one. X11's _NET_ACTIVE_WINDOW: none under Wayland.
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
+        // SAFETY: on the main thread, as GDK requires; the active window is a new reference, unreffed once; `r` is a live GdkRectangle.
         let found = unsafe {
             let screen = gdk_screen_get_default();
             let window = if screen.is_null() {
