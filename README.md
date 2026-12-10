@@ -77,7 +77,6 @@ termpaper/
 ├── tests/                   # TypeScript tests (tests/protocol/ for the protocol)
 ├── fixtures/1338/           # Shared conformance vectors
 ├── reference/designs/       # The protocol RFC and design documents
-├── e2e/                     # E2E test scenarios
 ├── harness/                 # The dev harness (development only; see "Dev harness")
 │   ├── src-tauri/           #   The harness app: check lists, runner, results, listener
 │   ├── protocol/            #   Its wire, shared with Termpaper's dev-harness feature
@@ -340,14 +339,9 @@ The `canvas` suite runs its scenes in one window, each named in the report; a sc
 
 The TypeScript, Python and C suites all load the shared vectors in `fixtures/1338/` (see `fixtures/README.md`), so the three implementations must agree on hashes, keys, the wire format, multipart assembly and scope exchanges.
 
-### E2E
+### End to end
 
-E2E tests in `e2e/terminal.spec.ts` require a built Tauri binary and `tauri-driver` on PATH:
-
-```bash
-npx tauri build
-# then run with a WebDriver-compatible runner
-```
+The end-to-end tests are the self-tests above: `--self-test canvas` drives the GPU and the canvas pages in a real window, and `--self-test app` the app as launched, with real shells. Hand checks go through the dev harness, below.
 
 ## Dev harness
 

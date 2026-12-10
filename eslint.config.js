@@ -10,7 +10,7 @@ export default tseslint.config(
     extends: [tseslint.configs.base],
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ['vite/*.ts', 'e2e/*.ts', 'harness/vite.config.ts', 'scripts/repro/*.ts'] },
+        projectService: { allowDefaultProject: ['vite/*.ts', 'harness/vite.config.ts', 'scripts/repro/*.ts'] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
