@@ -754,7 +754,7 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 
 - **Exactly one item.** Every `x` carries exactly one of `i` or `v`.
 - **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays its `name` and `data` unchanged, in each direction.
-- **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (B.3), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
+- **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (7.5.4), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
 - **Terminal events.** Names beginning with `@` are the terminal's own events to a program (7.2.1). A program MUST NOT send them, and a terminal drops an `x` from a program with one; from a page only the runtime's `@drop` passes.
 - **Undelivered messages.** An `x` for an item that does not exist is ignored (or answered `ENOENT`, 6.8).
 - **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5 and 3.8, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
@@ -767,7 +767,8 @@ The terminal sends these to a program as `x` on an item's channel, in addition t
 | Name | Direction | Item | `data` | Sent by | When |
 |---|---|---|---|---|---|
 | `@loaded` | terminal to program | content (`i`) | `{}` | the terminal | The content's page has loaded. Again after each rebuild |
-| `@drop` | terminal to program | content or canvas | `{name, size, type, data}`: the file's name, size in bytes, MIME type, and contents in Base64 | the page runtime, in the page (B.3) | A file was dropped on the page and fits an `x` (3.5). A page can imitate it, since it is raised inside the page |
+| `@placed` | terminal to program | content (`i`) | `{rect: {row, col, rows, cols, width, height}, screen: {rows, cols, width, height}}`: `row` from the anchor row; widths and heights in CSS pixels | the terminal | The content's rectangle or the screen changed (placement, a natural size change, end-row growth, a pane resize); only the last change in each rendered frame. A program SHOULD NOT print in answer to every one for end-tied content (8.2): each line it prints moves the end row, and so sends another |
+| `@drop` | terminal to program | content or canvas | `{name, size, type, data}`: the file's name, size in bytes, MIME type, and contents in Base64 | the page runtime, in the page (7.5) | A file was dropped on the page and fits an `x` (3.5). A page can imitate it, since it is raised inside the page |
 | `@frame-error` | terminal to program | canvas (`v`) | `{name, message}`: the error's name and message, at most 100 and 500 characters | the terminal | The page could not send a frame; once per distinct error per canvas, for at most 16 distinct errors |
 
 ### 7.3 `e`: end an item's channel
@@ -798,7 +799,7 @@ Pages of output-only scopes always have modal focus: they have no program to rou
 
 `ac` and `rf` apply to first focus only. Each `c` or `cv` states them, as it does `l`: a `cv` that replaces a page may change them.
 
-**What a page is offered.** Under first focus a page is offered only the kinds it accepts and has a handler for: a page says which kinds it handles (Termpaper's runtime: B.3), so a page that knows nothing of offers behaves as it would under modal focus. For each kind:
+**What a page is offered.** Under first focus a page is offered only the kinds it accepts and has a handler for: a page says which kinds it handles (by registering handlers, 7.5.2), so a page that knows nothing of offers behaves as it would under modal focus. For each kind:
 - **accepted, with a handler:** offered;
 - **accepted, without a handler:** as under modal focus (a press gives it the keyboard; keys go to the program until then);
 - **not accepted:** the terminal's own, as if the page were not there (a press starts a text selection, the wheel scrolls).
@@ -830,6 +831,66 @@ SOH 1338;ia;k=<short id>;n=<seq>;c=<y|n|t> BEL                                  
 - **Coalescing.** At most one pointer move per page waits at a time: newer moves replace one not yet sent, and a later enter, leave, press or release drops it, so no older move follows them (enter and leave are never dropped). Wheel turns of one `deltaMode` that arrive while one waits are added together; a turn in another `deltaMode` is not shown to the page, and follows the verdict on the turn before it. Only turns of a wheel gesture that began over the page are offered to it (a terminal SHOULD treat turns close together as one gesture, belonging where it began, as scrolling does). Keys and buttons are never coalesced.
 
 Without `rf`, the terminal asks the page itself and the program hears nothing new: a key the page leaves reaches it as typed bytes on stdin. A program on an older library, which ignores `ie` (3.1), is so never asked to route, and loses nothing.
+
+### 7.5 The page runtime
+
+A page, line feed content (8) or a canvas page (9.10), is HTML from the program. This section says what a page can rely on, so that one page works in every terminal that implements its feature: the frame it runs in, and the `window.termpaper` object the terminal's **runtime** script gives it before the page's own scripts run.
+
+#### 7.5.1 The frame
+
+- **Isolation.** A page MUST run in a sandboxed frame with scripts allowed and nothing else: no same-origin access, no top navigation, no forms, no popups (HTML's `sandbox="allow-scripts"`). It has an opaque origin.
+- **Content policy.** A page MUST run under a Content Security Policy (W3C CSP3) at least as strict as:
+  - line feed content: `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'`;
+  - canvas pages: the same, with `img-src data: blob:` and `worker-src blob:`.
+
+  The policy MUST hold for every document the frame loads, not only the first (Termpaper sets it as the frame's `csp` attribute too). A page therefore reaches no network: everything it needs comes inline, by `x` (7.2) or as a blob (9.9).
+- **Sound.** A page MUST NOT play sound until the user has acted inside it (a trusted click). A terminal MAY offer a way to unlock it; Termpaper's is in B.3.
+- **Messages.** The runtime MUST take messages only from the terminal (its parent window), and the terminal only from the frame of the item it is for: a page cannot speak for another.
+
+#### 7.5.2 `window.termpaper`
+
+Types are written as TypeScript.
+
+| Member | Type | Pages | Behaviour |
+|---|---|---|---|
+| `send` | `(name: string, data?: any) => void` | all | Sends `{name, data}` to the program as `x` (7.2), while the scope is live. A name beginning with `_` or `@` is dropped (7.2) |
+| `on`, `off` | `(name: string, cb: (data: any) => void) => void` | all | Adds or removes a listener for the program's `x` of that name. The runtime's own events (below) are kept in a separate list: a program's `x` of the same name reaches none of them |
+| `onKey`, `onPointer`, `onWheel` | `(fn: (event) => boolean \| 'focus' \| void) => () => void` | all | Input under first focus (7.4): `fn` returns `true` to claim the event; `'focus'`, on a press, to take modal focus with it; anything else, a throw or a Promise leaves it. Every handler of the kind runs, and any `true` claims. Returns a function that removes the handler |
+| `focusMode` | `'first' \| 'modal'` | all | The page's focus mode (7.4), as the program declared it |
+| `accepts` | `{key: boolean, move: boolean, button: boolean, wheel: boolean}` | all | The kinds the program declared (7.4) |
+| `releaseOnEscape` | `(enabled: boolean) => void` | all | Under modal focus, whether Escape gives the keyboard back to the terminal. On by default |
+| `setSize` | `({width?: number \| null, height?: number \| null}) => void` | line feed | The page's natural size in CSS pixels (8.2); `null` or absent, that side is measured |
+| `rect` | `{row, col, rows, cols, width, height} \| null` | line feed | Its rectangle: `row` from the anchor row, in cells; `width` and `height` in CSS pixels |
+| `view` | `{x, y, width, height} \| null` | line feed | The part of the page on screen, in its own CSS pixels; `null` while none is |
+| `canvas` | `Promise<OffscreenCanvas>` | canvas | The page's canvas, of the size `cv` gave (9.2) |
+| `invalidate` | `() => void` | canvas | Asks for a frame to be sent though none was drawn in an animation frame |
+| `blob` | `(name: string) => Promise<Blob>` | canvas | The current blob for `name` (9.9), waiting for its first delivery; rejects if the canvas ends first |
+| `drawHTML` | `(html: string, opts?: {x?, y?, width?, height?, css?: string}) => Promise<void>` | canvas | Draws a static snapshot of `html` into the canvas, and resolves once the next frame is sent. Scripts in it do not run; its resources must be inline `data:` URLs. Rejects on a position that is not a finite number or a size that is not a finite number above 0 |
+
+**The runtime's events**, heard with `on`:
+
+| Event | `data` | Pages | When |
+|---|---|---|---|
+| `send-error` | `{name, error}` | all | A message the page sent did not go to its program: larger than an `x` carries (3.5), or its scope has ended. `error` is a sentence for a person |
+| `rect`, `view` | as the members | line feed | The member changed |
+| `blob` | `{name, blob: Blob}` | canvas | A blob was delivered, a replacement included |
+
+**Input.** Under first focus the runtime offers the page the events its handlers accept, and dispatches a claimed pointer event to the page's document as the matching DOM events (`pointerdown`, `mousedown`, … ; for a canvas page, `PointerEvent` and `WheelEvent` on its `window` with `offsetX`, `offsetY` the canvas pixel). These events are not trusted: they unlock no sound. Under modal focus the page has the keyboard as any document does.
+
+**Dropped files.** A file the user drops on a page is read by the runtime and sent to the program as `@drop` (7.2.1) when it fits an `x`: at most 7.5 MiB less 4 KiB. A larger one is not sent, and the page hears `send-error` with `name` `@drop`.
+
+#### 7.5.3 Frames from a canvas page
+
+A canvas page draws into its `OffscreenCanvas` (2D or WebGL). After each animation frame in which it drew, and on `invalidate`, the runtime sends the terminal the canvas's contents as a frame:
+- **Pixel format.** 8 bits per channel, RGBA, the canvas's own size.
+- **Colour space.** sRGB: the terminal shows the canvas's pixel values as sRGB, as it shows its text colours.
+- **Alpha.** Straight (not premultiplied), as the canvas API reads and writes it. The terminal composites each pixel over the cell's background with source-over blending (9.7.4): a pixel of alpha 0 shows the background, and the same pixel value means the same colour at every alpha.
+- **Errors.** A frame that cannot be taken (a tainted canvas, say) is not sent, and the program hears `@frame-error` (7.2.1).
+- **Rate.** A terminal MAY send frames on to the screen less often than they come; the page sees no difference.
+
+#### 7.5.4 What the runtime is not
+
+Messages between the runtime and the terminal (named with `_`) are the terminal's own, and this document does not define them: a terminal is free to implement `window.termpaper` as it likes. A page MUST NOT rely on members or events not listed here, and MUST NOT post messages to its parent itself.
 
 ---
 
@@ -935,7 +996,7 @@ column(-n) = C - 1 - n
 - **One side free:** the free edge lies the page's natural extent from the other edge (below `ct`, above `cb`, right of `cl`, left of `cr`).
 - **Both sides of an axis free:** the rectangle starts at row 0 or column 0 and is the natural extent long.
 - **The natural size** is the size in CSS pixels the page's document takes when laid out within the constrained sides. On a constrained axis it is the rectangle's extent. On a free axis it is what the content needs: its width as CSS `fit-content` within the pane's width, its height as laid out.
-- **The page states or reports it** (Termpaper: B.3), and the terminal follows it as it changes.
+- **The page states or reports it** (`setSize`, 7.5.2), and the terminal follows it as it changes.
 - **The cap.** A free extent is at least 1 CSS pixel and at most 8192 CSS pixels or the pane's extent on that axis, whichever is more (3.8). A free edge need not lie on a cell boundary.
 
 **Scaling (`a`, `j`).**
@@ -962,7 +1023,7 @@ column(-n) = C - 1 - n
 - **Which content reserves rows.** Content reserves rows when both row edges are counted from the anchor (`0 ≤ ct ≤ cb`, `ct` defaulting to 0) and it has no `nr`. The program then prints `cb + 1` line feeds after `c`. Rows `0` to `cb` then exist, and the cursor sits just below the content. With `ct > 0` the rows above the content are reserved too, as blank rows; otherwise the cursor would end inside the content.
 - **Other content reserves nothing**, whatever `nr` says:
   - **End-tied:** its bottom follows the output, so line feeds would only make it grow.
-  - **A free `cb`:** the program cannot know the height in advance. It may reserve rows itself after `placed` tells it the height (B.3).
+  - **A free `cb`:** the program cannot know the height in advance. It may reserve rows itself after `@placed` tells it the height (7.2.1).
 - **With `nr`**, content whose rows are all counted from the anchor reserves none. It lies over or under the text already there, and under text printed there later. Collapsing marks no rows for it (8.1). Its cursor may be in any column.
 - **The fallback.** In a terminal without the protocol, reserved rows are blank rows, as before; content that reserves none has no fallback.
 
@@ -1305,7 +1366,7 @@ A canvas page is shown under the same sandbox and policy as line feed content (1
 
 A terminal SHOULD keep every page, canvas page or line feed content, silent until the user interacts with it.
 
-The page script interface is defined by each terminal. Termpaper's is recorded in Appendix B.3. The protocol deliberately fixes only the message shape (7.2), so that pages and libraries can grow on top of it.
+The page runtime (7.5) is what a canvas page can rely on; how a terminal implements it is its own (Termpaper's, B.3).
 
 ### 9.11 Input to canvas pages
 
@@ -1563,6 +1624,8 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 
 ### B.3 Page interface
 
+The page runtime is specified in 7.5. This records how Termpaper implements it.
+
 Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
 - the content policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'`;
 - the runtime script;
@@ -1581,24 +1644,7 @@ A page's script can still focus an element of its own (`input.focus()`), and Web
 
 Every frame, line feed content and canvas page alike, also has `allow="autoplay 'none'"`.
 
-The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
-
-| Member | Behaviour |
-|---|---|
-| `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
-| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it once per name). Messages the terminal relays on the page's behalf, such as `@frame-error`, raise none |
-| `onKey(fn)`, `onPointer(fn)`, `onWheel(fn)` | Input under first focus (7.4). `fn` gets the event (`{key, code, alt, ctrl, shift, meta, repeat}`; `{type, x, y, button, buttons, alt, ctrl, shift, meta, pointerType, t}` with `type` one of `down`, `up`, `cancel`, `move`, `enter`, `leave`; `{x, y, dx, dy, mode, …}`) and returns `true` to claim it; `false`, nothing, a throw or a Promise leave it. A press may return `'focus'` to take modal focus with it. Every handler of the kind runs; any `true` claims. Each returns a function that removes the handler. A page's first handler of a kind, and its last going, are told to the terminal (`_handlers`): only kinds with a handler are offered. Under modal focus the key handlers hear the page's own keys too, and their answer changes nothing |
-| `focusMode`, `accepts` | What the program declared (`'first'` or `'modal'`; `{key, move, button, wheel}`), set before the page's own scripts run |
-| `releaseOnEscape(enabled)` | Modal focus: when on (the default), Escape returns keyboard focus to the terminal |
-| `trapEscape(enabled)` | The old name of `releaseOnEscape`, kept until the public release, with its old meaning: a falsy value (none, 0, null) keeps Escape for the page |
-| `setSize({width, height})` | Line feed content: the page's natural size in CSS px (8.2), either null to be measured. Unstated, a free side is measured: the document's height as laid out, its width at CSS `fit-content` on a free width |
-| `rect`, `on('rect', fn)` | Line feed content: its rectangle, `{row, col, rows, cols, width, height}` (`row` from the anchor row, cells; `width` and `height` in CSS px) |
-| `view`, `on('view', fn)` | Line feed content: the visible slice of the page, `{x, y, width, height}` in its own CSS px; null while none of it is on screen. A page as tall as the output (`cb=-0`) draws only this, as a virtual list does: a canvas sized to `innerHeight` passes the browsers' canvas limits, and a `100vh` element is as tall as the span |
-
-Events the terminal itself sends to the program:
-- `@loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
-- `placed`, line feed content's rectangle and the screen, `{"rect": {"row", "col", "rows", "cols", "width", "height"}, "screen": {"rows", "cols", "width", "height"}}` (`row` from the anchor row; width and height in CSS px), for every change of either: placement, a natural size change, end-row growth and every pane resize (when the program's text will rewrap). Only the last change in each rendered frame is sent, and only to a live handshake scope. A program SHOULD NOT print in answer to every `placed` for end-tied content (8.2): each line it prints moves the end row, which changes the rectangle and sends `placed` again, so it would print without end, a line a frame. It answers only the changes it needs (the screen's columns, a height it reserves rows for), or updates the page by `x`;
-- `@drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: '@drop', error}`.
+The runtime is TypeScript in `src/protocol/runtime/`, type-checked by its own project (`src/protocol/runtime/tsconfig.json`) and linted, built into strings by `vite/runtime-string.ts` and put into each frame by `src/protocol/page-runtime.ts`. Beyond 7.5.2 it keeps `trapEscape(enabled)`, the old name of `releaseOnEscape`, until the public release, with its old meaning: a falsy value keeps Escape for the page.
 
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release` (Escape, modal focus only);
@@ -1618,12 +1664,10 @@ Internal messages, all with names beginning with `_`, are never relayed:
 
 Canvas pages (`src/canvas/`) differ as follows:
 - Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
-- `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`. `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
-- `termpaper.blob(name)` is a Promise of the current `Blob` for `name`, waiting for its first delivery; it rejects if the canvas ends first. `termpaper.on('blob', ({name, blob}) => …)` hears every delivery, replacements included. Images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `@frame-error`).
+- Blobs (7.5.2): images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `@frame-error`).
 - `termpaper.drawHTML(html, {x, y, width, height, css})` draws a static snapshot of HTML through an SVG `<foreignObject>` image from a `data:` URL, and resolves once the next frame is sent. Scripts in the HTML do not run; fonts, images and stylesheets must be inline `data:` URLs. `x` and `y` default to 0 and the size to the canvas's; a position that is not a finite number, or a size that is not a finite number above 0, rejects. Calls made together draw in the order their images load, not the order of the calls: a page that layers snapshots awaits each before the next.
 - **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. Under first focus, an event of a kind the page accepts and has a handler for is offered instead (7.4); the runtime dispatches it as one of these events when the page claims it. A press on a page with no pointer handler, or under modal focus, gives it keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`releaseOnEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells. While a canvas page is the key page, its cells have the faint dotted outline around them.
 - While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
-- The terminal sends the program `@frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
 - Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, and the sound messages every page has (below).
 
 **Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`, which the runtime takes only from the terminal). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Mute at window start" in Settings); a muted window shows no icons.

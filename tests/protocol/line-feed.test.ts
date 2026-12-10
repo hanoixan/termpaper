@@ -177,7 +177,7 @@ describe('LineFeedHandler', () => {
         t.term.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
       }
       await vi.advanceTimersByTimeAsync(20);
-      const placed = () => t.sent.filter((m) => m.cmd === 'x').map((m) => JSON.parse(atob(m.payload!))).filter((m) => m.name === 'placed');
+      const placed = () => t.sent.filter((m) => m.cmd === 'x').map((m) => JSON.parse(atob(m.payload!))).filter((m) => m.name === '@placed');
       expect(placed()).toHaveLength(1);
       expect(placed()[0].data).toEqual({
         rect: { row: 0, col: 0, rows: 24, cols: 80, width: 640, height: 24 * 17 },

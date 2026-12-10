@@ -60,4 +60,10 @@ export default tseslint.config(
       }],
     },
   },
+  {
+    // The page runtime runs in each page's frame, not in the app: the app log is not there, so its
+    // console is the page's own.
+    files: ['src/protocol/runtime/**/*.ts'],
+    rules: { 'no-console': 'off' },
+  },
 );

@@ -19,5 +19,7 @@
       "common/public/AddonManager": ["vendor/xterm/src/common/public/AddonManager"]
     }
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "harness/ui/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "harness/ui/**/*.ts"],
+  // The page runtime runs in the pages, as scripts: its own project (src/protocol/runtime/tsconfig.json).
+  "exclude": ["src/protocol/runtime/**"]
 }

@@ -17,6 +17,9 @@
     "vite/**/*.ts",
     "harness/ui/**/*.ts"
   ],
+  "ignore": [
+    "src/protocol/runtime/globals.d.ts"
+  ],
   "ignoreDependencies": [
     "xterm-webgl"
   ]

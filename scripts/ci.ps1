@@ -58,6 +58,7 @@ try {
   if ($NpmCi) { Step 'npm ci' { npm ci } }
   Step 'TypeScript: type check (src and tests)' { npx tsc --noEmit -p . }
   Step 'TypeScript: type check (src, as built)' { npx tsc --noEmit -p tsconfig.build.json }
+  Step 'TypeScript: type check (the page runtime)' { npx tsc --noEmit -p src/protocol/runtime }
   Step 'npm test' { npm test }
   Step 'npm run lint (ESLint, knip)' { npm run lint }
 

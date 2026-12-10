@@ -468,7 +468,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       item.told = { rect: { rect: placed.rect, free }, view: placed.view };
       this.tellPlace(item);
       // Termpaper's own event (RFC appendix B.3), to a live handshake scope only.
-      if (item.scope?.handshake) this.sendX(item, { name: 'placed', data: { rect: placed.rect, screen: placed.screen } });
+      if (item.scope?.handshake) this.sendX(item, { name: TERMINAL_EVENTS.placed, data: { rect: placed.rect, screen: placed.screen } });
     });
   }
 

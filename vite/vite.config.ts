@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { xtermAlias } from "./xterm-alias";
 import { appVersion } from "./app-version";
+import { runtimeString } from "./runtime-string";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -11,6 +12,7 @@ export default defineConfig(async ({ mode }) => ({
   // The app's version (package.json's, which tauri.conf.json and Cargo.toml match), for XTVERSION's answer.
   define: { __DEV_HARNESS__: JSON.stringify(mode === 'dev-harness'), __APP_VERSION__: JSON.stringify(appVersion()) },
   resolve: { alias: xtermAlias },
+  plugins: [runtimeString()],
   server: {
     port: 5173,
     strictPort: true,

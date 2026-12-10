@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import { xtermAlias } from './xterm-alias';
 import { appVersion } from './app-version';
+import { runtimeString } from './runtime-string';
 
 export default defineConfig({
   resolve: { alias: xtermAlias },
+  plugins: [runtimeString()],
   define: { __DEV_HARNESS__: 'false', __APP_VERSION__: JSON.stringify(appVersion()) },
   test: {
     environment: 'jsdom',

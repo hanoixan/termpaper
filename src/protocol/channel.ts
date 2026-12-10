@@ -22,7 +22,7 @@ export function isReserved(name: string): boolean {
  * raised by the page runtime, in the page, so it comes through the page's channel: the one `@` name a page's
  * message may carry.
  */
-export const TERMINAL_EVENTS = { loaded: '@loaded', drop: '@drop', frameError: '@frame-error' } as const;
+export const TERMINAL_EVENTS = { loaded: '@loaded', placed: '@placed', drop: '@drop', frameError: '@frame-error' } as const;
 
 /** A program's `x` payload as the message its page receives; null drops it (not a named JSON object, or reserved). */
 export function fromProgram(payload: Uint8Array): ChannelMessage | null {

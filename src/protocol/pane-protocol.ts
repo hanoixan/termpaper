@@ -83,13 +83,13 @@ const IGNORED_KEPT = 64;
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
 /** Subscription updates are coalesced to at most one round per this many ms (RFC 5.4). */
-export const SUBSCRIPTION_INTERVAL_MS = 50;
+const SUBSCRIPTION_INTERVAL_MS = 50;
 
 /** The error codes of `er` (RFC 6.8). */
 export type ErrorCode = 'EINVAL' | 'ENOTSUP' | 'ENOENT' | 'EPERM';
 /** The protocol's version and features, sent on every `mr` answering an `mq` (RFC 5.2, 5.3). */
-export const VERSION = '1';
-export const FEATURES = 'lf,cv,bl,ip,er';
+const VERSION = '1';
+const FEATURES = 'lf,cv,bl,ip,er';
 /** The output-direction commands this terminal knows; another is answered ENOTSUP (RFC 6.8). */
 const KNOWN = new Set(['mq', 'ms', 'sc', 'hb', 'c', 'cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x', 'e', 'ir']);
 const COMMAND_GRAMMAR = /^[a-z]{1,2}$/;
