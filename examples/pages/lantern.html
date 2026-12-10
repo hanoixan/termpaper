@@ -1,0 +1,73 @@
+<script>
+// The lantern game's tiles (examples/README.md; lantern.py, lantern.c). The canvas is a grid of 16 x 6 tiles
+// of 16 x 16 art pixels, each art pixel CONFIG.scale canvas pixels. Slot k is the tile for code point 32 + k,
+// so a glyph run with u=32 (RFC 9.4) shows the maze's ASCII as tiles. Everything is drawn here, by code.
+// The page has first focus (RFC 7.4): it claims the game's keys without a click and passes them on (key);
+// after a press has given it the keyboard, it passes on every key but Escape.
+(() => {
+  const S = (window.CONFIG && window.CONFIG.scale) || 1;
+  const T = 16;
+  const NIGHT = [14, 16, 30];
+  const noise = (x, y, n) => (((x * 2654435761) ^ (y * 40503) ^ (n * 9176)) >>> 0) % 5;
+  function ground(px) {
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+      px(x, y, noise(x, y, 4) === 0 ? [22, 24, 42] : NIGHT);
+    }
+  }
+  // An 8 x 8 sprite, doubled, over the ground: '.' shows the ground, other letters name colors.
+  function sprite(rows, colors) {
+    return (px) => {
+      ground(px);
+      rows.forEach((row, y) => [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) px(2 * x + dx, 2 * y + dy, colors[ch]);
+      }));
+    };
+  }
+  const TILES = {
+    ' ': ground,
+    '#': (px) => {  // a clipped hedge: leaves in three greens, darker at the edges
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+        const edge = x === 0 || y === 0 || x === T - 1 || y === T - 1;
+        const n = noise(x, y, 1);
+        px(x, y, edge ? [18, 52, 30] : n < 2 ? [40, 112, 56] : n < 4 ? [56, 140, 64] : [92, 170, 84]);
+      }
+    },
+    '*': sprite(['........', '...w....', '..wyw...', '.wyyyw..', '..wyw...', '...w....', '........', '........'],
+      { w: [255, 250, 210], y: [255, 214, 72] }),
+    'o': sprite(['...cc...', '...nn...', '..gggg..', '.gaaaag.', '.gaaaag.', '.gaaaag.', '..gggg..', '........'],
+      { c: [120, 80, 40], n: [170, 170, 190], g: [150, 190, 210], a: [230, 150, 40] }),
+    '@': sprite(['..hhh...', '..fff...', '.cccc.l.', 'cccccyl.', '.cccc.l.', '.cccc...', '.c..c...', '.b..b...'],
+      { h: [110, 70, 40], f: [236, 196, 160], c: [70, 96, 150], y: [255, 226, 110], l: [255, 180, 60],
+        b: [60, 40, 30] }),
+    '&': sprite(['....mm..', '..mmmmm.', '.mmemmem', '.mmmmmm.', 'mmmmmm..', '.mmmmm..', '..mm.m..', '...m....'],
+      { m: [104, 60, 140], e: [250, 120, 200] }),
+    '%': sprite(['........', '....pp..', '..ppppp.', '.ppeppe.', '.pppppp.', '..pppp..', '...p.p..', '........'],
+      { p: [140, 190, 230], e: [30, 40, 90] }),
+  };
+  const GAME_KEYS = { ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, w: 1, a: 1, s: 1, d: 1, q: 1, '.': 1 };
+  termpaper.onKey((e) => {
+    if (e.ctrl || e.alt || e.meta || !GAME_KEYS[e.key]) return false;  // the rest go to the program as typed
+    termpaper.send('key', { key: e.key });
+    return true;
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') return;  // the runtime gives the keyboard back to the terminal
+    e.preventDefault();
+    termpaper.send('key', { key: e.key });
+  });
+  termpaper.canvas.then((c) => {
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    for (const [ch, paint] of Object.entries(TILES)) {
+      const slot = ch.charCodeAt(0) - 32;
+      const ox = (slot % 16) * T * S, oy = Math.floor(slot / 16) * T * S;
+      paint((x, y, color) => {
+        g.fillStyle = 'rgb(' + color[0] + ',' + color[1] + ',' + color[2] + ')';
+        g.fillRect(ox + x * S, oy + y * S, S, S);
+      });
+    }
+    termpaper.invalidate();
+  });
+})();
+</script>

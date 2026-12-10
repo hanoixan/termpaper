@@ -408,3 +408,59 @@ SCENARIOS.update({
     "sysmon-no-value": {"program": "sysmon", "args": ["--samples"], "steps": []},
     "sysmon-unknown": {"program": "sysmon", "args": ["--fast"], "steps": []},
 })
+
+# lantern moves one tick per key with --step, so its runs are the same every time. The two long routes gather
+# sparks, drink oil, banish shades and lose wicks: one clears both mazes (seed 5), one runs out of wicks
+# (seed 1). Made by a breadth-first walk to the nearest spark.
+LANTERN_START = ("until", "Score ")
+LANTERN_CLEAR = (
+    "wsaaawwwwddwwaaaaaaaaaassssddwwddwsddssddssadaaaawwaassaassssddddddwwwsaaaaadddddssddwwddddddssaaaaaddddddd"
+    "wwwwaawwwwaawwddddddssaassaawwaaassssdddddddwwddwwaawwddddssssaassddssaaaaddddssaaaaaawwdwaaawwwwaassssssss"
+    "aawwaawwaawwwwwwddssddwwddddddssddwwadddddddssssssddssaassaawwwwwwwwaassssaassssddddwwaaaawaasaaaassddddwsa"
+    "aaaaaaaaawwddwwddwwwsaaaaswswddddssaassdd.ssddwwddddwddsssddddddddddwwaawwddwwwwwwaassaassddd")
+LANTERN_OUT = (
+    "wsaaawwwwdassaawwaawwaaaassssddwwdassssaassssddddddwwwwaawwadssdddaswddwwwwddwwdddwwwwaawwddddddssaassaass"
+    "ddssssaawwaaaaaassadddddddddddddddwwwwaawwwwaawwddddssssaaaassaassdddddaaaaawsssaaaaaaaaaawwaaaaaawwddwwwwdd"
+    "wwddddddssdwaaawwwwaassssssssaawwaawwaawwwwwwddssddwwddddddasaaaassddddwwwddwddwwwwddssssssaaaassddddwsdd")
+
+
+def lantern_route(keys: str) -> list:
+    """Keys in parts of 100 with a pause after each: the C inbox holds 256 items (common.h, EX_ITEMS)."""
+    steps: list = [LANTERN_START]
+    for i in range(0, len(keys), 100):
+        steps += [("keys", keys[i:i + 100]), ("pause", 1.0)]
+    return steps
+
+
+SCENARIOS.update({
+    "lantern-help": {"program": "lantern", "args": ["--help"], "steps": []},
+    "lantern-play": {"program": "lantern", "args": ["--seed", "7", "--step"], "steps": [
+        LANTERN_START, ("event", 1, "key", {"key": "ArrowLeft"}), ("keys", "\x1b[D\x1b[Awwx.."),
+        ("event", 1, "key", {"key": "d"}), ("event", 1, "key", {"key": "Shift"}), ("keys", "\x00ddq")]},
+    "lantern-clear": {"program": "lantern", "args": ["--seed", "5", "--step"],
+                      "steps": lantern_route(LANTERN_CLEAR)},
+    "lantern-out": {"program": "lantern", "args": ["--seed", "1", "--step"],
+                    "steps": lantern_route(LANTERN_OUT)},
+    "lantern-page-quit": {"program": "lantern", "args": ["--seed", "3", "--step"],
+                          "steps": [LANTERN_START, ("keys", "aaa"), ("event", 1, "key", {"key": "q"})]},
+    # On the clock the game waits for the first move, so a q before it is the same every time.
+    "lantern-clock-quit": {"program": "lantern", "args": ["--seed", "3", "--tick", "2000"],
+                           "steps": [LANTERN_START, ("keys", "xq")]},
+    "lantern-denied": {"program": "lantern", "args": ["--seed", "7", "--step"], "consent": "n",
+                       "steps": [LANTERN_START, ("keys", "aaawwq")]},
+    "lantern-huge-cells": {"program": "lantern", "args": ["--seed", "7", "--step"], "meta": "r=24;c=80;cw=8;ch=400;dpr=2",
+                           "steps": [LANTERN_START, ("keys", "q")]},
+    "lantern-zero-sizes": {"program": "lantern", "args": ["--seed", "7", "--step"], "meta": "r=0;c=0;cw=0;ch=0;dpr=0",
+                           "steps": [LANTERN_START, ("keys", "q")]},
+    "lantern-bad-seed": {"program": "lantern", "args": ["--seed", "x"], "steps": []},
+    "lantern-bad-tick": {"program": "lantern", "args": ["--tick", "19"], "steps": []},
+    "lantern-no-value": {"program": "lantern", "args": ["--tick"], "steps": []},
+    "lantern-unknown": {"program": "lantern", "args": ["-l", "12"], "steps": []},
+})
+if os.name != "nt":
+    SCENARIOS.update({
+        "lantern-interrupt-consent": {"program": "lantern", "args": ["--seed", "7"], "consent": "p",
+                                      "steps": [("until", "Waiting for you"), ("signal", "SIGINT")]},
+        "lantern-interrupt-game": {"program": "lantern", "args": ["--seed", "7", "--step"],
+                                   "steps": [LANTERN_START, ("keys", "aa"), ("pause", 0.3), ("signal", "SIGINT")]},
+    })

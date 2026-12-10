@@ -24,7 +24,7 @@
     {"id": "viewer-mask", "script": "examples/viewer.py", "args": ["--mode", "mask", "{{picture}}"], "runMs": 3000, "quit": null, "expect": "^picture\\.png  64x48  mask", "page": true},
     {"id": "player", "script": "examples/player.py", "args": ["--loop", "{{clip}}"], "runMs": 6000, "keys": [{"afterMs": 1500, "text": "m"}, {"afterMs": 2500, "text": "m"}, {"afterMs": 3500, "text": " "}, {"afterMs": 4000, "text": " "}], "quit": "q", "expect": "/ 0:0[23]", "page": true},
     {"id": "rogue", "script": "examples/rogue.py", "args": ["--seed", "7"], "runMs": 4000, "keys": [{"afterMs": 800, "text": "l"}, {"afterMs": 1100, "text": "l"}, {"afterMs": 1400, "text": "j"}, {"afterMs": 1700, "text": "h"}, {"afterMs": 2000, "text": "k"}, {"afterMs": 2300, "text": "."}], "quit": "q", "expect": "You (leave the dungeon|take the stairs down|die)\\. Score \\d+\\.", "page": true},
-    {"id": "pacman", "script": "examples/pacman.py", "args": ["-l", "12"], "runMs": 5000, "page": true},
+    {"id": "lantern", "script": "examples/lantern.py", "args": ["--seed", "7"], "runMs": 5000, "keys": [{"afterMs": 800, "text": "a"}, {"afterMs": 2000, "text": "s"}, {"afterMs": 3200, "text": "d"}], "quit": "q", "expect": "(You set the lantern down|Your lantern goes out|Every spark is gathered)\\. Score \\d+\\.", "page": true},
     {"id": "cube", "script": "examples/cube.py", "args": ["--rows", "10"], "runMs": 4000, "page": true},
     {"id": "calc", "script": "examples/calc.py", "args": ["--rows", "12"], "runMs": 3000, "page": true},
     {"id": "echo", "script": "examples/echo.py", "runMs": 3000, "page": true},

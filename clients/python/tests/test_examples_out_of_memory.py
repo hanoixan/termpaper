@@ -25,6 +25,7 @@ CASES = {
     "calc": ([], []),
     "cube": ([], []),
     "sysmon": (["--samples", "{samples}"], []),
+    "lantern": (["--seed", "7", "--step"], []),
 }
 
 pytestmark = pytest.mark.skipif(COMPILER is None, reason="no C compiler")

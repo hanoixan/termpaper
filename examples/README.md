@@ -1,6 +1,6 @@
 # Examples
 
-Ten programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
+Eleven programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
 
 | Example | What it shows | RFC |
 |---|---|---|
@@ -14,6 +14,7 @@ Ten programs that show what Termpaper's protocol can do, each in Python and in C
 | [calc](#calc) | A calculator page that sends each answer to the program | 7.2, 7.4, 8 |
 | [cube](#cube) | A WebGL cube that turns by itself and freezes as a still | 8, 8.5 |
 | [sysmon](#sysmon) | CPU and memory charts whose history the program owns | 5.1, 7.2, 8, 8.5 |
+| [lantern](#lantern) | A maze game drawn from a tile atlas whose page claims its keys without a click | 7.2, 7.4, 9.3.2, 9.4, 9.8 |
 
 **Python.** Install the client once (`pip install -e clients/python`; WSL needs it too, in its own Python), then run `python examples/<name>.py` (in WSL, `python3`).
 
@@ -21,9 +22,9 @@ Ten programs that show what Termpaper's protocol can do, each in Python and in C
 
 Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
 
-**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, the player, echo, drop, resume, calc, cube, sysmon and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
+**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar. Rogue, lantern, the player, echo, drop, resume, calc, cube, sysmon and the viewer in `canvas` and `mask` modes wait for you to click **Allow** (Deny prints the plain text). The banner and the viewer in `--mode text` open an output-only scope, which cannot hear the answer, so that first run prints their plain text (block letters, or the file's name and size) and leaves the bar up. After **Allow**, every later run in that pane shows its content.
 
-The other examples in this folder (`edit.py`, `pacman.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
+The other examples in this folder (`edit.py`, `footer.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
 
 ## viewer
 
@@ -150,6 +151,19 @@ examples/c/out/sysmon --interval 250 --count 40
 
 *(GIF to come: the charts filling, then the pane made narrower.)*
 
+## lantern
+
+Usage: `lantern [--seed N] [--tick MS] [--step]`. An original maze game: carry the lantern (`@`) through a hedge maze and gather every spark (`*`) while shades (`&`) drift after you. A shade that reaches you snuffs one of your three wicks and everyone goes back to their starts; with no wick left the game ends. An oil flask (`o`) makes the lantern flare for 16 ticks: the shades shrink back (`%`), move at half speed and turn away from you, and one you touch flees to its hollow for a few ticks (50 points; a spark is 10, a flask 25). Clear the hedge garden and the orchard follows; clear that and the game ends. Arrow keys or `w` `a` `s` `d` steer (the lantern keeps going until a hedge stops it), `q` quits. The game moves on a clock, `--tick` milliseconds a step (20 to 2000, default 180), started by the first move; with `--step` it moves one tick per key instead (`.` waits), which is what the scripted runs use. `--seed N` repeats the shades' wandering. The game ends with `Every spark is gathered. Score N.`, `Your lantern goes out. Score N.` or `You set the lantern down. Score N.`
+
+As in rogue, the tiles are pixel art a canvas page draws (one grid of textures, `td` with `g`, RFC 9.3.2), and the maze is printed as ASCII inside glyph runs (`d` with `u=32`, 9.4): it copies as text, and plays in colored ASCII without the protocol, with keys read from stdin. Under the maze are a status line (`Score 120 Wicks 3`, with `Lit N` while the lantern flares) and a message line. The page has first focus (7.4): it claims the game's keys without a click and passes each on to the program as a page event (`key`, 7.2); the keys it leaves reach the program as typed. The canvas is `l=r` (9.8): it disappears when the game ends, and on Ctrl+Z; after `fg` the maze is drawn again below the prompt.
+
+```
+python examples/lantern.py
+examples/c/out/lantern --seed 42 --tick 120
+```
+
+*(GIF to come: a flask drunk, a shade banished, a wick lost.)*
+
 ## Placing line feed content
 
 Short Python programs, one feature each, for line feed content's rectangle, rows, order and blending (RFC 8.2 to 8.4). Each states its keys in its docstring; `clients/python/tests/test_examples_placement.py` checks what each sends.
@@ -174,6 +188,7 @@ Use a release build of Termpaper. Run each example in Python and in C, in a WSL 
 | viewer, three modes | `viewer.py <a PNG with transparency>` with `--mode text`, `canvas`, `mask`; then a JPEG, an SVG and a GIF | The picture at the pane's width; transparent parts show the terminal's background; in mask mode the border and caption are text over the picture; each leaves a still in the scrollback |
 | viewer, a bad file | A `.txt` file, a missing file, `--mode x` | One line on stderr, status 1, no leftover picture |
 | rogue controls | Arrow keys and `hjkl`; walk into a monster; pick up each item; click a tile, then press arrow keys without pressing Escape; run again in a pane narrower than 35 columns | Moves and fights work; a click says what is there and never moves you; keys keep working after a click; a pane under 35 columns shows the short status line `HP 12/12 D1 $0 K0` |
+| lantern | Run it and steer with the arrows and `w a s d` without clicking; drink a flask and touch a shade; let a shade catch you; run `--step` and press `.` | The game's keys move the lantern with no click and never reach the shell; a flaring lantern banishes the shade; a catch costs a wick and resets the maze; with `--step` each key is one tick |
 | player controls | Space, left, right, up, down, `m`, a click on the picture; first unmute the window (right-click, Mute Window Audio; new windows start muted and show no icon), then click the sound icon; then mute the window again the same way and run it again | Each control works and the status line follows; sound starts after the icon is clicked; in a muted window the line says `sound blocked` |
 | player, unlock while paused | Unmute the window first (right-click, Mute Window Audio). With sound blocked, pause the video (space), then click the sound icon | Sound unlocks. Known quirk to record: the click may resume a video you paused while it was blocked; note whether it does |
 | banner | Each style and height, `--color` with one and two colours, `--rainbow`, a long text; select and copy the top row; change the theme (Settings: Background color, Default text color) | Letters in the cell colours, real text when copied, wrapped at spaces; the theme change recolours them |

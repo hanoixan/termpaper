@@ -147,12 +147,12 @@ cd clients/python && pip install -e .
 | `python examples/rogue.py` | A small roguelike drawn with a tile atlas; the map is ASCII that copies as text |
 | `python examples/player.py clip.webm` | A video player with controls and a status line |
 | `python examples/banner.py "Hello"` | Big letters in a tinted font that stay real text |
-| `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
+| `python examples/lantern.py` | A maze game: carry a lantern, gather sparks, keep clear of the shades; drawn with a tile atlas, the maze copies as text |
 | `python examples/sysmon.py` | CPU and memory charts; the program keeps the history, one reading per column of the pane (`ms`) |
 | `python examples/resume.py` | A counter page rebuilt from the program's state after a lapse (Ctrl+Z, wait, `fg`) |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it shows the consent bar, and **Allow** shows the content |
 
-`viewer`, `rogue`, `player`, `banner`, `echo`, `drop`, `resume`, `calc`, `cube` and `sysmon` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
+`viewer`, `rogue`, `player`, `banner`, `echo`, `drop`, `resume`, `calc`, `cube`, `sysmon` and `lantern` also come in C, and `examples/README.md` explains them (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Opening a Window from a Shell
 

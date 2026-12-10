@@ -689,7 +689,7 @@ Where the note left a rule open, the choice a user would expect, now in the RFC 
 | `examples/calc.py` | Buttons need a click first; `keydown` after | `onKey` claims calculator keys; `onPointer` claims over buttons (their `onclick` fires, 4.3). No click needed |
 | `examples/edit.py` | `trapEscape(false)`, real text inputs | `focus="modal"`, `releaseOnEscape(false)` |
 | `examples/echo_test.py` | `keydown` after a click | `onKey`, returning `true` |
-| `examples/pacman.py` | Keys after a click | `onKey` claims the arrows; other keys reach the program |
+| `examples/lantern.py` | Keys without a click | `onKey` claims the game's keys and passes them on; other keys reach the program |
 | `examples/canvas/paint.py` | `pointerdown`, `keydown` after a press | `onPointer` claims on the canvas; `onKey` for its keys |
 | `examples/pages/player.html` | Click controls | `onPointer` claims over controls |
 | `examples/pages/tiles.html` | Click | `onPointer` |
