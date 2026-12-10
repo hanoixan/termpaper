@@ -34,7 +34,14 @@ SOFTWARE.
 
 ## xterm.js
 
-Vendored with patches in `vendor/xterm`; license in `vendor/xterm/LICENSE`.
+Vendored with patches in `vendor/xterm`; license in `vendor/xterm/LICENSE` (the WebGL addon's in `vendor/xterm/addon-webgl/LICENSE`).
+
+## tao 0.37.2 and wry 0.57.2
+
+From the Tauri project (https://github.com/tauri-apps), vendored with patches in `vendor/tao` and `vendor/wry`
+(see each folder's `PATCHES.md`). tao is licensed under Apache-2.0 (`vendor/tao/LICENSE`); wry under
+Apache-2.0 or MIT (`vendor/wry/LICENSE-APACHE`, `vendor/wry/LICENSE-MIT`). Copyright 2020-2023, The Tauri
+Programme in the Commons Conservancy.
 
 ## Noto Sans Symbols 2 (src/fonts/termpaper-symbols.woff)
 

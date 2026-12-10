@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * termpaper.h: single-header client for the Termpaper protocol (OSC 1338).
  * Spec: reference/designs/termpaper-rfc.md
