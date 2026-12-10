@@ -6,6 +6,7 @@
 import { IColorContrastCache } from 'browser/Types';
 import { DIM_OPACITY, TEXT_BASELINE } from 'browser/renderer/shared/Constants';
 import { tryDrawCustomChar } from 'browser/renderer/shared/CustomGlyphs';
+import { correctGlyphAlpha } from 'browser/renderer/shared/GlyphContrast';
 import { computeNextVariantOffset, treatGlyphAsBackgroundColor, isPowerlineGlyph, isRestrictedPowerlineGlyph, throwIfFalsy } from 'browser/renderer/shared/RendererUtils';
 import { IBoundingBox, ICharAtlasConfig, IRasterizedGlyph, ITextureAtlas } from 'browser/renderer/shared/Types';
 import { NULL_COLOR, channels, color, rgba } from 'common/Color';
@@ -749,6 +750,10 @@ export class TextureAtlas implements ITextureAtlas {
       isEmpty = clearColor(imageData, backgroundColor, foregroundColor, enableClearThresholdCheck);
     } else {
       isEmpty = checkCompletelyTransparent(imageData);
+      // Termpaper (patch 38): dark text on a light cell drawn as strong as an opaque canvas draws it.
+      if (!isEmpty) {
+        correctGlyphAlpha(imageData.data, foregroundColor.rgba, this._resolveBackgroundRgba(bgColorMode, bgColor, inverse));
+      }
     }
 
     // Handle empty glyphs

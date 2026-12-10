@@ -1,0 +1,118 @@
+{
+  "name": "text-weight",
+  "title": "Dark text on a light background is as solid as light text on a dark one",
+  "description": "The vendored xterm's glyph contrast (vendor/xterm/PATCHES.md, patch 38): Termpaper's panes draw glyphs on a transparent atlas, whose greyscale coverage blended in sRGB made dark text on a light background thin, almost eroded. Its coverage is now raised where the text is darker than its background (GlyphContrast.ts), a fixed tuned value; light text on a dark background is drawn as before. The automatic step prints black on white, white on black and dark grey on light grey, and takes a shot; the hand step is the look.",
+  "watches": [
+    "vendor/xterm/src/browser/renderer/shared/GlyphContrast.ts",
+    "vendor/xterm/src/browser/renderer/shared/TextureAtlas.ts"
+  ],
+  "dependsOn": [
+    "xterm",
+    "pane-core"
+  ],
+  "steps": [
+    {
+      "id": "samples",
+      "title": "Dark on light, light on dark and grey on grey, shot",
+      "text": "A tab in the Default shell prints the same line in black on white (three times), white on black (twice) and dark grey on light grey (twice), and the window is shot.",
+      "kind": "auto",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "cls; $e=[char]27; foreach($i in 1..3){ Write-Host \"$e[38;2;0;0;0;48;2;255;255;255m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }; foreach($i in 1..2){ Write-Host \"$e[38;2;255;255;255;48;2;0;0;0m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }; foreach($i in 1..2){ Write-Host \"$e[38;2;60;60;60;48;2;235;235;235m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 $e[0m\" }"
+          },
+          "platforms": [
+            "windows"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "clear; for i in 1 2 3; do printf '\\033[38;2;0;0;0;48;2;255;255;255m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done; for i in 1 2; do printf '\\033[38;2;255;255;255;48;2;0;0;0m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done; for i in 1 2; do printf '\\033[38;2;60;60;60;48;2;235;235;235m The quick brown fox jumps over the lazy dog 0123456789 ()[]{} il1|O0 \\033[0m\\n'; done"
+          },
+          "platforms": [
+            "linux",
+            "wsl",
+            "macos"
+          ]
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "il1\\|O0",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "harness.shot",
+          "params": {
+            "window": "main",
+            "name": "samples"
+          }
+        }
+      ],
+      "verify": "Seven sample lines: black on white, white on black, grey on grey."
+    },
+    {
+      "id": "look",
+      "title": "By hand: the black on white reads as solid, not eroded, and not bold",
+      "text": "Look at the sample lines the step before printed (they stay in the pane). The black text on white should read as solid as the white text on black: its strokes whole, not thin or broken, and not heavier than the font's regular weight either (compare il1|O0 and the brackets). The white on black should look as it always has, and the grey on light grey should be readable.",
+      "kind": "manual",
+      "platforms": [
+        "windows",
+        "linux",
+        "wsl",
+        "macos"
+      ],
+      "run": [],
+      "verify": "Black on white is solid and regular weight; white on black is unchanged.",
+      "answer": {
+        "type": "choice",
+        "options": [
+          "Solid, not bold",
+          "Still too thin",
+          "Too heavy (bold)",
+          "Other (say in a note)"
+        ]
+      }
+    }
+  ]
+}
