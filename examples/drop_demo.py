@@ -22,7 +22,7 @@ Drop a file here...
 
 tp.content(0, html, cb=7)
 
-@tp.on("drop")
+@tp.on("@drop")
 def on_drop(data):
     name, raw = tp.decode_drop(data)
     msg = f"Received: {name}\nSize: {len(raw)} bytes\nMIME: {data['type']}"

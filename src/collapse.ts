@@ -19,13 +19,31 @@ interface OscParserLike {
 }
 
 /**
+ * The parsers whose shell has sent OSC 133;A. OSC 133;A is the prompt mark (RFC 9.4); OSC 7 and OSC 9;9 are
+ * working-directory reports, a heuristic for a shell without it, and an editor or file manager sends them
+ * too: once a pane's shell has shown it sends OSC 133;A, they are no longer prompt marks there.
+ */
+const hasPromptMark = new WeakSet<object>();
+
+/** Whether OSC `ident` with `data`, on `parser`, is a prompt mark. Every handler of a parser agrees. */
+export function isPromptMark(parser: object, ident: number, data: string): boolean {
+  const mark = PROMPT_MARKS.find(([id]) => id === ident);
+  if (!mark || !mark[1](data)) return false;
+  if (ident === 133) {
+    hasPromptMark.add(parser);
+    return true;
+  }
+  return !hasPromptMark.has(parser);
+}
+
+/**
  * Calls `fn` at every prompt mark, at its place in the stream. Returning false
  * lets the pane's other handlers (titles, the working directory) see the mark too.
  */
 export function onPromptMark(parser: OscParserLike, fn: () => void): { dispose(): void } {
-  const handlers = PROMPT_MARKS.map(([ident, test]) =>
+  const handlers = PROMPT_MARKS.map(([ident]) =>
     parser.registerOscHandler(ident, (data) => {
-      if (test(data)) fn();
+      if (isPromptMark(parser, ident, data)) fn();
       return false;
     }));
   return { dispose: () => handlers.forEach((h) => h.dispose()) };

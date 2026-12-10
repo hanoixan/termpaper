@@ -82,6 +82,9 @@ const IGNORED_KEPT = 64;
 
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
+/** Subscription updates are coalesced to at most one round per this many ms (RFC 5.4). */
+export const SUBSCRIPTION_INTERVAL_MS = 50;
+
 /** The error codes of `er` (RFC 6.8). */
 export type ErrorCode = 'EINVAL' | 'ENOTSUP' | 'ENOENT' | 'EPERM';
 /** The protocol's version and features, sent on every `mr` answering an `mq` (RFC 5.2, 5.3). */
@@ -138,6 +141,8 @@ export class PaneProtocol implements HandlerContext {
   private chain: Promise<void> | null = null;
   private timer: unknown = null;
   private frameRequested = false;
+  /** When the last round of subscription updates went (RFC 5.4). */
+  private subsSentAt = -Infinity;
   private prompted = false;
   /** Removes the consent bar while one is shown. */
   private removePrompt: (() => void) | null = null;
@@ -410,16 +415,21 @@ export class PaneProtocol implements HandlerContext {
   resized(): void {
     if (this.frameRequested || this.disposed) return;
     this.frameRequested = true;
-    this.io.requestFrame(() => {
+    const frame = () => this.io.requestFrame(() => {
       this.frameRequested = false;
       // The pane went before its frame: its terminal has no size to tell.
       if (this.disposed) return;
       const m = this.io.metrics();
+      this.subsSentAt = this.clock.now();
       for (const change of this.subs.changed(m, this.scopes.consent)) {
         const scope = this.scopes.find(change.k);
         if (scope) this.send('mr', [['h', change.h], ['k', change.k], ...change.values], null, scope);
       }
     });
+    // At most one round of updates per SUBSCRIPTION_INTERVAL_MS, by time (RFC 5.4), and at a frame.
+    const wait = this.subsSentAt + SUBSCRIPTION_INTERVAL_MS - this.clock.now();
+    if (wait > 0) this.clock.setTimer(frame, wait);
+    else frame();
   }
 
   /** The user's own Allow or Deny for this pane, to carry with it to another window; null if only the setting decided. */

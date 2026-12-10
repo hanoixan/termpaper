@@ -24,8 +24,8 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
     fromPage(t.pages[0], '_frame_error', { name: 'DataCloneError', message: 'tainted' });
     fromPage(t.pages[0], '_frame_error', { name: 'SecurityError', message: 'no' });
     expect(t.relayed()).toEqual([
-      { name: 'frame-error', data: { name: 'DataCloneError', message: 'tainted' } },
-      { name: 'frame-error', data: { name: 'SecurityError', message: 'no' } },
+      { name: '@frame-error', data: { name: 'DataCloneError', message: 'tainted' } },
+      { name: '@frame-error', data: { name: 'SecurityError', message: 'no' } },
     ]);
   });
 
@@ -41,7 +41,7 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
     expect(t.pages).toHaveLength(2);
     fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
     fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
-    expect(t.relayed()).toEqual([{ name: 'frame-error', data: { name: 'SecurityError', message: 'tainted' } }]);
+    expect(t.relayed()).toEqual([{ name: '@frame-error', data: { name: 'SecurityError', message: 'tainted' } }]);
   });
 
   it('tells the page its canvas froze, and the pane', () => {

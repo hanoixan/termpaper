@@ -12,7 +12,7 @@ import { type Blend, DEFAULT_BLEND, type Natural, type Placement, parseBlend, pa
 import type { DrawMask } from '../../canvas/types';
 import { type Handlers, type InputConfig, type InputPage, inputConfigScript, MODAL, NO_HANDLERS, type PageInput, parseHandlers, parseInputConfig } from '../page-input';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
-import { fromPage, fromProgram, sendError } from '../channel';
+import { fromPage, fromProgram, sendError, TERMINAL_EVENTS } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
@@ -284,7 +284,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       if (item.blend.tint && item.state === 'live') element.contentWindow?.postMessage({ name: '_tint_watch' }, '*');
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
-      this.sendX(item, { name: 'loaded', data: {} });
+      this.sendX(item, { name: TERMINAL_EVENTS.loaded, data: {} });
       // No focus here: content takes the keyboard only when the user clicks it or a key moves to it, so a
       // page cannot pose as a prompt (a sudo password) and catch what the user was typing (RFC 11).
     }, { once: true });

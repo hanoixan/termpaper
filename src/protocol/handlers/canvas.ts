@@ -3,9 +3,9 @@ import { CanvasHost, CanvasRecord, FreezeReason, HostLimits, PageFactory } from 
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
-import { PROMPT_MARKS } from '../../collapse';
+import { onPromptMark } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
-import { fromProgram, isReserved, sendError } from '../channel';
+import { fromProgram, isReserved, sendError, TERMINAL_EVENTS } from '../channel';
 import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
@@ -134,11 +134,7 @@ export class CanvasHandler implements Handler {
     this.registry.onChange(() => this.notify.changed());
     // RFC 9.4: a shell prompt mark ends any run, so a program that died in the middle of one
     // never binds the prompt. Returning false lets the pane's own handlers see the mark too.
-    this.promptMarks = PROMPT_MARKS.map(([ident, test]) =>
-      terminal.parser.registerOscHandler(ident, (data) => {
-        if (test(data)) this.promptMark();
-        return false;
-      }));
+    this.promptMarks = [onPromptMark(terminal.parser, () => this.promptMark())];
   }
 
   /** Scopes are told apart by object: a reopened key is a new scope. */
@@ -456,8 +452,10 @@ export class CanvasHandler implements Handler {
   /** `fromPage`: the page sent it (else the terminal's own, frame-error), so the page hears if it cannot go. */
   private pageMessage(record: CanvasRecord, name: string, data: unknown, fromPage = true): void {
     const owner = this.owners.get(record);
-    // The host keeps reserved names to itself; checked here too, as every x to a program is (RFC 7.2).
-    if (!owner || isReserved(name)) return;
+    // The host keeps reserved names to itself; checked here too, as every x to a program is (RFC 7.2). A page
+    // may raise only the runtime's @drop of the terminal's events; the terminal raises its own (RFC 7.2.1).
+    const allowed = fromPage ? !isReserved(name) || name === TERMINAL_EVENTS.drop : !name.startsWith('_');
+    if (!owner || !allowed) return;
     const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
     if (!this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope) && fromPage) {
       this.host.post(record, sendError(name, payload));
@@ -475,7 +473,7 @@ export class CanvasHandler implements Handler {
     const key = `${name}: ${detail}`;
     if (seen.has(key) || seen.size >= MAX_FRAME_ERRORS) return;
     seen.add(key);
-    this.pageMessage(record, 'frame-error', { name, message: detail }, false);
+    this.pageMessage(record, TERMINAL_EVENTS.frameError, { name, message: detail }, false);
   }
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {

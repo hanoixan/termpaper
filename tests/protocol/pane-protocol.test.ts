@@ -230,6 +230,27 @@ describe('PaneProtocol', () => {
     expect(t.replies()).toEqual(['mr;h=s;k=1;r=30']);
   });
 
+  it('sends subscription updates at most once per 50 ms, by time, whatever the frame rate (RFC 5.4)', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('ms;k=1;h=s;r'));
+    t.replies();
+    let rows = 30;
+    (t.io as any).metrics = () => ({ rows, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 480 });
+    t.clock.advance(100);
+    t.p.resized();
+    t.frames.shift()!();
+    expect(t.replies()).toEqual(['mr;h=s;k=1;r=30']);
+    rows = 31;
+    t.clock.advance(110);
+    t.p.resized();
+    expect(t.frames).toHaveLength(0);  // 10 ms after the last: waits for the interval
+    t.clock.advance(150);
+    expect(t.frames).toHaveLength(1);
+    t.frames.shift()!();
+    expect(t.replies()).toEqual(['mr;h=s;k=1;r=31']);
+  });
+
   it('answers mq with the requested values', () => {
     const t = pane();
     t.p.feed(out('mq;h=q;r;c;cw;ch;dpr;wh;ww'));

@@ -14,8 +14,15 @@ interface ChannelMessage {
 }
 
 export function isReserved(name: string): boolean {
-  return name.startsWith('_');
+  return name.startsWith('_') || name.startsWith('@');
 }
+
+/**
+ * The terminal's own events to a program (RFC 7.2.1): `@`-named, relayed only from the terminal. `@drop` is
+ * raised by the page runtime, in the page, so it comes through the page's channel: the one `@` name a page's
+ * message may carry.
+ */
+export const TERMINAL_EVENTS = { loaded: '@loaded', drop: '@drop', frameError: '@frame-error' } as const;
 
 /** A program's `x` payload as the message its page receives; null drops it (not a named JSON object, or reserved). */
 export function fromProgram(payload: Uint8Array): ChannelMessage | null {
@@ -31,7 +38,7 @@ export function fromProgram(payload: Uint8Array): ChannelMessage | null {
 /** A message a page posted, as the `x` its program receives; null drops it (not the runtime's, or reserved). */
 export function fromPage(posted: unknown): ChannelMessage | null {
   if (!posted || typeof posted !== 'object' || (posted as { type?: unknown }).type !== 'termpaper') return null;
-  return named(posted);
+  return namedFromPage(posted);
 }
 
 function named(value: unknown): ChannelMessage | null {
@@ -39,6 +46,13 @@ function named(value: unknown): ChannelMessage | null {
   const { name, data } = value as { name?: unknown; data?: unknown };
   if (typeof name !== 'string' || isReserved(name)) return null;
   return { name, data };
+}
+
+/** As `named`, for a page's message: the runtime's `@drop` passes too (RFC 7.2.1). */
+function namedFromPage(value: unknown): ChannelMessage | null {
+  const { name, data } = value as { name?: unknown; data?: unknown };
+  if (name === TERMINAL_EVENTS.drop) return { name, data };
+  return named(value);
 }
 
 /**

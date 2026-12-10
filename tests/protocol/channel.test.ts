@@ -27,4 +27,11 @@ describe('x channel messages (RFC 7.2)', () => {
     }
     expect(fromPage({ type: 'termpaper', name: 'click', data: { x: 1 } })).toEqual({ name: 'click', data: { x: 1 } });
   });
+
+  it("reserves @ names for the terminal's own events: no program or page sends them, but the runtime's @drop (RFC 7.2.1)", () => {
+    for (const name of ['@loaded', '@drop', '@frame-error', '@x']) expect(isReserved(name)).toBe(true);
+    expect(fromProgram(bytes('{"name":"@loaded","data":{}}'))).toBeNull();
+    expect(fromPage({ type: 'termpaper', name: '@loaded', data: {} })).toBeNull();
+    expect(fromPage({ type: 'termpaper', name: '@drop', data: { name: 'a' } })).toEqual({ name: '@drop', data: { name: 'a' } });
+  });
 });

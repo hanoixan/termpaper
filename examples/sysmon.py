@@ -141,7 +141,7 @@ def main() -> None:
         tp.send(0, "history", history)
 
     tp.content(0, HTML, cb=4, lifetime="r")
-    tp.on("loaded", lambda _: tp.send(0, "history", history), item=0)  # also after every rebuild
+    tp.on("@loaded", lambda _: tp.send(0, "history", history), item=0)  # also after every rebuild
     tp.subscribe(on_size, "c")
 
     closed = threading.Event()

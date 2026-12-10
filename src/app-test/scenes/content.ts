@@ -269,7 +269,7 @@ def draw():
     with tp.drawing(1):
         write("\\n".join("#" * 30 for _ in range(6)) + "\\n")
 draw_in_place(tp, draw, rows=6, lines_under=0)
-tp.on("drop", lambda d: print("CANVAS-DROP", d["name"], d["size"], flush=True), canvas=True)
+tp.on("@drop", lambda d: print("CANVAS-DROP", d["name"], d["size"], flush=True), canvas=True)
 print("CANVAS-DROP-UP", flush=True)
 wait(tp)
 `;

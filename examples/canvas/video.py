@@ -30,8 +30,8 @@ PAGE = """<script>termpaper.blob('movie').then((b) => termpaper.canvas.then((c) 
 }));</script>"""
 
 tp = start()
-print(f"EXPECT: {clip.name} playing, muted and looping, in a 40 x 12 block. No 'frame-error' or 'blob-error' line appears.")
-tp.on("frame-error", lambda data: print(f"frame-error: {data}"), canvas=True)
+print(f"EXPECT: {clip.name} playing, muted and looping, in a 40 x 12 block. No '@frame-error' or 'blob-error' line appears.")
+tp.on("@frame-error", lambda data: print(f"@frame-error: {data}"), canvas=True)
 tp.on("blob-error", lambda data: print(f"blob-error: {data}"), canvas=True)
 tp.canvas(1, PAGE, 320, 180)
 tp.blob(1, "movie", clip, mime)

@@ -31,12 +31,12 @@ describe('line feed runtime: a file dropped on the shield (appendix B.3)', () =>
   let rf: RuntimeFrame | null = null;
   afterEach(() => { rf?.dispose(); rf = null; });
 
-  it('is delivered to the program as drop, as a drop on the page itself is', async () => {
+  it('is delivered to the program as @drop, as a drop on the page itself is', async () => {
     rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
     const file = new rf.win.File(['hi'], 'a.txt', { type: 'text/plain' });
     rf.send('_drop', [file]);
     await new Promise((r) => setTimeout(r, 50));
-    expect(rf.named('drop').map((m) => m.data)).toEqual([{ name: 'a.txt', size: 2, type: 'text/plain', data: btoa('hi') }]);
+    expect(rf.named('@drop').map((m) => m.data)).toEqual([{ name: 'a.txt', size: 2, type: 'text/plain', data: btoa('hi') }]);
   });
 });
 

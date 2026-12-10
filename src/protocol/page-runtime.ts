@@ -303,7 +303,7 @@ window.termpaper = (() => {
         if (!(file instanceof Blob)) return;
         if (file.size > MAX_DROP_SIZE) {
           // Too large to reach the program in one x: the page hears it, as it would a refused send.
-          (runtime['send-error'] || []).slice().forEach((cb) => cb({ name: 'drop', error: 'too large: a dropped file is sent only up to ' + MAX_DROP_SIZE + ' bytes' }));
+          (runtime['send-error'] || []).slice().forEach((cb) => cb({ name: '@drop', error: 'too large: a dropped file is sent only up to ' + MAX_DROP_SIZE + ' bytes' }));
           return;
         }
         var reader = new FileReader();
@@ -312,12 +312,12 @@ window.termpaper = (() => {
           var base64 = '';
           var commaIdx = result.indexOf(',');
           if (commaIdx !== -1) base64 = result.slice(commaIdx + 1);
-          api.send('drop', {
+          window.parent.postMessage({ type: 'termpaper', name: '@drop', data: {
             name: file.name,
             size: file.size,
             type: file.type || 'application/octet-stream',
             data: base64
-          });
+          } }, '*');
         };
         reader.readAsDataURL(file);
       })(files[i]);

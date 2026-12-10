@@ -175,7 +175,7 @@ describe('termpaper.on("send-error") (RFC 7.2)', () => {
     r.api.on('send-error', (d: unknown) => heard.push(d));
     const big = new r.win.Blob([new Uint8Array(MAX_DROP_BYTES + 1)]);
     r.send('_drop', [big]);
-    expect(heard).toEqual([{ name: 'drop', error: expect.stringContaining('too large') }]);
+    expect(heard).toEqual([{ name: '@drop', error: expect.stringContaining('too large') }]);
     expect(r.named('drop')).toEqual([]);
   });
 });

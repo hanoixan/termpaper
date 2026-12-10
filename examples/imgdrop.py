@@ -91,7 +91,7 @@ html = """
 tp.content(0, html, cb=19)
 
 
-@tp.on("drop")
+@tp.on("@drop")
 def on_drop(data):
     mime = data["type"]
     if mime.startswith("image/") or mime.startswith("video/"):

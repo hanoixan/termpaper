@@ -83,6 +83,7 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Binding | A texture and an offset, stamped into a cell when a character is printed during a run |
 | Live / frozen | A live canvas updates every cell drawn from it; a frozen one shows its last frame |
 | Lapse | The terminal's decision that a handshake scope's program is gone (6.6) |
+| Prompt mark | The shell's sign that the foreground program is done and the prompt is being drawn: OSC 133;A, FinalTerm's prompt start (as kitty, iTerm2, WezTerm and VS Code use it). A terminal MAY also take OSC 7 and OSC 9;9 as prompt marks, as a heuristic, in a pane whose shell has not sent OSC 133;A; once it has, they are not. Those two report the working directory, and an editor or file manager may send them too: a program that sends them ends its own output-only scopes, runs and row collapsing as a shell's prompt would |
 | Focus mode | How a page gets input (7.4): **first focus**, offered the input over it without a click, or **modal focus**, input only once the user gives it the keyboard |
 | Offer, claim | Under first focus the terminal offers a page each event of a kind it accepts; the page claims it, and keeps it, or leaves it to the terminal (7.4) |
 | Key page | The page a pane's keys are offered to under first focus (7.4) |
@@ -266,8 +267,9 @@ header   = ESC "]" "1338;"        (output direction)
 command  = 1*2( %x61-7A )         (one or two lowercase letters)
 ```
 
-- **Keys and values** consist of printable ASCII (0x20–0x7E), excluding `;`, `=` and `:`. A key without `=` is a **flag**. Keys may appear in any order, and a key given twice takes its last value.
-- **Empty values.** A key followed by `=` and nothing has an **empty value**. A key's definition says whether an empty value is allowed; where it does not, the message is malformed. Only the four edges of `c` allow one (8.2).
+- **Keys** are one to three lowercase ASCII letters. **Values** consist of printable ASCII (0x20–0x7E), excluding `;`, `=` and `:`. A key without `=` is a **flag**. Keys may appear in any order, and a key given twice takes its last value. Each key's meaning is its command's: the same letters mean different things in different commands (4).
+- **Multipart messages.** The keys of an assembled multipart message are those of its first part; the later parts carry their routing keys (3.6) and their other keys are ignored.
+- **Empty values.** A key followed by `=` and nothing has an **empty value**. A key's definition says whether an empty value is allowed; where it does not, the message is malformed. Only the four edges of `c` allow one (8.2). An empty key (`;=x`) makes the message malformed.
 - **Unknown keys** MUST be ignored. Applications rely on this to probe for features (5.3).
 - **Unknown commands** MUST be ignored.
 - **Malformed messages** MUST be ignored as a whole. A message is malformed when it lacks a required key, has a value out of range or of the wrong form, or lacks a scope key where one is required.
@@ -278,7 +280,12 @@ Every numeric value is a decimal integer without sign or leading `+`, unless its
 - `cw`, `ch` and `dpr` in `mr`, which may have a decimal fraction (5.2);
 - `o` in `d` and `dr`, whose parts may be negative (9.4);
 - `ct`, `cb`, `cl` and `cr` in `c`, which may carry a sign, `-0` included (8.2);
-- hashes, which are hexadecimal (6.5).
+- the heartbeat hash `f` in `hr`, 16 lowercase hexadecimal digits (6.5);
+- blob hashes (`h` in `bl` and `be`, each hash in `bh`) and the blob cache token `bc`, which are 22 Base64url characters (RFC 4648 §5, no padding; 9.9, 6.2).
+
+**Digits.** A decimal integer has no leading zeros (`0` itself apart) and at most 16 digits; a value outside its key's range is out of range (3.1). The ranges are each key's own: ids are 0–65535, for instance.
+
+**Sizes.** Every size in this document is in bytes, and its units are binary: 1 KiB is 1024 bytes, 4 KB means 4096 bytes, 1 MiB 1,048,576.
 
 ### 3.3 Payload
 
@@ -455,6 +462,8 @@ SOH 1338;mr;h=<handle>[;k=<short id>][;v=<version>;f=<features>][;wh=<px>][;ww=<
 
 An application sends `mq` and waits. The RECOMMENDED timeout is 2 seconds. The reply comes within it whatever the consent: the consent question holds the pane's output, but not the answer to an `mq` (6.7).
 
+**Faster detection.** Waiting the full timeout costs a program without the protocol 2 seconds at start-up. A program SHOULD instead send `mq` followed by Primary Device Attributes (DA1, `CSI c`), which every terminal answers, as kitty's and iTerm2's own detection does: replies arrive in order, so a DA1 reply with no `mr` before it means no support, at once. On Windows, ConPTY may answer DA1 itself, ahead of the terminal: there a program falls back to the timeout, or treats an early DA1 reply as inconclusive.
+
 | Outcome | Meaning |
 |---|---|
 | No reply | The terminal does not implement this protocol |
@@ -493,10 +502,11 @@ E]1338;ms;k=<short id>;h=<handle>[;<flags as in mq>] ST
 
 - **Scope.** Subscriptions belong to a handshake scope.
 - **Handle.** 1–16 Base62 characters, as in `mq`. An `ms` with any other handle is ignored.
-- **Updates.** The terminal immediately sends an `mr` with `k`, the handle, and the requested keys. It then sends another whenever any requested value changes. Changes MUST be coalesced to at most one reply per rendered frame.
-- **Cancelling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription.
+- **Updates.** The terminal immediately sends an `mr` with `k`, the handle, and the requested keys. It then sends another whenever any requested value changes. Changes MUST be coalesced, by time, to at most one reply per subscription every 50 milliseconds, whether or not the terminal draws frames (a headless or remote terminal coalesces the same way); the last value is always sent.
+- **Cancelling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription. A cancel for a handle with no subscription does nothing: it never starts one.
+- **Replacing.** An `ms` with flags for a handle already subscribed replaces its flags, and is answered as a new subscription is.
 - **Ending.** Subscriptions end with their scope (6.6).
-- **Limit.** A scope holds up to 64 subscriptions (3.8). An `ms` with a new handle past them is refused with `le`.
+- **Limit.** A scope holds up to 64 subscriptions (3.8). An `ms` with a new handle past them is refused with `le`. A program SHOULD NOT need more than 8; a terminal MUST accept at least 8.
 
 ### 5.5 The PTY's pixel size
 
@@ -697,6 +707,8 @@ A terminal MUST NOT show content or canvases from a program without the user's c
 | `p` | Pending: the user is being asked | The terminal holds the program's output, text included, from the message that raised the question until the answer, and reads it more slowly past what it holds (3.8). A message that arrives while the question is asked waits with it, except `mq`, `hb` and a handshake `sc`: those are answered as they arrive, with `cs=p` (the `sc`'s scope opens then), since by the answer their program may be gone and its reader another's (11.1). An `hb` whose scope the held output ends first (its `sc;…;x`, its key opened again, a new foreground process group) gets no reply. Its lapse moves on only by the time since it was last heard from (3.8). On `y` the held output is shown in order; on `n` its display messages are ignored and its text shown. The answer is reported in the next `hr` |
 | `n` | Denied | Display messages are ignored. Scopes MAY be refused |
 
+**Display messages** are those that show something or feed a page: `c`, `cv`, `td`, `d`, `dr`, `bl` and `x`. The others (`mq`, `ms`, `sc`, `hb`, `e`, `cx`, `tx`, `ir`) are carried out whatever the consent: they ask, end or release, and show nothing.
+
 Output-only programs cannot hear about a change of consent. Their output is held while the user is asked, and shown once consent is granted; under `n` they show their fallback.
 
 ### 6.8 Error replies
@@ -743,9 +755,20 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 - **Exactly one item.** Every `x` carries exactly one of `i` or `v`.
 - **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays its `name` and `data` unchanged, in each direction.
 - **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (B.3), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
-- **Undelivered messages.** An `x` for an item that does not exist is ignored.
+- **Terminal events.** Names beginning with `@` are the terminal's own events to a program (7.2.1). A program MUST NOT send them, and a terminal drops an `x` from a program with one; from a page only the runtime's `@drop` passes.
+- **Undelivered messages.** An `x` for an item that does not exist is ignored (or answered `ENOENT`, 6.8).
 - **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5 and 3.8, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
 - **Streaming.** A program that wants to stream data to a page beyond a blob does so with `x`.
+
+#### 7.2.1 Terminal events
+
+The terminal sends these to a program as `x` on an item's channel, in addition to what the item's page sends. They are the only `@` names. A new one is added to this table (see 13).
+
+| Name | Direction | Item | `data` | Sent by | When |
+|---|---|---|---|---|---|
+| `@loaded` | terminal to program | content (`i`) | `{}` | the terminal | The content's page has loaded. Again after each rebuild |
+| `@drop` | terminal to program | content or canvas | `{name, size, type, data}`: the file's name, size in bytes, MIME type, and contents in Base64 | the page runtime, in the page (B.3) | A file was dropped on the page and fits an `x` (3.5). A page can imitate it, since it is raised inside the page |
+| `@frame-error` | terminal to program | canvas (`v`) | `{name, message}`: the error's name and message, at most 100 and 500 characters | the terminal | The page could not send a frame; once per distinct error per canvas, for at most 16 distinct errors |
 
 ### 7.3 `e`: end an item's channel
 
@@ -875,7 +898,7 @@ An item that has ended is never live again. Removing content for the reasons abo
 
 A terminal MAY delete the blank rows that removed `l=r` items leave (8, 9.8), so that what follows them moves up:
 - **Marking.** When an `l=r` item is removed, the rows it covered are marked: the rows the content reserved (8.3; none if it reserved none), or each row that had a cell bound to the canvas. The marks follow their rows as the buffer scrolls, reflows and resizes.
-- **Collapsing.** At the next shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9), the terminal deletes each marked row that is entirely blank (spaces only, with default attributes), is not a wrapped continuation, is covered by no content's rectangle, and lies above the cursor's row. Everything below moves up. A row written to since it was marked is therefore kept.
+- **Collapsing.** At the next prompt mark (1.2), the terminal deletes each marked row that is entirely blank (spaces only, with default attributes), is not a wrapped continuation, is covered by no content's rectangle, and lies above the cursor's row. Everything below moves up. A row written to since it was marked is therefore kept.
 - **When nothing collapses.** A terminal MUST NOT collapse rows on the alternate screen, or while a draw run is open (9.4), since deleting rows would move cells under its pen. It SHOULD NOT collapse where deleting rows would put it out of step with what draws the prompt: a line editor that tracks absolute positions through an intermediate copy of the screen, such as ConPTY's.
 - **Expiry.** Marks are dropped at the first prompt mark, whether or not their rows were deleted, and 60 seconds after they were made if no prompt mark comes.
 
@@ -1015,7 +1038,7 @@ E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
 
 ```
 E]1338;td;k=<scope>;t=<id>;v=<canvas>[;x=<px>;y=<px>;w=<px>;h=<px>][;r=<rows>;c=<cols>][;g=<cols>x<rows>]
-         [;m=<mask>][;nf][;tn][;a=<scale>][;j=<hv>][;ed=<modes>] ST
+         [;m=<mask>][;nf][;in][;tn][;a=<scale>][;j=<hv>][;ed=<modes>] ST
 ```
 
 | Key | Default for a new texture | Meaning |
@@ -1079,9 +1102,27 @@ E]1338;d;k=<scope> ST                                     end the run
 - DECSTR (`CSI ! p`);
 - a switch between the main and alternate screen buffers;
 - the end or lapse of its scope.
-- a shell prompt mark: OSC 133;A, OSC 7, or OSC 9;9. A program that dies in the middle of a run then never binds the shell's prompt.
+- a prompt mark (1.2). A program that dies in the middle of a run then never binds the shell's prompt.
 
 **Saving the cursor.** DECSC/DECRC (`ESC 7`, `ESC 8`) and SCOSC/SCORC (`CSI s`, `CSI u`) save and restore the pen with the other cursor attributes.
+
+**Controls and the pen.** Only printing binds. Every other control moves the cursor, or not, as it does in any terminal; the next character printed binds at its offset from the anchor (9.7.3). In the style of xterm's control sequences:
+
+| Control | Effect on the pen | Effect on offsets |
+|---|---|---|
+| Graphic character, REP (`CSI b`) | Binds each cell printed (REP prints) | The cell's offset from the anchor |
+| HT, CHT, CBT | None: the cells passed are not printed, so not bound | Column offset from the new column |
+| BS, CUB, CUF, CHA, HPA, CR | None | Column offset from the new column |
+| LF, VT, FF, IND, NEL, CUD, CUU, VPA, CUP, HVP | None | Row offset by the lines moved; column from the new column |
+| RI (and a scroll down at the top margin) | None | Row offset one up; lines scrolled carry their bindings |
+| SU, SD, a scroll in a region (DECSTBM) | None | The anchor moves with its line, inside the region |
+| DECOM | None | Offsets count buffer lines and columns, never origin-relative ones |
+| ED, EL, ECH, DECSED, ICH, IL | None | Cells erased or inserted blank are unbound (above) |
+| DECSC/DECRC, SCOSC/SCORC | Saved and restored | — |
+| RIS, DECSTR, buffer switch, prompt mark | Ends the run | — |
+
+- **Widths.** A character's width is the terminal's (its wcwidth): where the program's idea of a width differs, the offsets follow the terminal's cells, and the program's layout and the texture drift apart from that character on. Programs SHOULD avoid characters of disputed width in runs.
+- **SGR forms.** The mask (9.7.1) tests the stored background however it was set, colon form included (`48:5:n`, `48:2::r:g:b`): `48:5:n` is palette colour `n`, `48:2::r:g:b` the true colour `#rrggbb`.
 
 **Glyph runs.** With `u=<code>`, a character with code point `cp` selects texture `t + (cp − u)`, drawn from that texture's offset `0,0`. It binds only when all of these hold:
 - `cp ≥ u`;
@@ -1109,6 +1150,8 @@ E]1338;dr;k=<scope>;t=<id>[;o=<row>,<col>] ST
 4. CR, LF and a move back to the starting column;
 5. `d;k`.
 
+The starting column is the cursor's buffer column when the `dr` arrives; LF scrolls within the scroll region (DECSTBM) as it does anywhere. DECOM does not change the column moved back to.
+
 This has three consequences:
 - **Attributes.** The spaces take the current SGR attributes, so the mask is tested against the current background.
 - **Undefined texture.** A `dr` whose `t` is not defined in the scope MUST be ignored: nothing is written and the cursor does not move, as in a terminal without this protocol. An undefined texture has no size to draw.
@@ -1126,6 +1169,7 @@ E]1338;tx;k=<scope>;t=<id>[;n=<count>] ST
 - **The range.** Each releases ids `id` to `id + n − 1` in the scope. `n` defaults to 1. Undefined ids in the range are skipped.
 - **`cx`.** Each canvas ends (9.8), its page is destroyed and its channel ended. Textures and cells drawn from a frozen canvas keep its last frame; a removed canvas's cells are erased.
 - **`tx`.** Each texture id is freed. Cells drawn from it keep showing it as it was. A released id also leaves its grid.
+- **Redefinition.** A `td` that defines a released id again makes a new texture: cells drawn from the old one keep the old one, with its canvas and keys, and only cells printed afterwards use the new one. An update of a live id (9.3.1), by contrast, changes every cell drawn from it.
 
 ### 9.7 How bound cells are drawn
 
@@ -1146,7 +1190,7 @@ Line feed content's mask (8.4) is tested the same way, but as each cell is drawn
 
 #### 9.7.2 Geometry, scaling and edge modes
 
-For a texture of `R` rows and `C` columns, a source rectangle of `w × h` pixels, and a cell size of `cw × ch`:
+For a texture of `R` rows and `C` columns, a source rectangle of `w × h` canvas pixels, and a cell size of `cw × ch` device pixels (CSS pixels times `dpr`):
 
 ```
 rect   = (C·cw) × (R·ch)
@@ -1205,7 +1249,7 @@ Adjoining bound cells MUST meet exactly: no gap, no overlap, and no seam of a di
 To meet this, a terminal:
 - MUST compute each cell edge once, by a single expression from the integer cell index, so that the two cells sharing an edge use bit-for-bit identical coordinates for it. The coordinates need not be integers;
 - MUST derive texture positions from those same edge coordinates;
-- MUST filter across tile boundaries within the texture's source rectangle;
+- MUST filter across tile boundaries within the texture's source rectangle, with bilinear filtering (or a better filter that keeps the rest of this section);
 - MUST NOT sample outside a texture's source rectangle.
 
 ### 9.8 Lifetime
@@ -1223,7 +1267,7 @@ A canvas **ends** when any of these happens:
 
 With `l=f` (9.2) an ended canvas freezes. With `l=r` it is removed instead: discarded at once, and every cell bound to it erased to blank (those rows may then collapse, 8.1).
 
-A shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9) means the foreground program is done: it ends every output-only scope opened in the pane since the previous prompt mark, and with them their canvases and content. A terminal ends only the scopes whose `sc` came before the mark in the stream. Handshake scopes end by their own rules. Without prompt marks, an output-only program's canvases stay live, as interactive pages, until:
+A prompt mark (1.2) means the foreground program is done: it ends every output-only scope opened in the pane since the previous prompt mark, and with them their canvases and content. A terminal ends only the scopes whose `sc` came before the mark in the stream. Handshake scopes end by their own rules. Without prompt marks, an output-only program's canvases stay live, as interactive pages, until:
 - the same program redraws (repeats its opening `sc`) or exits formally (`sc;…;x`);
 - the user closes them;
 - or a limit forces them to end.
@@ -1378,7 +1422,7 @@ The protocol works through SSH, so whatever the terminal tells a program, or let
 - **Privacy exception.** A terminal supports every key (5.3), but to protect the user's privacy it MAY leave `wh`, `ww`, `cw`, `ch` and `dpr` out of `mr`, round them, or give them only once consent is `y`. This is the one exception to 5.1 and 5.3: an `mr` without them still means the whole protocol is supported, not that those keys are. Programs MUST lay out without them (from `r` and `c`, or with defaults) when they are missing.
 - Termpaper answers every valid `mq` with every key asked for, whatever the consent and as it arrives, the consent question's hold notwithstanding (6.7), so that programs can lay out their fallback text; `ms` updates go only to a live handshake scope (5.4).
 
-**Dropped files (`drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`drop` in B.3, Base64, up to 7.5 MiB less 4 KiB per file, so that the `x` carrying it fits the 10 MiB of 3.5). The program may run on another machine, so dropping a file on its page uploads the file there.
+**Dropped files (`@drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`@drop`, 7.2.1, Base64, up to 7.5 MiB less 4 KiB per file, so that the `x` carrying it fits the 10 MiB of 3.5). The program may run on another machine, so dropping a file on its page uploads the file there.
 - A terminal MUST NOT give a page any local file except one the user dropped on it, and MUST NOT let a page read files any other way. Termpaper relies on the sandbox and content policy (11) and the webview's drag and drop for both.
 - A dropped file reaches a program only through a live handshake scope (7.1). In an output-only scope the page reads the file but has nowhere to send it (no channel, no network).
 - Terminals SHOULD make clear, before or on the drop, that the file goes to the program, and where the program runs when they know it.
@@ -1542,7 +1586,7 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | Member | Behaviour |
 |---|---|
 | `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
-| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it once per name). Messages the terminal relays on the page's behalf, such as `frame-error`, raise none |
+| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it once per name). Messages the terminal relays on the page's behalf, such as `@frame-error`, raise none |
 | `onKey(fn)`, `onPointer(fn)`, `onWheel(fn)` | Input under first focus (7.4). `fn` gets the event (`{key, code, alt, ctrl, shift, meta, repeat}`; `{type, x, y, button, buttons, alt, ctrl, shift, meta, pointerType, t}` with `type` one of `down`, `up`, `cancel`, `move`, `enter`, `leave`; `{x, y, dx, dy, mode, …}`) and returns `true` to claim it; `false`, nothing, a throw or a Promise leave it. A press may return `'focus'` to take modal focus with it. Every handler of the kind runs; any `true` claims. Each returns a function that removes the handler. A page's first handler of a kind, and its last going, are told to the terminal (`_handlers`): only kinds with a handler are offered. Under modal focus the key handlers hear the page's own keys too, and their answer changes nothing |
 | `focusMode`, `accepts` | What the program declared (`'first'` or `'modal'`; `{key, move, button, wheel}`), set before the page's own scripts run |
 | `releaseOnEscape(enabled)` | Modal focus: when on (the default), Escape returns keyboard focus to the terminal |
@@ -1552,9 +1596,9 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | `view`, `on('view', fn)` | Line feed content: the visible slice of the page, `{x, y, width, height}` in its own CSS px; null while none of it is on screen. A page as tall as the output (`cb=-0`) draws only this, as a virtual list does: a canvas sized to `innerHeight` passes the browsers' canvas limits, and a `100vh` element is as tall as the span |
 
 Events the terminal itself sends to the program:
-- `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
+- `@loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
 - `placed`, line feed content's rectangle and the screen, `{"rect": {"row", "col", "rows", "cols", "width", "height"}, "screen": {"rows", "cols", "width", "height"}}` (`row` from the anchor row; width and height in CSS px), for every change of either: placement, a natural size change, end-row growth and every pane resize (when the program's text will rewrap). Only the last change in each rendered frame is sent, and only to a live handshake scope. A program SHOULD NOT print in answer to every `placed` for end-tied content (8.2): each line it prints moves the end row, which changes the rectangle and sends `placed` again, so it would print without end, a line a frame. It answers only the changes it needs (the screen's columns, a height it reserves rows for), or updates the page by `x`;
-- `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: 'drop', error}`.
+- `@drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: '@drop', error}`.
 
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release` (Escape, modal focus only);
@@ -1563,7 +1607,7 @@ Internal messages, all with names beginning with `_`, are never relayed:
 - `_render` and `_render_result` (line feed content, below; `_render` may carry `top`, a slice of the page from that many CSS px down, 8.5);
 - `_size`, a line feed page's natural size, taken only from the item's own frame and capped (8.2, 3.8); `_rect` and `_view`, its rectangle and visible slice, to the page;
 - `_click`, the press that gave line feed content the keyboard (above);
-- `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `drop`, as it does a drop on the page itself;
+- `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `@drop`, as it does a drop on the page itself;
 - `_send_error`, to the page, heard as `send-error` (above).
 
 **Freezing line feed content.** When `l=f` content ends, Termpaper makes its still by the method the "Frozen Content Capture" setting picks (the last item in Settings), and falls back to the other. Content that has not loaded yet is given 2 seconds to load first.
@@ -1575,11 +1619,11 @@ Internal messages, all with names beginning with `_`, are never relayed:
 Canvas pages (`src/canvas/`) differ as follows:
 - Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
 - `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`. `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
-- `termpaper.blob(name)` is a Promise of the current `Blob` for `name`, waiting for its first delivery; it rejects if the canvas ends first. `termpaper.on('blob', ({name, blob}) => …)` hears every delivery, replacements included. Images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `frame-error`).
+- `termpaper.blob(name)` is a Promise of the current `Blob` for `name`, waiting for its first delivery; it rejects if the canvas ends first. `termpaper.on('blob', ({name, blob}) => …)` hears every delivery, replacements included. Images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `@frame-error`).
 - `termpaper.drawHTML(html, {x, y, width, height, css})` draws a static snapshot of HTML through an SVG `<foreignObject>` image from a `data:` URL, and resolves once the next frame is sent. Scripts in the HTML do not run; fonts, images and stylesheets must be inline `data:` URLs. `x` and `y` default to 0 and the size to the canvas's; a position that is not a finite number, or a size that is not a finite number above 0, rejects. Calls made together draw in the order their images load, not the order of the calls: a page that layers snapshots awaits each before the next.
 - **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. Under first focus, an event of a kind the page accepts and has a handler for is offered instead (7.4); the runtime dispatches it as one of these events when the page claims it. A press on a page with no pointer handler, or under modal focus, gives it keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`releaseOnEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells. While a canvas page is the key page, its cells have the faint dotted outline around them.
 - While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
-- The terminal sends the program `frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
+- The terminal sends the program `@frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
 - Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, and the sound messages every page has (below).
 
 **Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`, which the runtime takes only from the terminal). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Mute at window start" in Settings); a muted window shows no icons.

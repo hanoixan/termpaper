@@ -25,7 +25,7 @@ const payloadText = (reply: string) => {
  * @internal Exported for its tests.
  */
 export const frameErrors = (pane: Pick<TestPane, 'replies'>) =>
-  pane.replies.filter((r) => r.startsWith('x;') && payloadText(r).includes('frame-error'));
+  pane.replies.filter((r) => r.startsWith('x;') && payloadText(r).includes('@frame-error'));
 
 /** The test pane's theme background, #1e1e2e. */
 const BACKGROUND: [number, number, number] = [0x1e, 0x1e, 0x2e];

@@ -45,7 +45,7 @@ def main() -> None:
         rebuilds[0] += 1
 
     tp.content(0, HTML, cb=2, lifetime="r")
-    tp.on("loaded", push, item=0)
+    tp.on("@loaded", push, item=0)
     closed = threading.Event()
     tp.on("closed", lambda _: closed.set(), item=0)  # the user closed the pane's item
     try:

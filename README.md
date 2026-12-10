@@ -293,7 +293,7 @@ Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanv
 
 When line feed content ends, its page is replaced by a still, rendered by the page itself or captured from the screen (Settings → Frozen Content Capture). See RFC appendix B.3.
 
-Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
+Termpaper itself sends the program its own events, named with `@` (RFC 7.2.1): `@loaded` when the page has loaded, `@drop` with `{name, size, type, data}` when a file is dropped on it, and `@frame-error` when a canvas page cannot send a frame.
 
 ## Running Tests
 
