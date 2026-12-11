@@ -119,15 +119,24 @@ It declares:
 Words that are not plain, or that start with `-`, are refused. A URL like `ssh://-oProxyCommand=...` cannot
 become an option.
 
-**To make Termpaper the default:**
-- Scripts: in Finder, Get Info on a `.command` file, then Open with: Termpaper, then Change All.
-- URL schemes: macOS has no settings page for these. Use `duti -s com.termpaper.app ssh` (and `x-man-page`),
-  or `LSSetDefaultHandlerForURLScheme`.
+**To make Termpaper the default:** Settings > Startup > Default terminal, or `termpaper --default-terminal
+on` (`mac_default_terminal.rs`). It makes Termpaper the Launch Services handler of the three script types
+(Shell role) and both URL schemes, keeping the handlers found before in
+`~/Library/Application Support/<identifier>/default-terminal.json`; off puts them back (one that was
+Termpaper's already goes to Terminal). Only an app bundle can be a handler, so a bare development build shows
+the switch disabled, with the reason. By hand instead: Finder's Get Info on a `.command` file, Open with:
+Termpaper, Change All; and `duti -s com.termpaper.app ssh` (and `x-man-page`).
 
-**Not yet:**
-- An app started by an open also opens its main window (with the session restore offer), as any start does.
-  Terminal.app opens only the script's window.
-- The URL handling is unit tested everywhere and runs on the Mac in the harness's `open-with` check (through `app.opened`, the same handler); Finder's Open With is a hand step there (`by-hand-finder`).
+**A launch for an open opens only its window**, as Terminal.app does. macOS delivers the open
+(`RunEvent::Opened`) after setup, so on macOS the main window is decided 300 ms after setup
+(`lib.rs`, `launch_opens`): if an open came first, the launch was for it, and no main window (nor the session
+restore offer) opens; the Dock's reopen later opens it (`becomes_ordinary`). Checked on the Mac with a debug
+`Termpaper.app`: `open -a Termpaper.app script.command` opened the script's window alone, and a plain launch
+the main window.
+
+**Tests:** the URL handling is unit tested everywhere and runs on the Mac in the harness's `open-with` check
+(through `app.opened`, the same handler); Finder's Open With is a hand step there (`by-hand-finder`). The
+switch's handler lists are tested against Info.plist, and its restore rule everywhere.
 
 ## Linux
 

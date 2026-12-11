@@ -266,6 +266,8 @@ async fn create_session(
 ) -> Result<serde_json::Value, String> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let env = spawn::app::pane_variables(pane_id, window.label());
+    // Changed only on Windows, where a handed console is taken out of it.
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut pending = match spawn {
         Some(token) => {
             let pending = spawns
