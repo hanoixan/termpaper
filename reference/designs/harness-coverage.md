@@ -82,7 +82,7 @@ minimum width and height.
 
 ## Results
 
-Automatic steps only (`-AutoOnly` / `--auto-only`), at f34e07af (1ca939f2 for the first runs; the checks' own
+Automatic steps only (`-AutoOnly` / `--auto-only`), at 9928cfc0 (67e13e53 for the first runs; the checks' own
 fixes between are named). Stamps are UTC; a run's folder is `harness-results/<platform>/<check>/<stamp>`, in this
 worktree for Windows and WSL, in `~/termpaper-harness` on perfbox and the Mac.
 

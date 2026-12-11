@@ -44,7 +44,7 @@
 # its plasmashell (KDE). macOS: the harness is started with
 # open (LaunchServices), so it runs in the user's session; it starts Termpaper itself.
 #
-# The harness must be a build whose helpers start with no window (7bc0e37, its --features says
+# The harness must be a build whose helpers start with no window (568cb05, its --features says
 # no-window-helpers): an older one opened a visible terminal window on Windows for each git it ran. It is
 # asked first, before anything else of it runs, --no-build or not; an older build is refused.
 #
@@ -126,7 +126,7 @@ harness="$target/harness/release/termpaper-harness"
 # The harness's build has the no-window helpers: an older one does not know --features, or does not list it.
 [ -f "$harness" ] || { echo "missing: $harness (build with scripts/harness/build.sh)" >&2; exit 2; }
 if ! "$harness" --features 2> /dev/null < /dev/null | grep -qx no-window-helpers; then
-  echo "this harness was built without the no-window fix (7bc0e37): rebuild it from this checkout (run without --no-build)" >&2
+  echo "this harness was built without the no-window fix (568cb05): rebuild it from this checkout (run without --no-build)" >&2
   exit 1
 fi
 # The check's manual steps (id: title), with a --manual filter checked first: the harness's --list-manual,

@@ -47,7 +47,7 @@ and over undocumented macOS calls.
 
 - The Mac's zoom that fills the screen with the menu bar set to hide itself: there is no toolbar window
   there. It keeps today's behavior, or the "go up together" fallback (branch
-  `worktree-agent-a9b13ff2889e2d637`, commit 14c8b7df) if the user asks for it separately.
+  `worktree-agent-a9b13ff2889e2d637`, commit b9773545) if the user asks for it separately.
 - Restyling Termpaper's page menus anywhere else.
 - Undocumented macOS API (SkyLight, private AppKit selectors).
 

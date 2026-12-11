@@ -480,7 +480,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - The strip follows the title bar's height as before: 52 pt. Never tao's zoom.
 
 12. **The title bar's color on Windows (2026-11-08, hand check 2, then by the user).** After hand check 2 the
-    caption was given the theme's color (7bb74a2), then Mica, then Mica Alt, to make the bar change on
+    caption was given the theme's color (4349ede), then Mica, then Mica Alt, to make the bar change on
     focus as the user saw other windows do. The user then found it was Windows Terminal they had compared
     with, which draws its own; a normal Windows title bar does not change color on focus. Those changes
     are undone: DWM paints the caption and the extended frame as it does for any window (no caption color,
@@ -497,7 +497,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       `accept_first_mouse` stays (decision / options / why): kept / dropped with the overlay / decision 10
       was the user's for the panes and has nothing to do with the title bar's style. The shown window's
       title bar and lights are logged two seconds after it shows (`frame.rs` `mac`).
-    - Windows: the user first chose the standard title bar with the strip below (041c0df), then reversed it:
+    - Windows: the user first chose the standard title bar with the strip below (7d7028e), then reversed it:
       the tabs are in the title row again with DWM's own caption buttons (item 1, as built), with nothing
       done to change the color on focus (decision 12).
 14. **The look in each frame (2026-11-08, by the user).**
