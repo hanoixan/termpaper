@@ -162,7 +162,7 @@ A scoped message is written only if its scope is a live handshake scope. That is
 
 ### 2.8 Consent
 
-> Since changed: the boolean below became "Allow Page Content" (`allowPageContent`, `src/protocol/content-mode.ts`) with three modes: Always (the default, `y`), Ask First (`p`, the bar asks once per program run) and Ignore (`n`, a one-time notice instead of the bar). The saved `alwaysAllowContent` value is dropped.
+> Since changed: the boolean below became "Allow Page Content" (`allowPageContent`, `src/protocol/content-mode.ts`) with three modes: Always (`y`), Ask First (the default, `p`, the bar asks once per program run) and Ignore (`n`, a one-time notice instead of the bar). The saved `alwaysAllowContent` value is dropped.
 
 - **The setting.** "Always allow Termpaper content" (`alwaysAllowContent`), on by default, in Settings. While it is on, every pane is `y`.
 - **When it is off,** each pane starts at `p`. The first `sc` in the pane shows a bar across its top: "A program wants to show content here — Allow · Deny".

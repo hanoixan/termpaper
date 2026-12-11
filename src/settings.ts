@@ -135,7 +135,7 @@ export interface Settings {
   /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
   paneShowsTimeModified: boolean;
   /**
-   * Allow Page Content (RFC 6.7, protocol/content-mode.ts): Ask First, Always (the default) or Ignore. It
+   * Allow Page Content (RFC 6.7, protocol/content-mode.ts): Ask First (the default), Always or Ignore. It
    * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
    */
   allowPageContent: ContentMode;

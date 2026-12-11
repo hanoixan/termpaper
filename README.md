@@ -18,7 +18,7 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Split from a pane's edge**: hold the mouse near the inside of a pane's edge and a handle appears; pull it to open a new pane on that side, sized by the pull, in the same folder, running the shell you choose (see [the usage guide](docs/termpaper-usage.md#creating-splits))
 - **The launch window, window sets, presets and templates**: at start, a new window in any shell, a window set, or the last state (windows, tabs, splits, folders, pane history and each pane's last command, typed but not run); window sets save groups of windows by name, kept up to date as they change; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [the usage guide](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
-- **Consent**: Settings' *Allow Page Content* shows programs' content without asking (Always, the default), asks with **Allow** or **Deny** on a bar over the pane once each time a program runs (Ask First), or never shows it (Ignore, the pane saying so once a run); see the RFC's security considerations for what Always lets output do
+- **Consent**: Settings' *Allow Page Content* asks with **Allow** or **Deny** on a bar over the pane once each time a program runs (Ask First, the default), shows programs' content without asking (Always), or never shows it (Ignore, the pane saying so once a run); see the RFC's security considerations for what Always lets output do
 - **Cross-language conformance tests**: TypeScript, Python and C all check the shared vectors in `spec/vectors/`
 
 ## Quickstart
@@ -62,8 +62,8 @@ Open a pane in Termpaper and, from the repository's root, install the Python cli
 
 ```bash
 pip install -e clients/python
-python examples/banner.py --rainbow "Hello, world!"
 python examples/calc.py
+python examples/rogue.py
 ```
 
 The same examples in C (Windows with MinGW `gcc`; on Linux, macOS or WSL use `sh examples/c/build.sh`):
@@ -73,7 +73,7 @@ examples\c\build.bat
 examples\c\out\banner.exe --style shadow Termpaper
 ```
 
-`build.bat` builds every C example (the twelve, plus the line feed placement example `footer.c`) into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Always) content shows at once; under Ask First, click **Allow** on the bar over the pane. Outside Termpaper each example prints plain text instead.
+`build.bat` builds every C example (the twelve, plus the line feed placement example `footer.c`) into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Ask First) a bar over the pane asks when an example first sends content: click **Allow**. Set it to Always for `banner` and `viewer --mode text`, which print plain text while the bar waits ([examples/README.md](examples/README.md) says why). Outside Termpaper each example prints plain text instead.
 
 ## Documentation
 
@@ -114,7 +114,7 @@ In short:
 
 - Content frames use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
 - CSP restricts frames to inline scripts/styles and `data:` images/fonts; all network access is blocked
-- Content is shown only inside a scope, and only with consent: Settings' *Allow Page Content* (Always by default; Ask First asks once each time a program runs; Ignore shows none)
+- Content is shown only inside a scope, and only with consent: Settings' *Allow Page Content* (Ask First, the default, asks once each time a program runs; Always shows it without asking; Ignore shows none)
 - Content takes the keyboard only when you click it (or move to it with Alt+Up), never when it loads, so a page cannot pose as a prompt and catch what you were typing
 - The terminal writes to a program's stdin only to reply, or to a live handshake scope, so stray output can't make it type into the shell
 - The freeze-to-snapshot mechanism ensures terminated processes cannot continue running JS in the background

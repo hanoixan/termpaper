@@ -8,7 +8,7 @@
     {
       "id": "start",
       "title": "A window at its shell's prompt, with Python for the probe",
-      "text": "In a fresh profile, Allow Page Content is Always, the default; the default shell starts from the launch window.",
+      "text": "In a fresh profile, Allow Page Content is Ask First, the default; the default shell starts from the launch window.",
       "kind": "auto",
       "run": [
         {
@@ -19,7 +19,7 @@
         },
         {
           "method": "settings.get",
-          "expect": "\"allowPageContent\":\"always\""
+          "expect": "\"allowPageContent\":\"ask\""
         },
         {
           "method": "harness.wait",
@@ -74,9 +74,16 @@
     {
       "id": "always",
       "title": "Always: a program's content shows without asking",
-      "text": "The probe sends a content item, then a second and a canvas page: both content items show, and no bar asks.",
+      "text": "Allow Page Content set to Always. The probe sends a content item, then a second and a canvas page: both content items show, and no bar asks.",
       "kind": "auto",
       "run": [
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "allowPageContent",
+            "value": "always"
+          }
+        },
         {
           "method": "pane.run",
           "params": {

@@ -145,12 +145,12 @@ describe('consent carried to another window with its pane (a tab torn off)', () 
 });
 
 describe('Allow Page Content (content-mode.ts)', () => {
-  it("defaults to Always for everyone; a saved choice is kept; the old checkbox's key is dropped", () => {
-    expect(parseSettings('{}').allowPageContent).toBe('always');
+  it("defaults to Ask First for everyone; a saved choice is kept; the old checkbox's key is dropped", () => {
+    expect(parseSettings('{}').allowPageContent).toBe('ask');
     for (const mode of ['ask', 'always', 'ignore'] as const) expect(parseSettings(`{"allowPageContent":"${mode}"}`).allowPageContent).toBe(mode);
-    expect(parseSettings('{"allowPageContent":"sometimes"}').allowPageContent).toBe('always');
+    expect(parseSettings('{"allowPageContent":"sometimes"}').allowPageContent).toBe('ask');
     const old = parseSettings('{"alwaysAllowContent":false}');
-    expect(old.allowPageContent).toBe('always');
+    expect(old.allowPageContent).toBe('ask');
     expect('alwaysAllowContent' in old).toBe(false);
   });
 
@@ -158,7 +158,7 @@ describe('Allow Page Content (content-mode.ts)', () => {
     expect(consentOf('ask')).toBe('p');
     expect(consentOf('always')).toBe('y');
     expect(consentOf('ignore')).toBe('n');
-    expect(contentModeOf(undefined)).toBe('always');
+    expect(contentModeOf(undefined)).toBe('ask');
     expect(CONTENT_MODES.map((m) => m.label)).toEqual(['Ask First', 'Always', 'Ignore']);
     expect(CONTENT_MODES.every((m) => m.note.length > 10)).toBe(true);
   });

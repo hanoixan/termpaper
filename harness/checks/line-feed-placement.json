@@ -26,7 +26,7 @@
     {
       "id": "start",
       "title": "A window at its shell's prompt, with Python for the probe",
-      "text": "In a fresh profile, Allow Page Content is Always, the default; the default shell starts from the launch window.",
+      "text": "In a fresh profile, Allow Page Content set to Always, so no bar asks; the default shell starts from the launch window.",
       "kind": "auto",
       "run": [
         {
@@ -36,8 +36,11 @@
           }
         },
         {
-          "method": "settings.get",
-          "expect": "\"allowPageContent\":\"always\""
+          "method": "settings.set",
+          "params": {
+            "key": "allowPageContent",
+            "value": "always"
+          }
         },
         {
           "method": "harness.wait",
