@@ -1398,7 +1398,7 @@ fn soak_stop(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 /// What this build of the harness has, for `--features` and the summary. `no-window-helpers`: every
-/// helper it starts on Windows has no console window (spawn.rs, f9e5b23); the start scripts refuse a build
+/// helper it starts on Windows has no console window (spawn.rs, 7bc0e37); the start scripts refuse a build
 /// without it, as an older one opened a visible terminal window for each git it ran.
 pub const FEATURES: &[&str] = &[
     "no-window-helpers",

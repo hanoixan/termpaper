@@ -32,7 +32,7 @@
 # -Target is where Termpaper's dev-harness build goes and runs from: a folder of src-tauri\target
 # (build.ps1's -Target), for a run beside a dev-harness Termpaper already running from the usual one.
 #
-# The harness must be a build whose helpers start with no window (f9e5b23, its --features says
+# The harness must be a build whose helpers start with no window (7bc0e37, its --features says
 # no-window-helpers): an older one opened a visible terminal window for each git it ran. It is asked first,
 # hidden, before anything else of it runs, -NoBuild or not; an older build is refused.
 #
@@ -80,7 +80,7 @@ function Assert-Harness {
     $ok = ($p.ExitCode -eq 0) -and ($features -contains 'no-window-helpers')
   } finally { Remove-Item -LiteralPath $out, $err -ErrorAction SilentlyContinue }
   if (-not $ok) {
-    [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): rebuild it from this checkout (run without -NoBuild)')
+    [Console]::Error.WriteLine('this harness was built without the no-window fix (7bc0e37): rebuild it from this checkout (run without -NoBuild)')
     exit 1
   }
   $script:harnessChecked = $true

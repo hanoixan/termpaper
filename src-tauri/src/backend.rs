@@ -191,7 +191,7 @@ pub fn prepare() -> Vec<String> {
             libc::mallopt(libc::M_ARENA_MAX, 2);
         }
     }
-    // (Not GStreamer's GL sink turned off under WSLg, as 2bd2b37 did: without it WebKit's video sink
+    // (Not GStreamer's GL sink turned off under WSLg, as a7ca15e did: without it WebKit's video sink
     // waits on the main thread for each frame while the main thread waits on the pipeline's lock, and a
     // window's page hung for good, three times in the soaks of 2026-11-13; hang-stacks.txt of 02:54Z.)
     set

@@ -181,7 +181,7 @@ describe('updates', () => {
     const conf = read('src-tauri/tauri.conf.json');
     expect(conf.mainBinaryName).toBe('termpaper');
     const updater = conf.plugins.updater;
-    expect(updater.endpoints).toEqual(['https://github.com/hanoixan/Termpaper/releases/latest/download/latest.json']);
+    expect(updater.endpoints).toEqual(['https://github.com/hanoixan/termpaper/releases/latest/download/latest.json']);
     expect(atob(updater.pubkey)).toMatch(/^untrusted comment: minisign public key/);
     // The signature names the version it was signed for: an old, validly signed release cannot pass for a later one.
     expect(updater.requireSignedVersion).toBe(true);

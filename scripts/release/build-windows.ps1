@@ -37,7 +37,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path (Split-Path $PSScriptRoot)
-$repo = 'hanoixan/Termpaper'
+$repo = 'hanoixan/termpaper'
 Push-Location $root
 $keyBefore = $env:TAURI_SIGNING_PRIVATE_KEY
 $passwordBefore = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD

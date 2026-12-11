@@ -17,7 +17,7 @@ Every one keeps your settings and window sets through an upgrade and an uninstal
 
 ### Install
 
-Download `Termpaper_<version>_x64-setup.exe` from the [latest release](https://github.com/hanoixan/Termpaper/releases/latest) and run it. It installs for you alone, with no administrator rights, in `%LOCALAPPDATA%\Termpaper`, with a Start menu shortcut (and a desktop shortcut if you tick it on the last page). Termpaper needs Microsoft's WebView2 runtime, which Windows 10 and 11 have; the installer fetches it if it is missing.
+Download `Termpaper_<version>_x64-setup.exe` from the [latest release](https://github.com/hanoixan/termpaper/releases/latest) and run it. It installs for you alone, with no administrator rights, in `%LOCALAPPDATA%\Termpaper`, with a Start menu shortcut (and a desktop shortcut if you tick it on the last page). Termpaper needs Microsoft's WebView2 runtime, which Windows 10 and 11 have; the installer fetches it if it is missing.
 
 From a script, the same installer runs without a window:
 

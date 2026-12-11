@@ -9,7 +9,7 @@
     <p>As a Flatpak, its panes run your shells on the host, outside the sandbox.</p>
   </description>
   <launchable type="desktop-id">@ID@.desktop</launchable>
-  <url type="homepage">https://github.com/hanoixan/Termpaper</url>
+  <url type="homepage">https://github.com/hanoixan/termpaper</url>
   <developer id="com.termpaper">
     <name>Termpaper</name>
   </developer>

@@ -14,8 +14,8 @@ describe('scripts/release/latest-json.mjs, the updater\'s latest.json', () => {
       pub_date: '2026-11-19T00:00:00Z',
       platforms: { 'windows-x86_64': { signature: 'sig', url: 'u' } },
     });
-    expect(releaseUrl('hanoixan/Termpaper', '0.2.0', 'Termpaper_0.2.0_x64-setup.exe'))
-      .toBe('https://github.com/hanoixan/Termpaper/releases/download/v0.2.0/Termpaper_0.2.0_x64-setup.exe');
+    expect(releaseUrl('hanoixan/termpaper', '0.2.0', 'Termpaper_0.2.0_x64-setup.exe'))
+      .toBe('https://github.com/hanoixan/termpaper/releases/download/v0.2.0/Termpaper_0.2.0_x64-setup.exe');
     expect(releaseUrl('o/r', '1.0.0', 'Termpaper Install Test_1.0.0_x64-setup.exe')).toBe('https://github.com/o/r/releases/download/v1.0.0/Termpaper.Install.Test_1.0.0_x64-setup.exe');
   });
 

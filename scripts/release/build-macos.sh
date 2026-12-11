@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
 done
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-repo='hanoixan/Termpaper'
+repo='hanoixan/termpaper'
 cd "$root"
 # Over ssh there is no login shell: rustup's and Homebrew's PATH.
 if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi

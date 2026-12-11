@@ -120,7 +120,7 @@ switch ($Action) {
     # The harness built there has the no-window helpers (its --features; run.sh asks again), else refused.
     $features = (& $sshExe @sshOptions $remote "$dir/target-harness/harness/release/termpaper-harness --features 2>/dev/null </dev/null | grep -qx no-window-helpers && echo ok || echo old" | Out-String).Trim()
     if ($features -ne 'ok') {
-      [Console]::Error.WriteLine('this harness was built without the no-window fix (f9e5b23): push this checkout and rebuild it there (-Action push, then -Action build)')
+      [Console]::Error.WriteLine('this harness was built without the no-window fix (7bc0e37): push this checkout and rebuild it there (-Action push, then -Action build)')
       exit 1
     }
     if ($Soak) {

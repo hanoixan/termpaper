@@ -45,7 +45,7 @@ every document.
 A `pagehide` handler that loses the page's WebGL contexts (`getExtension('WEBGL_lose_context').loseContext()`)
 or empties its canvases (`canvas.width = canvas.height = 0`), run as the iframe is removed, keeps the iframe's
 document for good. Shown with Termpaper's own line feed frame for its cube (a WebGL canvas drawn each animation
-frame) built by `scripts/repro/iframe-churn-tp.ts`, its runtime as of commit 85e0436:
+frame) built by `scripts/repro/iframe-churn-tp.ts`, its runtime as of commit 4422845:
 
 | frame (`?tp=...&norender=1`) | HTMLDocument kept (about 60 frames) |
 |---|---|
