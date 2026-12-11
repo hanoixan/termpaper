@@ -67,6 +67,10 @@ coverage/
 /DONE.md
 /.do-next-run.md
 
+# Local working notes: plans and reports kept on this machine only
+/docs/superpowers/
+/tmp-reports/
+
 # C client test build
 clients/c/tests/vectors.inc
 clients/c/tests/out/
