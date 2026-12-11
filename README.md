@@ -190,10 +190,12 @@ termpaper/
 
 Termpaper is licensed under either of
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+- Apache License, Version 2.0 ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSES/MIT.txt](LICENSES/MIT.txt) or <https://opensource.org/licenses/MIT>)
 
 at your option. The protocol specification is licensed separately, under CC BY 4.0. Vendored and bundled third-party code keeps its own license: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The repository follows the [REUSE](https://reuse.software/) specification: the license texts are in `LICENSES/`, and [REUSE.toml](REUSE.toml) says which license and copyright cover which files, third-party ones included.
 
 ### Contribution
 

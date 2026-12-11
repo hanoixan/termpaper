@@ -1,0 +1,81 @@
+version = 1
+SPDX-PackageName = "Termpaper"
+SPDX-PackageDownloadLocation = "https://github.com/hanoixan/termpaper"
+
+# Termpaper's own files. Later annotations override this one for the paths they match.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 Sean Dunn"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# xterm.js, vendored with Termpaper's patches (vendor/xterm/PATCHES.md).
+[[annotations]]
+path = "vendor/xterm/**"
+SPDX-FileCopyrightText = [
+  "2017-2019 The xterm.js authors",
+  "2014-2016 SourceLair Private Company",
+  "2012-2013 Christopher Jeffrey",
+  "2026 Sean Dunn",
+]
+SPDX-License-Identifier = "MIT"
+
+# tao, vendored with Termpaper's patches (vendor/tao/PATCHES.md).
+[[annotations]]
+path = "vendor/tao/**"
+SPDX-FileCopyrightText = [
+  "2014-2021 The winit contributors",
+  "2021-2023 Tauri Programme within The Commons Conservancy",
+  "2026 Sean Dunn",
+]
+SPDX-License-Identifier = "Apache-2.0"
+
+# wry, vendored with Termpaper's patches (vendor/wry/PATCHES.md).
+[[annotations]]
+path = "vendor/wry/**"
+SPDX-FileCopyrightText = [
+  "2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy",
+  "2026 Sean Dunn",
+]
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+# ConPTY (conpty.dll, OpenConsole.exe), shipped unmodified.
+[[annotations]]
+path = "src-tauri/conpty/**"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "MIT"
+
+# Windows Terminal's handoff interface, and the code MIDL generates from it.
+[[annotations]]
+path = [
+  "src-tauri/handoff/ITerminalHandoff.idl",
+  "src-tauri/handoff/ITerminalHandoff.h",
+  "src-tauri/handoff/ITerminalHandoff_i.c",
+  "src-tauri/handoff/ITerminalHandoff_p.c",
+  "src-tauri/handoff/dlldata.c",
+]
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "MIT"
+
+# Noto Sans Symbols 2, cut to the symbol blocks Termpaper shows.
+[[annotations]]
+path = "src/fonts/termpaper-symbols.woff"
+SPDX-FileCopyrightText = ["2010, 2012-2020 Google Inc.", "2015-2020 Google LLC"]
+SPDX-License-Identifier = "OFL-1.1"
+
+# The Flatpak's AppStream metadata, which declares its own license (metadata_license) as AppStream asks.
+[[annotations]]
+path = "src-tauri/linux/flatpak/app.metainfo.xml"
+SPDX-FileCopyrightText = "2026 Sean Dunn"
+SPDX-License-Identifier = "CC0-1.0"
+
+# Termpaper's own files whose text quotes other copyright notices (the notices file, and test strings
+# that look like a shell's banner): the quoted lines are not claims about these files.
+[[annotations]]
+path = [
+  "THIRD_PARTY_NOTICES.md",
+  "harness/src-tauri/src/clipboard.rs",
+  "harness/src-tauri/src/soak/engine.rs",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Sean Dunn"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
