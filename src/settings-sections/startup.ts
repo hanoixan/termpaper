@@ -1,13 +1,18 @@
-/** Settings' Startup section: the default shell, the user's shells file, the launch window, and window audio at start. */
+/**
+ * Settings' Startup section: the default shell, the user's shells file, the launch window, window audio at
+ * start, and Termpaper as the system's default terminal.
+ */
 import type { SectionContext, SectionLoader } from '../settings-rows';
 import { defaultShellOf, listShells, onShellsChanged, shellIcon, shellIconUrl, shellsByName, shellsFileStatus, type ShellInfo } from '../shell-picker';
 import { warnWith } from '../log';
+import { addDefaultTerminal } from './default-terminal';
 
 export function buildStartupSection(ctx: SectionContext): SectionLoader {
   const { rows } = ctx;
   const startup = rows.addGroup('startup', 'Startup');
   const loadShell = addShellSelect(ctx, startup);
   const loadShellsFile = addShellsFile(ctx, startup);
+  addDefaultTerminal(startup);
   rows.addCheckbox(startup, 'showLaunchWindow', 'Show launch window at start');
   rows.addCheckbox(startup, 'windowAudioStartsMuted', 'Mute at window start');
   return (settings) => {

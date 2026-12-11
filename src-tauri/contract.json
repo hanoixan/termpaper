@@ -96,6 +96,8 @@
       "window_set_strip_height",
       "window_resize_from_top",
       "window_set_inner_size",
+      "default_terminal_state",
+      "set_default_terminal",
       "create_session",
       "start_session_output",
       "ack_pty_output",

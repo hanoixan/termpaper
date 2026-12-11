@@ -44,7 +44,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
     ['windowChromeColor', 'Window chrome color'], ['hideBarWhenMaximized', 'Hide menu bar when maximized'],
   ]],
-  ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
+  ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['defaultTerminal', 'Default terminal'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
   ['Advanced', [['detailedLog', 'Detailed log (for bug reports)']]],
   ['Updates', [['checkForUpdates', 'Check for updates at start']]],
 ];

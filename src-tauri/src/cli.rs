@@ -50,6 +50,17 @@ pub struct Args {
     /// A title for the window (x-terminal-emulator's -T): accepted, not used yet
     #[arg(short = 'T', long, value_name = "TITLE", hide = true)]
     pub title: Option<String>,
+    /// Make Termpaper the system's default terminal (on), stop it being so (off, putting back the one
+    /// before), or say whether it is (status). Windows; needs Windows Terminal installed
+    #[arg(long = "default-terminal", value_name = "on|off|status")]
+    pub default_terminal: Option<String>,
+}
+
+/// How COM starts a local server (Windows): Termpaper for the default terminal's handoff
+/// (win_handoff_server.rs), which opens only the windows handed to it.
+fn is_embedding(arg: &OsString) -> bool {
+    let a = arg.to_string_lossy();
+    a.eq_ignore_ascii_case("-Embedding") || a.eq_ignore_ascii_case("/Embedding")
 }
 
 /// The flags after which the rest of the line is the command, word for word.
@@ -83,6 +94,23 @@ impl Args {
         T: Into<OsString>,
     {
         let line: Vec<OsString> = line.into_iter().map(Into::into).collect();
+        // COM's -Embedding (before any command marker): a start that opens no window of its own.
+        let marker = line
+            .iter()
+            .skip(1)
+            .position(|a| COMMAND_MARKERS.iter().any(|m| a == m))
+            .map_or(line.len(), |i| i + 1);
+        if line[1.min(line.len())..marker].iter().any(is_embedding) {
+            let rest: Vec<OsString> = line
+                .iter()
+                .enumerate()
+                .filter(|(i, a)| *i == 0 || *i >= marker || !is_embedding(a))
+                .map(|(_, a)| a.clone())
+                .collect();
+            let mut args = Args::parse_line(rest)?;
+            args.spawn_server = true;
+            return Ok(args);
+        }
         let at = line
             .iter()
             .skip(1)
@@ -265,6 +293,27 @@ mod tests {
             Ok(None),
             "the command's own --silent"
         );
+    }
+
+    #[test]
+    fn com_s_embedding_start_opens_no_window_of_its_own() {
+        for word in ["-Embedding", "/Embedding", "-embedding"] {
+            let args = Args::parse_line(["termpaper", word]).unwrap();
+            assert!(args.spawn_server, "{word}");
+            assert_eq!(args.spawn(), None);
+        }
+        // A command's own -Embedding is the command's.
+        let args = Args::parse_line(["termpaper", "-e", "app", "-Embedding"]).unwrap();
+        assert!(!args.spawn_server);
+        assert_eq!(args.exec, Some(vec!["app".into(), "-Embedding".into()]));
+        let args = Args::parse_line(["termpaper"]).unwrap();
+        assert!(!args.spawn_server);
+    }
+
+    #[test]
+    fn default_terminal_takes_its_word() {
+        let args = Args::parse_line(["termpaper", "--default-terminal", "off"]).unwrap();
+        assert_eq!(args.default_terminal.as_deref(), Some("off"));
     }
 
     #[test]

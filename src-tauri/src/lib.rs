@@ -129,9 +129,15 @@ mod updates;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
-// The values for Windows' default terminal handoff, not written until Termpaper answers it.
-#[allow(dead_code)]
+// Termpaper as the system's default terminal (Settings, --default-terminal).
+mod default_terminal;
+#[cfg(windows)]
+mod win_default_terminal;
+// The values for Windows' default terminal handoff (pure; tested everywhere).
+#[cfg_attr(not(windows), allow(dead_code))]
 mod win_handoff;
+#[cfg(windows)]
+mod win_handoff_server;
 mod window_commands;
 mod window_sets;
 pub(crate) use window_commands::apply_rounded_corners;
@@ -257,7 +263,7 @@ async fn create_session(
 ) -> Result<serde_json::Value, String> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let env = spawn::app::pane_variables(pane_id, window.label());
-    let pending = match spawn {
+    let mut pending = match spawn {
         Some(token) => {
             let pending = spawns
                 .take(&token, window.label())
@@ -274,9 +280,17 @@ async fn create_session(
     };
     let request = pending.as_ref().map(|p| p.request.clone());
     let notice = request.as_ref().and_then(|r| r.note.clone());
+    // A console Windows handed over (default terminal): the pane is it.
+    #[cfg(windows)]
+    let handed = pending.as_mut().and_then(|p| p.handed.take());
 
     let app_handle = window.app_handle().clone();
-    let spawned = tauri::async_runtime::spawn_blocking(move || match request {
+    let spawned = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        if let Some(handed) = handed {
+            return Ok((handed.session, handed.reader));
+        }
+        match request {
         Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
         None => {
             // A shell named (a reference from list_shells, or a path): its shells file's launch. None: the
@@ -326,6 +340,7 @@ async fn create_session(
                 e.to_string()
             })
         }
+        }
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -369,6 +384,24 @@ async fn create_session(
         "session_id": session_id,
         "notice": notice,
     }))
+}
+
+/// Settings' Default terminal switch: whether Termpaper is the system's default terminal, and
+/// whether it can be here (default_terminal.rs).
+#[tauri::command]
+fn default_terminal_state() -> default_terminal::State {
+    default_terminal::state()
+}
+
+/// Settings' Default terminal switch turned on or off: the state after, or why it could not be.
+#[tauri::command]
+async fn set_default_terminal(
+    app_handle: tauri::AppHandle,
+    on: bool,
+) -> Result<default_terminal::State, String> {
+    tauri::async_runtime::spawn_blocking(move || default_terminal::set(on, Some(&app_handle)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Where the pane's terminal has its cursor as its output starts (row and column from 1): ConPTY asks,
@@ -1272,6 +1305,8 @@ fn app_commands() -> (
         window_commands::window_set_strip_height,
         window_commands::window_resize_from_top,
         window_commands::window_set_inner_size,
+        default_terminal_state,
+        set_default_terminal,
         create_session,
         start_session_output,
         ack_pty_output,
@@ -1479,7 +1514,11 @@ pub fn run() {
         // So is a terminal's (`termpaper --nope`, Linux and macOS): a launcher's is not.
         Err(e)
             if std::env::args_os()
-                .any(|a| ["-w", "-W", "-e", "--", "--silent"].iter().any(|m| a == *m))
+                .any(|a| {
+                    ["-w", "-W", "-e", "--", "--silent", "--default-terminal"]
+                        .iter()
+                        .any(|m| a == *m)
+                })
                 || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
         {
             // --help and --version are output, not errors: stdout, where a pipe takes them.
@@ -1502,6 +1541,10 @@ pub fn run() {
             spawn::client::say(&format!("termpaper: {usage}"));
             std::process::exit(2);
         }
+    }
+    // termpaper --default-terminal on|off|status: the switch alone, no window (default_terminal.rs).
+    if let Some(word) = &launch_args.default_terminal {
+        std::process::exit(default_terminal::cli(word));
     }
     // termpaper -w / -W (and -e / --, as -W): the caller's side, which opens no window of its own.
     if let Some(spawn) = launch_args.spawn() {
@@ -1871,6 +1914,10 @@ pub fn run() {
                 None => None,
             };
             spawn::app::listen(app.handle(), claimed);
+            // The default terminal's handoff, served by the copy of Termpaper it names (Windows).
+            if app.state::<LaunchArgs>().0.self_test.is_none() {
+                default_terminal::at_start(app.handle());
+            }
             // Started by -w/-W with no Termpaper running: only the window asked for opens, and with
             // none open after a while (the request went wrong), the app goes.
             if app.state::<LaunchArgs>().0.spawn_server {

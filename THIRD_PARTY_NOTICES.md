@@ -32,6 +32,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Windows Terminal's handoff interfaces (src-tauri/handoff/)
+
+`ITerminalHandoff.idl` from Windows Terminal (https://github.com/microsoft/terminal), and the proxy/stub
+code MIDL generates from it, linked into `termpaper-handoff.dll`. MIT License, Copyright (c) Microsoft
+Corporation; the license is the same as ConPTY's above.
+
 ## xterm.js
 
 Vendored with patches in `vendor/xterm`; license in `vendor/xterm/LICENSE` (the WebGL addon's in `vendor/xterm/addon-webgl/LICENSE`).

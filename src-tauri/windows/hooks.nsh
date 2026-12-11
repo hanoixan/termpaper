@@ -113,9 +113,16 @@
 ; An uninstall starts nothing again: what its close left for a start again goes (a later silent install
 ; would otherwise start the app it finds there). An upgrade's uninstall loses nothing by it: the installer's
 ; finish page starts the app then.
+;
+; An uninstall that is not an upgrade's (/UPDATE) also stops Termpaper being the default terminal, putting
+; back the one before (default_terminal.rs): Windows would otherwise hand console programs to a program
+; that is gone.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} ${FileExists} "${TERMPAPER_HELPER}"
     ExecWait '"${TERMPAPER_HELPER}" --installer forget "$INSTDIR\."'
+    ${If} $UpdateMode <> 1
+      ExecWait '"${TERMPAPER_HELPER}" --default-terminal off'
+    ${EndIf}
   ${EndIf}
 !macroend
 

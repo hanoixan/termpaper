@@ -147,6 +147,9 @@ pub struct Pending {
     pub exit: ExitNotice,
     pub phase: SharedPhase,
     window: String,
+    /// A console Windows handed to Termpaper (win_handoff_server.rs): the pane is it, nothing is started.
+    #[cfg(windows)]
+    pub handed: Option<crate::win_handoff_server::Handed>,
 }
 
 /// The requests waiting for their windows, by token.
@@ -294,6 +297,51 @@ pub fn open_command(
     spawner.spawn(request, ExitNotice::new(|_| {})).map(|_| ())
 }
 
+/// A window for a console Windows handed to Termpaper as the default terminal (win_handoff_server.rs):
+/// its pane is that console, titled as the program is, in a new window placed as `-W`'s.
+#[cfg(windows)]
+pub fn open_handed(
+    app: &tauri::AppHandle,
+    handed: crate::win_handoff_server::Handed,
+) -> Result<(), String> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let label = format!("termpaper-spawn-{}", &id[..12]);
+    let title = handed.title.clone();
+    let request = Request {
+        cwd: String::new(),
+        env: Vec::new(),
+        shell: None,
+        command: vec![title.clone()],
+        window: None,
+        wait: false,
+        note: None,
+    };
+    let spawner = AppSpawner { app: app.clone() };
+    let place = spawner.place(&request);
+    let spawns = app.state::<Spawns>();
+    spawns.insert(
+        id.clone(),
+        Pending {
+            request,
+            exit: ExitNotice::new(|_| {}),
+            phase: Arc::new(Mutex::new(Phase::Waiting)),
+            window: label.clone(),
+            handed: Some(handed),
+        },
+    );
+    let url = format!(
+        "index.html?{}",
+        query(&[("spawn", &id), ("shell", &title), ("shellName", &title)])
+    );
+    // Focused, as the user just started the program; never in a dev harness or self-test run.
+    let focus = crate::window_takes_focus(&app.state::<crate::LaunchArgs>().0);
+    if let Err(e) = crate::open_window(app, &label, url, place, focus) {
+        spawns.forget_window(&label);
+        return Err(format!("no window: {e}"));
+    }
+    Ok(())
+}
+
 /// The caller's Ctrl+C (`OnInterrupt` by its phase), or its going away before the pane ran.
 fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &SharedPhase, gone: bool) {
     let action = {
@@ -385,6 +433,8 @@ impl Spawner for AppSpawner {
                 exit,
                 phase: phase.clone(),
                 window: label.clone(),
+                #[cfg(windows)]
+                handed: None,
             },
         );
         let url = format!(
@@ -692,6 +742,8 @@ mod tests {
             exit: ExitNotice::new(|_| {}),
             phase: Arc::new(Mutex::new(Phase::Waiting)),
             window: window.into(),
+            #[cfg(windows)]
+            handed: None,
         }
     }
 

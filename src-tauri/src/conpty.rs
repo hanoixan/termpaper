@@ -231,7 +231,8 @@ fn owned(handle: Handle) -> Option<OwnedHandle> {
         .then(|| unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
 }
 
-fn pipe() -> IoResult<(OwnedHandle, OwnedHandle)> {
+/// An anonymous pipe: (read end, write end). Also the default-terminal handoff's (win_handoff_server.rs).
+pub(crate) fn pipe() -> IoResult<(OwnedHandle, OwnedHandle)> {
     let (mut read, mut write): (Handle, Handle) = (0, 0);
     // SAFETY: both out-pointers are to locals; null security attributes are allowed.
     if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), 0) } == 0 {

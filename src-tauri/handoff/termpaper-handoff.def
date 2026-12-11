@@ -1,0 +1,4 @@
+LIBRARY termpaper-handoff
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

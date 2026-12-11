@@ -4521,6 +4521,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "cairo-rs",
+ "cc",
  "clap",
  "ctrlc",
  "fontdb",
@@ -4551,6 +4552,7 @@ dependencies = [
  "webview2-com",
  "which",
  "windows",
+ "windows-core",
  "wry",
  "x11-dl",
 ]

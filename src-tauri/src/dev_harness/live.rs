@@ -443,6 +443,16 @@ impl Handler for Answers {
             "window.move" => move_window(app, &params),
             "window.near" => window_near(app, &params),
             "app.which" => which(&params),
+            // The default terminal switch (default_terminal.rs): its state, or with `on` turned so.
+            "app.defaultTerminal" => match params["on"].as_bool() {
+                Some(on) => crate::default_terminal::set(on, Some(app))
+                    .map(|s| json!(s))
+                    .map_err(RpcError::failed),
+                None => Ok(json!(crate::default_terminal::state())),
+            },
+            // A console program started as Explorer starts one, in a console of its own (Windows):
+            // with Termpaper the default terminal, Windows hands it to Termpaper.
+            "app.startConsole" => start_console(&params),
             // Keys and the mouse through the system's input path to the web view, no focus taken
             // (os_input.rs).
             "os.key" => os_key(app, &params),
@@ -1624,6 +1634,55 @@ fn windows_under(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcErr
 }
 
 /// Where `program` is: a path that exists, or a name found on PATH; an error saying it is not here.
+/// `command` (a command line) started in a new console, as a program started from Explorer or Run
+/// is; its process id. Windows only.
+fn start_console(params: &Value) -> Result<Value, RpcError> {
+    let line = params["command"]
+        .as_str()
+        .ok_or("command is not a string")?;
+    // CreateProcessW itself, as Explorer starts a program: Rust's Command would hand on this process's
+    // standard handles (STARTF_USESTDHANDLES), and the program would write to them, not to its console.
+    #[cfg(windows)]
+    {
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            CreateProcessW, CREATE_NEW_CONSOLE, PROCESS_INFORMATION, STARTUPINFOW,
+        };
+        let mut command: Vec<u16> = line.encode_utf16().chain(std::iter::once(0)).collect();
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: `command` is a writable, NUL-ended buffer, as CreateProcessW asks; `startup` and `info`
+        // outlive the call; the handles it gives are closed below.
+        unsafe {
+            CreateProcessW(
+                None,
+                Some(PWSTR(command.as_mut_ptr())),
+                None,
+                None,
+                false,
+                CREATE_NEW_CONSOLE,
+                None,
+                None,
+                &startup,
+                &mut info,
+            )
+            .map_err(|e| RpcError::failed(format!("{line}: {e}")))?;
+            let _ = CloseHandle(info.hThread);
+            let _ = CloseHandle(info.hProcess);
+        }
+        Ok(json!({ "pid": info.dwProcessId }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = line;
+        Err(RpcError::failed("app.startConsole is for Windows"))
+    }
+}
+
 fn which(params: &Value) -> Result<Value, RpcError> {
     let program = params["program"]
         .as_str()

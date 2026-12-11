@@ -32,7 +32,7 @@ Everything after the first `-w`, `-W`, `-e` or `--` is the command, word for wor
 
 ## Windows
 
-**What it would take to be the "Default terminal application".** The setting is in Settings > Privacy &
+**How Windows picks the "Default terminal application".** The setting is in Settings > Privacy &
 security > For developers > Terminal. When a console program starts with no console, the inbox conhost
 reads `HKCU\Console\%%Startup`:
 
@@ -55,42 +55,48 @@ A test checks that the bundled `OpenConsole.exe` (from the ConPTY NuGet package)
 Release console class `{2EACA947-...}` and calls `ITerminalHandoff3`. That OpenConsole can therefore be the
 delegated console host as it is, without a fork.
 
-**Nothing writes these values yet.** Written now, they would hand every console program started from
-Explorer, Run or a shortcut to a class that nothing serves. Delegation would fail and conhost would fall
-back to its own window, at best. What is left, in order:
+**How Termpaper does it.** Off unless the user turns it on, from Settings > Startup > Default terminal or
+`termpaper --default-terminal on|off|status` (`default_terminal.rs`, one switch for every platform). No
+feature flag: the switch is the opt-in.
 
-1. **A COM local server in termpaper.exe.** On start (and when COM starts it with `-Embedding`), call
-   `CoRegisterClassObject(TERMPAPER_HANDOFF, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE)` with a class factory
-   whose object implements `ITerminalHandoff3`. This needs the windows crate's `implement` feature, and an
-   `#[interface]` declaration of `ITerminalHandoff3` and `TERMINAL_STARTUP_INFO` from Windows Terminal's
-   `src/host/proxy/ITerminalHandoff.idl`.
-2. **A pane backed by the handed-off pipes instead of a spawned ConPTY.** Implement portable-pty's
-   `MasterPty` over the pipes: reads, writes, and resize as a `PTY_SIGNAL_RESIZE_WINDOW` message on the
-   signal pipe. Implement `Child` over the client process handle. The window then opens through
-   `spawn::app`, as `-W` does, with a new kind of pending request that carries the pty in place of a command.
-3. **Marshaling.** `ITerminalHandoff3` and `IConsoleHandoff` carry `system_handle` parameters, so they need
-   the MIDL proxy/stub (`OpenConsoleProxy.dll`). The ConPTY NuGet package does not ship it. On this machine
-   neither IID is in the classic registry (`HKCR\Interface`); Windows Terminal (1.25, installed) registers
-   its proxy only in its MSIX manifest. To check: whether COM finds that packaged proxy for an unpackaged
-   server. If it does not, Termpaper must ship `OpenConsoleProxy.dll` (MIT, built from microsoft/terminal)
-   and register it per user (`HKCU\Software\Classes\Interface\{IID}\ProxyStubClsid32` and its
-   `InprocServer32`).
-4. **The console class.** The bundled OpenConsole serves Windows Terminal's own class `{2EACA947-...}`. If
-   Windows Terminal is installed, the delegation uses Windows Terminal's packaged OpenConsole, which then
-   hands off to Termpaper. That works, but only alongside Windows Terminal. If it is not installed,
-   Termpaper registers `{2EACA947-...}\LocalServer32` per user to its own `OpenConsole.exe -Embedding`.
-   Two terminals then claim one class, and the last to register wins. The clean fix is an OpenConsole built
-   with a class of Termpaper's own, which needs a build of microsoft/terminal (a fork, or a build flag).
-5. **Settings' list.** Settings' Terminal dropdown lists only packaged apps that declare the
-   console/terminal handoff extensions in an MSIX manifest. Without MSIX, Termpaper is chosen by writing
-   `%%Startup` itself, through a Settings item or `termpaper --default-terminal on|off`. Settings then shows
-   an unnamed entry.
-6. **Tests.** Testing the handoff means switching the user's default terminal, so it belongs in an opt-in
-   harness step. Every console program started during the step opens in Termpaper.
-
-The pieces that truly need more than this repository: the proxy/stub DLL, if the packaged one is not reachable
-(build it from microsoft/terminal), a console class of Termpaper's own (an OpenConsole build), and the
-Settings dropdown (MSIX).
+- **Windows Terminal is required** (for now). Its packaged OpenConsole serves the console class the
+  delegation names (`{2EACA947-...}`, Windows Terminal's own). Without it the switch is disabled, with the
+  reason. Building an OpenConsole with a class of Termpaper's own, so Windows Terminal is not needed, is
+  left for later.
+- **The proxy/stub is Termpaper's own.** `ITerminalHandoff3` passes handles, so it needs MIDL's
+  proxy/stub; Termpaper, the interface's server, needs its stub. Windows Terminal's `OpenConsoleProxy.dll`
+  is registered only in its package, and an unpackaged program may not load a DLL from the package's
+  folder (checked: `LoadLibrary` gives `ERROR_ACCESS_DENIED`, and the handoff's QueryInterface then
+  `E_NOINTERFACE`). A proxy/stub registered in the process (`CoRegisterPSClsid` with
+  `CoRegisterClassObject`) is not taken either (`REGDB_E_CLASSNOTREG`). So `src-tauri/handoff/` keeps
+  MIDL's output for Windows Terminal's IDL (MIT), and `build.rs` links it as `termpaper-handoff.dll`,
+  shipped beside termpaper.exe (static CRT; its class `{C129A863-...}`). Turning the switch on registers it
+  for the user (`HKCU\Software\Classes\Interface\{IID}\ProxyStubClsid32` and the class's
+  `InprocServer32`), and the copy that serves the handoff registers it again at each start, at its own DLL.
+- **Turning it on** (`win_default_terminal.rs`) keeps the delegation found before in
+  `HKCU\Software\Termpaper\DefaultTerminal`, registers Termpaper's class (`LocalServer32` = this
+  `termpaper.exe -Embedding`) and the proxy/stub, and writes the delegation. **Off** puts the kept delegation
+  back (else "Let Windows decide"), if it is still Termpaper's, and removes every key Termpaper wrote. The
+  uninstaller runs `--default-terminal off`, except for an upgrade's uninstall (`/UPDATE`).
+- **One copy serves it.** Only the copy of Termpaper the class names serves the handoff. Termpaper runs
+  one app per user, so if another copy is running (a development build beside the installed one), the
+  copy COM starts with `-Embedding` finds it and exits, and the program opens in a plain console window.
+- **The server** (`win_handoff_server.rs`): `ITerminalHandoff3` declared from the IDL, a class factory
+  registered with `CoRegisterClassObject` (`REGCLS_MULTIPLEUSE`) in the multithreaded apartment of a
+  thread of its own. The copy of Termpaper whose path the class names registers it at start (any run but
+  a self-test's), so a running Termpaper takes the handoff itself, and COM starts one with `-Embedding`
+  when none runs: that run opens no window of its own (`--spawn-server`'s start), only the handed ones.
+- **The handoff**: Termpaper makes the input and output pipes and hands the host their other ends,
+  duplicates the signal pipe, the reference, the host and the program's process, and builds a pseudo
+  console from them as a restart adopts one (`conpty::Console::adopt`): resizes go to the signal pipe.
+  The window opens as `-W`'s does (`spawn::app::open_handed`), titled with the program's title, else its
+  file name. Its pane is that console: closing it ends the program.
+- **Settings' own list** shows only MSIX packages that declare the handoff, so Windows Settings shows an
+  unnamed entry while Termpaper is the default. Packaging as MSIX is left for the release work.
+- **Tests**: the values and the package choice are pure and tested; the harness's `default-terminal`
+  check turns the switch on, starts cmd in a console of its own (`app.startConsole`), finds its output in
+  the window Termpaper opened for it, and turns the switch off. It changes the user's default terminal for
+  its few seconds, so it runs only with `--allow-focus`.
 
 ## macOS
 

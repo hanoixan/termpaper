@@ -1,0 +1,45 @@
+{
+  "name": "default-terminal",
+  "title": "Default terminal",
+  "description": "Termpaper as Windows' default terminal (src-tauri/src/default_terminal.rs, win_default_terminal.rs, win_handoff_server.rs): the switch turned on, a console program started as Explorer starts one, handed by Windows Terminal's OpenConsole to this Termpaper, which shows it in a window of its own; then the switch off, the earlier default put back. It switches the user's default terminal for the step's few seconds, and the handed program's window takes the focus, so the step runs only with --allow-focus.",
+  "watches": [
+    "src-tauri/src/default_terminal.rs",
+    "src-tauri/src/win_default_terminal.rs",
+    "src-tauri/src/win_handoff.rs",
+    "src-tauri/src/win_handoff_server.rs",
+    "src-tauri/src/conpty.rs",
+    "src-tauri/src/spawn/app.rs"
+  ],
+  "dependsOn": ["pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "connected",
+      "title": "Termpaper connects",
+      "text": "Termpaper started from a scratch profile; the harness waits for its main window.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "app.defaultTerminal", "expect": "\"supported\":(true|false)" }
+      ]
+    },
+    {
+      "id": "handoff",
+      "title": "Windows: a console program started with Termpaper the default terminal opens in Termpaper",
+      "text": "The switch turned on (app.defaultTerminal on: needs Windows Terminal, else the step is not here). cmd is started in a console of its own, as Explorer starts a program (app.startConsole): Windows hands it to Windows Terminal's OpenConsole, which hands it to this Termpaper's handoff class. A window opens with cmd's output in its pane. Then the switch off (whatever came before), and Termpaper not the default terminal any more. Every command after the switch is on is optional, so the switch is always turned off.",
+      "kind": "auto",
+      "platforms": ["windows"],
+      "takesFocus": true,
+      "run": [
+        { "method": "app.defaultTerminal", "expect": "\"available\":true", "require": true, "note": "Windows Terminal is not installed here" },
+        { "method": "app.defaultTerminal", "params": { "on": true }, "expect": "\"on\":true", "optional": true },
+        { "method": "app.startConsole", "params": { "command": "cmd.exe /d /c echo handoff-ok-{{run}} & ping -n 20 127.0.0.1 >nul" }, "expect": "\"pid\":\\d+", "optional": true },
+        { "method": "harness.wait", "params": { "ms": 4000 }, "optional": true },
+        { "method": "window.list", "expect": "termpaper-spawn-", "optional": true },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "handoff-ok-{{run}}", "timeoutMs": 20000 }, "optional": true },
+        { "method": "harness.shot", "params": { "window": "{{newestWindow}}" }, "optional": true },
+        { "method": "app.defaultTerminal", "params": { "on": false }, "expect": "\"on\":false" },
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" }, "optional": true }
+      ]
+    }
+  ]
+}
