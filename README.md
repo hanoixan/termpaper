@@ -42,12 +42,14 @@ Per platform, Tauri's own [prerequisites](https://v2.tauri.app/start/prerequisit
 - **Linux:** WebKitGTK 4.1 and GTK 3 development packages; on Debian and Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`.
 - **macOS:** Xcode's command line tools. A release build needs Xcode 26 (the macOS 26 SDK); an older SDK gives the window controls the old, smaller look.
 
-The protocol specification and its conformance vectors live in their own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc), checked out at `spec/` as a git submodule; the tests need it. Clone with `--recurse-submodules`, or in an existing clone run `git submodule update --init`.
+The protocol specification and its conformance vectors live in their own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc), checked out at `spec/` as a git submodule; the tests need it. Clone with `--recursive`, or in an existing clone run `git submodule update --init`.
 
 Install the dependencies and build:
 
 ```bash
-git submodule update --init
+git clone --recursive https://github.com/hanoixan/Termpaper.git
+cd Termpaper
+git submodule update --init   # only for a clone made without --recursive
 npm install
 npm run build          # the frontend: vendored xterm, type check, Vite, into dist/
 npx tauri dev          # run the app against the Vite dev server
@@ -71,7 +73,7 @@ examples\c\build.bat
 examples\c\out\banner.exe --style shadow Termpaper
 ```
 
-`build.bat` builds all twelve C examples into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Always) content shows at once; under Ask First, click **Allow** on the bar over the pane. Outside Termpaper each example prints plain text instead.
+`build.bat` builds every C example (the twelve, plus the line feed placement example `footer.c`) into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Always) content shows at once; under Ask First, click **Allow** on the bar over the pane. Outside Termpaper each example prints plain text instead.
 
 ## Documentation
 
@@ -81,7 +83,7 @@ examples\c\out\banner.exe --style shadow Termpaper
 | [docs/command-line.md](docs/command-line.md) | The `termpaper` command: opening a window, or a window running a command (`-w`, `-W`), from any shell |
 | [examples/README.md](examples/README.md) | The twelve example programs, in Python and C, and the line feed content placement examples |
 | [docs/clients.md](docs/clients.md) | The Python client's API and the `termpaper` object every page gets |
-| [spec/termpaper-rfc.md](spec/termpaper-rfc.md) | The protocol specification |
+| [spec/termpaper-rfc.md](spec/termpaper-rfc.md) | The protocol specification, from its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) |
 | [docs/protocol-implementation.md](docs/protocol-implementation.md) | How Termpaper and its clients implement the protocol |
 | [docs/backgrounds.md](docs/backgrounds.md) | Writing a webpage background |
 | [docs/development.md](docs/development.md) | Building, logs and tracing, tests, CI, self-tests, the dev harness and the soak test |
@@ -89,6 +91,9 @@ examples\c\out\banner.exe --style shadow Termpaper
 | [docs/architecture-proposals.md](docs/architecture-proposals.md) | Larger changes proposed by the December 2026 review |
 | [spec/vectors/README.md](spec/vectors/README.md) | The shared conformance vectors |
 | [reference/designs/](reference/designs/) | Design documents and their rationale |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: issues, pull requests, protocol changes |
+| [SECURITY.md](SECURITY.md) | Reporting a security problem |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licenses of vendored and bundled third-party code |
 
 The log, `termpaper.log`, is in `%LOCALAPPDATA%\com.termpaper.app\logs` on Windows, `~/.local/share/com.termpaper.app/logs` on Linux and `~/Library/Logs/com.termpaper.app` on macOS. For a bug report, turn on Settings > **Detailed log (for bug reports)**; [docs/development.md](docs/development.md#logs-and-tracing) has the rest.
 
@@ -118,12 +123,12 @@ In short:
 
 ```
 termpaper/
-├── src/                     # TypeScript frontend (about 110 modules; the groups below)
+├── src/                     # TypeScript frontend (about 120 modules at the top level; the groups below)
 │   ├── main.ts, window/*.ts   #   A window's start: settings, tabs, menus, and the Tauri events it listens to
-│   ├── tab-manager.ts, tab-*.ts, tear-off.ts      # Tabs: the strip, dragging, tearing off, focus mode
-│   ├── split-view.ts, pane-*.ts, edge-split.ts    # Panes: the split tree, each pane's terminal, bar, menu, drag and drop
+│   ├── tab-manager.ts, tab-*.ts, tear-off.ts      # Tabs: sessions, saving, the strip, dragging, carrying, tearing off, focus mode
+│   ├── split-view*.ts, pane-*.ts, edge-split.ts   # Panes: the split tree, each pane's terminal, bar, menu, drag and drop
 │   ├── terminal.ts, pane-renderer.ts              # xterm.js setup and its WebGL renderer
-│   ├── settings*.ts, theme.ts, color-scheme.ts    # Settings: stored values, the panel, search, themes
+│   ├── settings*.ts, settings-sections/, theme.ts # Settings: stored values, the panel and its sections, search, themes
 │   ├── window-*.ts, frame.ts, full-screen.ts      # Windows: sessions, saved sets, the frame and full screen
 │   ├── segment-manager.ts, consent-prompt.ts      # Program content: placing its frames, and the consent bar
 │   ├── protocol/            #   The Termpaper protocol (no DOM, except handlers/)
@@ -147,13 +152,15 @@ termpaper/
 ├── src-tauri/               # Rust backend
 │   ├── contract.json        #   What both sides share: browser arguments, commands, watermarks
 │   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
-│   ├── src/pty.rs           #   PTY spawn, read loop, foreground watch (Unix)
+│   ├── src/window_commands.rs # The window commands: corners, opacity, frame, primary selection
+│   ├── src/platform/        #   Win32 bindings shared across modules (win.rs)
+│   ├── src/pty.rs, pty/     #   PTY spawn, read loop, foreground watch (Unix); pty/ holds its tests
 │   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages
 │   ├── src/conpty_host.rs   #   Logs which console host each pane runs under
 │   ├── src/applog.rs        #   termpaper.log: levels, an hourly budget, moved aside at 1 MB
 │   ├── src/frontend_log.rs  #   The frontend's lines in it: app windows only, bounded
 │   ├── conpty/              #   Vendored Microsoft ConPTY (x64), shipped beside the exe
-│   ├── src/session.rs       #   Session state manager
+│   ├── src/session.rs, session/ # Session state manager; session/ holds its tests
 │   └── src/shell.rs         #   Default shell detection
 ├── clients/python/          # Python client library (zero dependencies)
 │   └── src/termpaper/

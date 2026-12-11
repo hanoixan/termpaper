@@ -613,7 +613,7 @@ Different languages may need to adapt certain patterns:
 
 ### 8.1 Shared Fixture Files
 
-The repository contains shared test vectors in `fixtures/`:
+The repository contains shared test vectors in `spec/vectors/` (they were in `fixtures/` when this was written):
 
 - **`osc-encode-decode.json`**: 7770 protocol encode/decode vectors
 - **`chunked-messages.json`**: Chunked message reassembly vectors

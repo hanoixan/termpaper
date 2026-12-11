@@ -1,6 +1,6 @@
 # TCP Side-Channel Workaround (Rejected)
 
-> Status: historical. The files it names (`src/iframe-host.ts`, `src/iframe-manager.ts`, their tests, `echo_test.py`) and the 7770 protocol are gone; input now travels as SOH-framed messages (see [termpaper-rfc.md](termpaper-rfc.md)).
+> Status: historical. The files it names (`src/iframe-host.ts`, `src/iframe-manager.ts`, their tests, `echo_test.py`) and the 7770 protocol are gone; input now travels as SOH-framed messages (see [the RFC](../../spec/termpaper-rfc.md)).
 
 ## Problem
 
