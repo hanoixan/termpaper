@@ -597,6 +597,8 @@ mod tests {
             window: None,
             wait: true,
             note: None,
+            title: None,
+            hold: false,
         }
     }
 

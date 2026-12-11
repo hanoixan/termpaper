@@ -17,6 +17,8 @@ export interface SpawnedSession {
   sessionId: string;
   /** What the app had to say of a `termpaper -w` request (its folder was gone, say): shown in the pane. */
   notice?: string;
+  /** A launcher's `--hold`: the pane stays when its command ends, whatever its status. */
+  hold?: boolean;
 }
 
 interface PaneSpawn {
@@ -37,11 +39,15 @@ interface PaneSpawn {
  */
 export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
   const chosen = shell ?? (pane.spawn || pane.appDefault ? null : getSettings().defaultShell || null);
-  const result = await invoke<{ session_id: string; notice?: string | null }>('create_session', {
+  const result = await invoke<{ session_id: string; notice?: string | null; hold?: boolean }>('create_session', {
     shell: chosen,
     cwd: pane.cwd ?? null,
     paneId: pane.paneId,
     spawn: pane.spawn ?? null,
   });
-  return { sessionId: result.session_id, ...(result.notice ? { notice: result.notice } : {}) };
+  return {
+    sessionId: result.session_id,
+    ...(result.notice ? { notice: result.notice } : {}),
+    ...(result.hold ? { hold: true } : {}),
+  };
 }

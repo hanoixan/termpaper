@@ -12,6 +12,14 @@ interface ExitingPane {
 /** Sessions whose process has exited, with its code (null if unknown); input and resizes for them go nowhere. */
 const exited = new Map<string, number | null>();
 
+/** Sessions kept open when their process exits, whatever its code (a launcher's `--hold`). */
+const held = new Set<string>();
+
+/** The session's pane stays when its process exits, with the notice, even on code 0. */
+export function holdOnExit(sessionId: string): void {
+  held.add(sessionId);
+}
+
 export function hasExited(sessionId: string): boolean {
   return exited.has(sessionId);
 }
@@ -19,6 +27,7 @@ export function hasExited(sessionId: string): boolean {
 /** Its pane is gone: nothing more is asked about the session. */
 export function forgetExited(sessionId: string): void {
   exited.delete(sessionId);
+  held.delete(sessionId);
 }
 
 /** How a session's process exited: its code, null if unknown, undefined if it has not. */
@@ -46,14 +55,15 @@ export function exitNotice(code: number | null | undefined): string {
  * the consent bar has its scopes), its scopes end, and the mouse and focus
  * reports its program left on stop (the mouse selects in the kept pane);
  * then code 0 closes the pane through `closePane`, the way the user closes
- * it, and any other code keeps it, its text as it was, with a notice.
+ * it (unless it is held, `holdOnExit`), and any other code keeps it, its
+ * text as it was, with a notice.
  */
 export function paneExited(pane: ExitingPane, code: number | null | undefined, closePane: () => void): void {
   exited.set(pane.sessionId, code ?? null);
   pane.protocol.afterFeed(() => {
     pane.protocol.processExited();
     pane.stopReports();
-    if (code === 0) {
+    if (code === 0 && !held.has(pane.sessionId)) {
       closePane();
     } else {
       pane.terminal.write(exitNotice(code));

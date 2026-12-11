@@ -32,6 +32,14 @@ pub struct Request {
     /// What the pane is to say before its command (the caller's folder was gone, say).
     #[serde(default)]
     pub note: Option<String>,
+    /// The tab's title, as a terminal launcher gives it (`--title`, xdg-terminal-exec's
+    /// `X-TerminalArgTitle`); None: the command's.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The pane stays open when its command ends, whatever its status (`--hold`,
+    /// `X-TerminalArgHold`); otherwise it closes on status 0.
+    #[serde(default)]
+    pub hold: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -126,6 +134,7 @@ pub fn invalid(request: &Request) -> Option<String> {
         .chain(request.shell.iter())
         .chain(request.command.iter())
         .chain(request.window.iter())
+        .chain(request.title.iter())
         .chain(request.env.iter().flat_map(|(k, v)| [k, v]));
     if strings.into_iter().any(|s| s.contains('\0')) {
         return Some("a NUL in the request".into());
@@ -165,6 +174,8 @@ mod tests {
             window: Some("main".into()),
             wait: true,
             note: Some("a note".into()),
+            title: None,
+            hold: false,
         }
     }
 

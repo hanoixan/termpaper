@@ -22,10 +22,15 @@ const APP_ID: &str = "termpaper";
 
 /// What a terminal's desktop entry says for the launchers that start a command in it (the
 /// xdg-terminal-exec spec's `X-TerminalArgExec`, and `X-ExecArg`, its earlier name): `-e`, after
-/// which the rest of the line is the command (cli.rs). The packages' entry (linux/termpaper.desktop)
-/// says the same.
+/// which the rest of the line is the command (cli.rs); and the options it takes before it: the tab's
+/// title, the command's folder, and keeping the window when it ends. No `X-TerminalArgAppId`: one
+/// running Termpaper has one app id, and cannot take a launcher's. The packages' entries
+/// (linux/termpaper.desktop, linux/flatpak/app.desktop) say the same.
 pub const TERMINAL_KEYS: &str = "X-TerminalArgExec=-e
 X-ExecArg=-e
+X-TerminalArgTitle=--title=
+X-TerminalArgDir=--working-directory=
+X-TerminalArgHold=--hold
 ";
 
 /// The line that marks an entry this module made: one without it is the user's or an installer's.
@@ -290,6 +295,9 @@ mod tests {
             "Categories=System;TerminalEmulator;",
             "X-TerminalArgExec=-e",
             "X-ExecArg=-e",
+            "X-TerminalArgTitle=--title=",
+            "X-TerminalArgDir=--working-directory=",
+            "X-TerminalArgHold=--hold",
             MADE_HERE,
         ] {
             assert!(
@@ -508,5 +516,21 @@ mod tests {
         assert!(own_identity("com.termpaper.app"));
         // The install tests' identity, installed or run in place: never Termpaper's entry.
         assert!(!own_identity("com.termpaper.installtest"));
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    /// The packages' entries declare what a build run in place writes.
+    #[test]
+    fn the_packages_entries_declare_the_launchers_options() {
+        for file in ["linux/termpaper.desktop", "linux/flatpak/app.desktop"] {
+            let text =
+                std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
+                    .unwrap();
+            for line in super::TERMINAL_KEYS.lines() {
+                assert!(text.lines().any(|l| l == line), "{line} missing from {file}");
+            }
+        }
     }
 }

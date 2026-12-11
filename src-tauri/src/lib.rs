@@ -131,7 +131,9 @@ mod window_files;
 pub mod window_opacity;
 // Termpaper as the system's default terminal (Settings, --default-terminal).
 mod default_terminal;
-// Its pure parts are tested everywhere.
+// Their pure parts are tested everywhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux_default_terminal;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod mac_default_terminal;
 #[cfg(windows)]
@@ -285,6 +287,7 @@ async fn create_session(
     };
     let request = pending.as_ref().map(|p| p.request.clone());
     let notice = request.as_ref().and_then(|r| r.note.clone());
+    let hold = request.as_ref().is_some_and(|r| r.hold);
     // A console Windows handed over (default terminal): the pane is it.
     #[cfg(windows)]
     let handed = pending.as_mut().and_then(|p| p.handed.take());
@@ -388,6 +391,7 @@ async fn create_session(
     Ok(serde_json::json!({
         "session_id": session_id,
         "notice": notice,
+        "hold": hold,
     }))
 }
 

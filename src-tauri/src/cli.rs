@@ -47,9 +47,15 @@ pub struct Args {
     /// Termpaper exits with its exit code. For scripts: termpaper --silent -- COMMAND [ARGS...]
     #[arg(long)]
     pub silent: bool,
-    /// A title for the window (x-terminal-emulator's -T): accepted, not used yet
-    #[arg(short = 'T', long, value_name = "TITLE", hide = true)]
+    /// With -e: the tab's title (xdg-terminal-exec's X-TerminalArgTitle, x-terminal-emulator's -T)
+    #[arg(short = 'T', long, value_name = "TITLE")]
     pub title: Option<String>,
+    /// With -e: the folder the command runs in (xdg-terminal-exec's X-TerminalArgDir)
+    #[arg(long = "working-directory", value_name = "DIR")]
+    pub working_directory: Option<String>,
+    /// With -e: keep the window open when the command ends (xdg-terminal-exec's X-TerminalArgHold)
+    #[arg(long)]
+    pub hold: bool,
     /// Make Termpaper the system's default terminal (on), stop it being so (off, putting back the one
     /// before), or say whether it is (status). Windows; needs Windows Terminal installed
     #[arg(long = "default-terminal", value_name = "on|off|status")]
@@ -308,6 +314,24 @@ mod tests {
         assert_eq!(args.exec, Some(vec!["app".into(), "-Embedding".into()]));
         let args = Args::parse_line(["termpaper"]).unwrap();
         assert!(!args.spawn_server);
+    }
+
+    #[test]
+    fn a_launchers_title_folder_and_hold_come_before_dash_e() {
+        let args = Args::parse_line([
+            "termpaper",
+            "--title=Mail",
+            "--working-directory=/tmp",
+            "--hold",
+            "-e",
+            "mutt",
+            "--hold",
+        ])
+        .unwrap();
+        assert_eq!(args.title.as_deref(), Some("Mail"));
+        assert_eq!(args.working_directory.as_deref(), Some("/tmp"));
+        assert!(args.hold);
+        assert_eq!(args.exec, Some(vec!["mutt".into(), "--hold".into()]));
     }
 
     #[test]

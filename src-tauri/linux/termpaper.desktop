@@ -9,5 +9,8 @@ Keywords=terminal;shell;console;prompt;command line;
 Terminal=false
 X-TerminalArgExec=-e
 X-ExecArg=-e
+X-TerminalArgTitle=--title=
+X-TerminalArgDir=--working-directory=
+X-TerminalArgHold=--hold
 StartupNotify=true
 StartupWMClass={{exec}}

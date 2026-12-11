@@ -99,6 +99,29 @@ pub fn caller_folder(
     (fallback, Some(note))
 }
 
+/// What a terminal launcher asked of the window (xdg-terminal-exec's keys, x-terminal-emulator's `-T`):
+/// its tab's `title`; the folder `dir` the command runs in (relative to the caller's), which, when it is not
+/// a folder, the pane says before running in the caller's; and `hold`, the pane kept when the command ends.
+pub fn launcher_options(request: &mut Request, title: Option<&str>, dir: Option<&str>, hold: bool) {
+    request.title = title.filter(|t| !t.trim().is_empty()).map(str::to_string);
+    request.hold = hold;
+    if let Some(dir) = dir.filter(|d| !d.is_empty()) {
+        let path = Path::new(&request.cwd).join(dir);
+        match path.to_str() {
+            Some(p) if path.is_dir() => {
+                request.cwd = p.to_string();
+                request.note = None;
+            }
+            _ => {
+                request.note = Some(format!(
+                    "termpaper: the folder {dir} is not there: running in {}",
+                    request.cwd
+                ));
+            }
+        }
+    }
+}
+
 /// The request for `spawn`, from this process's folder, environment and caller; with the names of
 /// the variables it could not carry (not UTF-8).
 pub fn request(spawn: &Spawn) -> (Request, Vec<String>) {
@@ -131,6 +154,8 @@ pub fn request(spawn: &Spawn) -> (Request, Vec<String>) {
             .filter(|w| !w.is_empty()),
         wait: spawn.mode == SpawnMode::Wait,
         note,
+        title: None,
+        hold: false,
     };
     (request, dropped)
 }
@@ -169,7 +194,13 @@ fn take_interrupts() {
 
 fn try_run(args: &Args, spawn: &Spawn) -> Result<i32, String> {
     let profile = profile_of(args, std::env::var("TERMPAPER_PROFILE").ok());
-    let (request, dropped) = request(spawn);
+    let (mut request, dropped) = request(spawn);
+    launcher_options(
+        &mut request,
+        args.title.as_deref(),
+        args.working_directory.as_deref(),
+        args.hold,
+    );
     if let Some(note) = &request.note {
         say(note);
     }
@@ -460,6 +491,36 @@ mod tests {
         assert_eq!(r.command, vec!["top".to_string()]);
         assert!(r.wait);
         assert_eq!(protocol::invalid(&r), None);
+    }
+
+    #[test]
+    fn a_launchers_title_folder_and_hold_go_with_the_request() {
+        let temp = std::env::temp_dir();
+        let base = || Request {
+            cwd: temp.to_str().unwrap().into(),
+            ..Request::default()
+        };
+        let mut r = base();
+        launcher_options(&mut r, Some("Mail"), None, true);
+        assert_eq!((r.title.as_deref(), r.hold), (Some("Mail"), true));
+        let mut r = base();
+        launcher_options(&mut r, Some("  "), None, false);
+        assert_eq!((r.title, r.hold), (None, false));
+        // Absolute, or relative to the caller's folder.
+        let sub = temp.join(format!("tp-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut r = base();
+        launcher_options(&mut r, None, sub.to_str(), false);
+        assert_eq!(PathBuf::from(&r.cwd), sub);
+        let mut r = base();
+        launcher_options(&mut r, None, sub.file_name().unwrap().to_str(), false);
+        assert_eq!(PathBuf::from(&r.cwd), sub);
+        std::fs::remove_dir(&sub).unwrap();
+        // Not a folder: the caller's, saying so.
+        let mut r = base();
+        launcher_options(&mut r, None, Some("no-such-folder-here"), false);
+        assert_eq!(r.cwd, base().cwd);
+        assert!(r.note.unwrap().contains("no-such-folder-here is not there"));
     }
 
     #[test]

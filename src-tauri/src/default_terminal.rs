@@ -1,7 +1,8 @@
 //! Termpaper as the system's default terminal, turned on and off from Settings and the command line
 //! (`termpaper --default-terminal on|off|status`): one switch, each platform's own way
 //! (reference/designs/default-terminal.md): Windows' console handoff (win_default_terminal.rs), macOS's
-//! Launch Services handlers (mac_default_terminal.rs). Off unless the user turns it on.
+//! Launch Services handlers (mac_default_terminal.rs), Linux's xdg-terminals.list
+//! (linux_default_terminal.rs). Off unless the user turns it on.
 
 /// The switch as Settings shows it.
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -56,7 +57,17 @@ pub fn state() -> State {
             on: crate::mac_default_terminal::is_on(),
         }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let available = crate::linux_default_terminal::available();
+        State {
+            supported: true,
+            available,
+            reason: (!available).then(|| "No home folder to keep the setting in.".to_string()),
+            on: crate::linux_default_terminal::is_on(),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     State {
         supported: false,
         available: false,
@@ -90,7 +101,17 @@ pub fn set(on: bool, app: Option<&tauri::AppHandle>) -> Result<State, String> {
         }
         Ok(state())
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        if on {
+            crate::linux_default_terminal::turn_on()?;
+        } else {
+            crate::linux_default_terminal::turn_off()?;
+        }
+        Ok(state())
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (on, app);
         Err("Termpaper cannot be the default terminal on this system yet.".into())

@@ -21,7 +21,7 @@ import { TabDragController, TearOffAnchor } from './tab-drag';
 import { getSettings } from './settings';
 import { listShells, onShellsChanged, shellIconUrl } from './shell-picker';
 import { tabLabel } from './titles';
-import { paneExited } from './process-exit';
+import { holdOnExit, paneExited } from './process-exit';
 import type { ParkedWindow } from './tear-off';
 import { TabFocusMode, type NewButtonMode } from './tab-focus-mode';
 import { PaneDragController, type DragPoint } from './pane-drag';
@@ -203,6 +203,7 @@ export class TabManager {
       const leaf = tree.createLeaf(spawned.sessionId, container, shellPath, { paneId });
       // On a line of its own, in yellow: CR LF, so the shell's first prompt starts at column 1.
       if (spawned.notice) leaf.terminal.write(`\x1b[33m${spawned.notice}\x1b[0m\r\n`);
+      if (spawned.hold) holdOnExit(spawned.sessionId);
     });
   }
 

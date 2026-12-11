@@ -9,7 +9,9 @@ command silently, creating no window.
 |---|---|
 | `termpaper --silent -- COMMAND [ARGS...]` (or `--silent -e ...`) | Runs the command with no window at all: no webview, no Termpaper start, no console window. Its stdin, stdout and stderr pass through, and Termpaper exits with its exit code (`silent.rs`). |
 | `termpaper -e COMMAND [ARGS...]`, `termpaper -- COMMAND [ARGS...]` | Opens a new Termpaper window running the command, and returns at once: `-W`'s path (`spawn::client`), starting Termpaper if it is not running. What terminal launchers expect (xdg-terminal-exec, x-terminal-emulator). |
-| `-T TITLE` | Accepted for x-terminal-emulator callers (Debian policy asks for it); not used yet. |
+| `-T TITLE`, `--title=TITLE` | With `-e`: the tab's title (x-terminal-emulator's `-T`, xdg-terminal-exec's `X-TerminalArgTitle`). |
+| `--working-directory=DIR` | With `-e`: the folder the command runs in, relative to the caller's; one that is not a folder is said in the pane, which runs in the caller's (`X-TerminalArgDir`). |
+| `--hold` | With `-e`: the pane stays when the command ends, with its exit notice, even on status 0 (`X-TerminalArgHold`). |
 
 Everything after the first `-w`, `-W`, `-e` or `--` is the command, word for word (`cli.rs parse_line`).
 
@@ -146,18 +148,26 @@ a build run in place writes (`desktop_entry.rs`). All say `Categories=...;Termin
 that start a desktop entry with `Terminal=true` through it, run `termpaper -e COMMAND [ARGS...]`. Tests check
 the generated entry and the template.
 
-The xdg-terminal-exec keys for title, folder, app id and hold are not declared, so xdg-terminal-exec does not
-pass them. The command runs in the launcher's folder. Termpaper does not keep a window open after the command
-ends (no hold).
+They also declare `X-TerminalArgTitle=--title=`, `X-TerminalArgDir=--working-directory=` and
+`X-TerminalArgHold=--hold`, which xdg-terminal-exec passes before `-e` when its caller asks: the tab is
+titled so, the command runs in that folder, and the pane stays when it ends (`spawn::client::launcher_options`,
+`process-exit.ts` `holdOnExit`). `X-TerminalArgAppId` is not declared: one running Termpaper has one app id
+and cannot take a launcher's.
 
 **To make Termpaper the default:**
-- xdg-terminal-exec: put `termpaper.desktop` first in `~/.config/xdg-terminals.list` (or
-  `~/.config/<desktop>-xdg-terminals.list`, for example `gnome-xdg-terminals.list`).
+- xdg-terminal-exec: Settings > Startup > Default terminal, or `termpaper --default-terminal on`
+  (`linux_default_terminal.rs`), puts Termpaper's entry first in the list xdg-terminal-exec reads: the first
+  that exists of each current desktop's own `~/.config/<desktop>-xdg-terminals.list` and the shared
+  `~/.config/xdg-terminals.list`, which it makes when there is none. Off takes Termpaper's entry out of every
+  list, and removes a list it leaves empty. The entry is `termpaper.desktop`, the Flatpak's its app id's (the
+  host's `~/.config`, which the Flatpak's `--filesystem=host` reaches).
 - Debian and Ubuntu: the .deb registers `/usr/bin/termpaper` as an `x-terminal-emulator` alternative, at
   priority 30 (`src-tauri/linux/deb/postinst`; `prerm` removes it on remove). Desktop terminals register at 40, so
   automatic mode keeps them; choose Termpaper with `sudo update-alternatives --config x-terminal-emulator`.
   Without the .deb, register it by hand:
   `sudo update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /path/to/termpaper 30`.
+  The switch does not change it: that is the system's, and needs root.
 - GNOME's own "open in terminal" setting, and KDE's (`TerminalApplication` in kdeglobals), are the
   desktops' own settings. Set them to `termpaper`.
-- The rpm and the AppImage register no alternative. Fedora has no `x-terminal-emulator`.
+- The rpm and the AppImage register nothing more: Fedora has no `x-terminal-emulator`, and an AppImage installs
+  nothing system-wide. Both are reached through xdg-terminal-exec and the switch.

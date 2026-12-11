@@ -292,6 +292,8 @@ pub fn open_command(
         window: None,
         wait: false,
         note: None,
+        title: None,
+        hold: false,
     };
     let spawner = AppSpawner { app: app.clone() };
     spawner.spawn(request, ExitNotice::new(|_| {})).map(|_| ())
@@ -315,6 +317,8 @@ pub fn open_handed(
         window: None,
         wait: false,
         note: None,
+        title: None,
+        hold: false,
     };
     let spawner = AppSpawner { app: app.clone() };
     let place = spawner.place(&request);
@@ -412,7 +416,11 @@ impl Spawner for AppSpawner {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let label = format!("termpaper-spawn-{}", &id[..12]);
         let shell = launch::shell_for(&request, &crate::shell::detect_shell());
-        let title = tab_title(&request.command, &shell);
+        // A launcher's title, else the command's.
+        let title = request
+            .title
+            .clone()
+            .unwrap_or_else(|| tab_title(&request.command, &shell));
         let place = self.place(&request);
         let phase: SharedPhase = Arc::new(Mutex::new(Phase::Waiting));
         crate::applog::info(&format!(

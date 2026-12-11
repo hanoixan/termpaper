@@ -90,6 +90,8 @@ fn request(shell: &str, command: &[&str]) -> Request {
         window: None,
         wait: false,
         note: None,
+        title: None,
+        hold: false,
     }
 }
 

@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 const invoke = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { paneExited } from '../src/process-exit';
+import { forgetExited, holdOnExit, paneExited } from '../src/process-exit';
 import { SplitViewTree } from '../src/split-view';
 import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
 
@@ -54,6 +54,17 @@ describe('paneExited', () => {
     p.parse();
     expect(close).not.toHaveBeenCalled();
     expect(p.calls).toEqual(['processExited', 'stopReports', 'write \r\n[Process exited with code 3]\r\n']);
+  });
+
+  it('keeps a held pane (a launcher --hold) with the notice even on code 0', () => {
+    const p = pane();
+    holdOnExit(p.sessionId);
+    const close = vi.fn();
+    paneExited(p, 0, close);
+    p.parse();
+    expect(close).not.toHaveBeenCalled();
+    expect(p.calls).toEqual(['processExited', 'stopReports', 'write \r\n[Process exited with code 0]\r\n']);
+    forgetExited(p.sessionId);
   });
 
   it('treats an unknown code as nonzero', () => {
