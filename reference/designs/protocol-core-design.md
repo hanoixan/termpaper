@@ -4,7 +4,7 @@ Design, 2026-10-16. Branch `rfc-consolidation`.
 
 ## Goal
 
-Make Termpaper and its clients conform to `reference/designs/termpaper-rfc.md` for everything except canvas address mode:
+Make Termpaper and its clients conform to `spec/termpaper-rfc.md` for everything except canvas address mode:
 - remove the legacy OSC 7770 / TCP path entirely;
 - rebuild the protocol layer around the RFC's message format, scopes, heartbeat, consent and metadata;
 - make line feed mode conform;
@@ -79,7 +79,7 @@ PTY ──bytes──▶ Rust reader (src-tauri/src/pty.rs)
 | Rust (`pty.rs`, `lib.rs`) | The TCP input server; `TERMPAPER_USE_TCP` and `TERMPAPER_INPUT_PORT`; `send_to_input_channel`; `mark_opted_in` and the session's `opted_in` field |
 | TypeScript | `iframe-host.ts`; `iframe-manager.ts` (replaced by `handlers/line-feed.ts`); the 7770 code in `osc-protocol.ts`, `osc-parser.ts`, `split-view.ts`, `tab-manager.ts` and `main.ts`; `chunk-assembler.ts` (replaced by `multipart.ts`); `osc-protocol.ts` itself (replaced by `wire.ts`) |
 | Tests | Every 7770 and TCP test; the `iframe-manager` and `iframe-host` tests (replaced) |
-| Fixtures | `chunked-messages.json`, `edge-cases.json`, `osc-encode-decode.json` (7770); replaced by `fixtures/1338/` |
+| Fixtures | `chunked-messages.json`, `edge-cases.json`, `osc-encode-decode.json` (7770); replaced by `spec/vectors/` |
 | Clients | The 7770 and TCP paths, `set_content`, and the single-content model |
 
 ---
@@ -294,7 +294,7 @@ void termpaper_close(termpaper_t *tp);
 
 FNV-1a, Base62 and key generation are about 60 lines together. The replay cache copies each definition's bytes.
 
-### 4.3 Conformance vectors (`fixtures/1338/`)
+### 4.3 Conformance vectors (`spec/vectors/`)
 
 | File | Contents |
 |---|---|
@@ -304,7 +304,7 @@ FNV-1a, Base62 and key generation are about 60 lines together. The replay cache 
 | `keys.json` | PID, PID bits and random bits, mapped to the expected 6-character key |
 | `scopes.json` | Exchanges for `sc`, `sr`, `hb` and `hr` under each consent state, including lapse by clock step |
 
-vitest, pytest and `clients/c/tests/test_protocol.c` all run every file. `fixtures/README.md` describes the format.
+vitest, pytest and `clients/c/tests/test_protocol.c` all run every file. `spec/vectors/README.md` describes the format.
 
 ### 4.4 Examples
 

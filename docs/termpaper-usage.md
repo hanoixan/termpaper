@@ -223,7 +223,7 @@ Termpaper's own keys stay its own whatever the program asked: the pane and tab s
 
 ## Content from programs
 
-Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `reference/designs/termpaper-rfc.md`). Content appears inline between terminal output, by default in rows the program reserved.
+Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `spec/termpaper-rfc.md`). Content appears inline between terminal output, by default in rows the program reserved.
 
 **Where content lies.** A program places its content in a rectangle of rows and columns: rows counted from the line it started on, or from the last line the program has printed (so it can follow the output, as a status bar at the bottom of what the program prints, or grow with it), and columns from either side of the pane; a side can also be left to the page's own size (a small badge at the end of a line). Content lies under the text by default: the text, the selection and the cursor show over it, and cells with a color of their own draw that color over it unless the program asked for that color to be see-through. Content can also lie over the text. A page as tall as a long output draws only the part on the screen. When a program ends, a page it leaves as a still keeps only what was on the screen then. Pages under the text take the mouse as pages over it do; hold **Shift** to select the text under one.
 

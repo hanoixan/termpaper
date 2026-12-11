@@ -1,6 +1,6 @@
 # Termpaper Client SDK — Language-Agnostic Implementation Template
 
-> Status: superseded by [termpaper-rfc.md](termpaper-rfc.md) and the Python client (`clients/python/src/termpaper/`: `client.py` with the mixins `_transport.py`, `_scope.py` and `_heartbeat.py`, plus `wire.py`, `fnv.py`, `key.py`, `blobs.py`, `input.py`, `stdin_reader.py`); the conformance vectors are in `fixtures/1338/`. This template describes the earlier single-content API (`set_content`) and the 7770/TCP paths, which are gone. Kept for its rationale.
+> Status: superseded by [termpaper-rfc.md](../../spec/termpaper-rfc.md) and the Python client (`clients/python/src/termpaper/`: `client.py` with the mixins `_transport.py`, `_scope.py` and `_heartbeat.py`, plus `wire.py`, `fnv.py`, `key.py`, `blobs.py`, `input.py`, `stdin_reader.py`); the conformance vectors are in `spec/vectors/`. This template describes the earlier single-content API (`set_content`) and the 7770/TCP paths, which are gone. Kept for its rationale.
 
 This document is a complete blueprint for implementing a Termpaper client SDK in any programming language. It covers every protocol detail, wire format, state machine, platform concern, and public API surface needed to produce a fully conformant client.
 
@@ -619,7 +619,7 @@ The repository contains shared test vectors in `fixtures/`:
 - **`chunked-messages.json`**: Chunked message reassembly vectors
 - **`edge-cases.json`**: Boundary conditions and error cases
 
-All client SDKs MUST pass these conformance vectors. See `fixtures/README.md` for the schema of each file.
+All client SDKs MUST pass these conformance vectors. See `spec/vectors/README.md` for the schema of each file.
 
 ### 8.2 Required Test Categories
 

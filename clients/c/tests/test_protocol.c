@@ -1497,7 +1497,7 @@ static void test_long_keys(void) {
     termpaper_close(tp);
 }
 
-/* ---- multipart input (RFC 3.6) against fixtures/1338/multipart.json ---- */
+/* ---- multipart input (RFC 3.6) against spec/vectors/multipart.json ---- */
 
 /* `body` as one message: each key once, with its last value, where it first appeared (as a JSON object of the
    keys has it); malloc'd. */
@@ -1599,7 +1599,7 @@ static void test_x_in_parts(void) {
     termpaper_close(tp);
 }
 
-/* ---- the input scanner (RFC 2.7) against fixtures/1338/input.json ---- */
+/* ---- the input scanner (RFC 2.7) against spec/vectors/input.json ---- */
 
 typedef struct { char *buf; size_t len, cap; char last; } scan_log;
 
@@ -2201,7 +2201,7 @@ int main(void) {
             CHECK(strcmp(got, want) == 0, "%s: got \"%s\", want \"%s\"", CLIENTS[i].call, got, want);
         }
         /* Line feed content's placement and blend keys, and the line feeds after it (RFC 8.2 to 8.4,
-           fixtures/1338/content.json), as the Python client sends them. */
+           spec/vectors/content.json), as the Python client sends them. */
         for (int i = 0; i < (int)COUNT(CONTENT); i++) {
             FILE *f = fopen("out/capture.txt", "w+b");
             char raw3[1024], want3[512];

@@ -14,12 +14,12 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 - **Close control** on each piece of content; the program is told, not killed
 - **Freeze-to-snapshot** captures a static image of the iframe when the process exits, then removes the live iframe to stop JS execution
 - **Multipart and compressed payloads** for large content (parts of up to 64 KiB, optional gzip)
-- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](reference/designs/termpaper-rfc.md).
+- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](spec/termpaper-rfc.md).
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Split from a pane's edge**: hold the mouse near the inside of a pane's edge and a handle appears; pull it to open a new pane on that side, sized by the pull, in the same folder, running the shell you choose (see [the usage guide](docs/termpaper-usage.md#creating-splits))
 - **The launch window, window sets, presets and templates**: at start, a new window in any shell, a window set, or the last state (windows, tabs, splits, folders, pane history and each pane's last command, typed but not run); window sets save groups of windows by name, kept up to date as they change; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [the usage guide](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
 - **Consent**: Settings' *Allow Page Content* shows programs' content without asking (Always, the default), asks with **Allow** or **Deny** on a bar over the pane once each time a program runs (Ask First), or never shows it (Ignore, the pane saying so once a run); see the RFC's security considerations for what Always lets output do
-- **Cross-language conformance tests**: TypeScript, Python and C all check the shared vectors in `fixtures/1338/`
+- **Cross-language conformance tests**: TypeScript, Python and C all check the shared vectors in `spec/vectors/`
 
 ## Quickstart
 
@@ -42,9 +42,12 @@ Per platform, Tauri's own [prerequisites](https://v2.tauri.app/start/prerequisit
 - **Linux:** WebKitGTK 4.1 and GTK 3 development packages; on Debian and Ubuntu, `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf`.
 - **macOS:** Xcode's command line tools. A release build needs Xcode 26 (the macOS 26 SDK); an older SDK gives the window controls the old, smaller look.
 
+The protocol specification and its conformance vectors live in their own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc), checked out at `spec/` as a git submodule; the tests need it. Clone with `--recurse-submodules`, or in an existing clone run `git submodule update --init`.
+
 Install the dependencies and build:
 
 ```bash
+git submodule update --init
 npm install
 npm run build          # the frontend: vendored xterm, type check, Vite, into dist/
 npx tauri dev          # run the app against the Vite dev server
@@ -78,13 +81,13 @@ examples\c\out\banner.exe --style shadow Termpaper
 | [docs/command-line.md](docs/command-line.md) | The `termpaper` command: opening a window, or a window running a command (`-w`, `-W`), from any shell |
 | [examples/README.md](examples/README.md) | The twelve example programs, in Python and C, and the line feed content placement examples |
 | [docs/clients.md](docs/clients.md) | The Python client's API and the `termpaper` object every page gets |
-| [reference/designs/termpaper-rfc.md](reference/designs/termpaper-rfc.md) | The protocol specification |
+| [spec/termpaper-rfc.md](spec/termpaper-rfc.md) | The protocol specification |
 | [docs/protocol-implementation.md](docs/protocol-implementation.md) | How Termpaper and its clients implement the protocol |
 | [docs/backgrounds.md](docs/backgrounds.md) | Writing a webpage background |
 | [docs/development.md](docs/development.md) | Building, logs and tracing, tests, CI, self-tests, the dev harness and the soak test |
 | [INSTALL.md](INSTALL.md) | Installing, updating, building the installers, releasing |
 | [docs/architecture-proposals.md](docs/architecture-proposals.md) | Larger changes proposed by the December 2026 review |
-| [fixtures/README.md](fixtures/README.md) | The shared conformance vectors |
+| [spec/vectors/README.md](spec/vectors/README.md) | The shared conformance vectors |
 | [reference/designs/](reference/designs/) | Design documents and their rationale |
 
 The log, `termpaper.log`, is in `%LOCALAPPDATA%\com.termpaper.app\logs` on Windows, `~/.local/share/com.termpaper.app/logs` on Linux and `~/Library/Logs/com.termpaper.app` on macOS. For a bug report, turn on Settings > **Detailed log (for bug reports)**; [docs/development.md](docs/development.md#logs-and-tracing) has the rest.
@@ -164,9 +167,9 @@ termpaper/
 ├── vendor/xterm/            # xterm.js 5.5 and its WebGL addon, vendored and patched for canvas mode; see PATCHES.md
 ├── examples/                # Example programs
 ├── tests/                   # TypeScript tests (tests/protocol/ for the protocol)
-├── fixtures/1338/           # Shared conformance vectors
+├── spec/                    # Submodule: termpaper-rfc, the protocol RFC and its shared conformance vectors (vectors/)
 ├── docs/                    # User and developer documentation
-├── reference/designs/       # The protocol RFC and design documents
+├── reference/designs/       # Design documents
 ├── harness/                 # The dev harness (development only; see docs/development.md)
 │   ├── src-tauri/           #   The harness app: check lists, runner, results, listener
 │   ├── protocol/            #   Its wire, shared with Termpaper's dev-harness feature

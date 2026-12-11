@@ -110,8 +110,8 @@ describe('the input keys on c and cv (RFC 7.4)', () => {
   });
 });
 
-describe('the shared page-input vectors (fixtures/1338/page-input.json)', () => {
-  const vectors = JSON.parse(readFileSync(resolve(__dirname, '..', '..', 'fixtures', '1338', 'page-input.json'), 'utf8'));
+describe('the shared page-input vectors (spec/vectors/page-input.json)', () => {
+  const vectors = JSON.parse(readFileSync(resolve(__dirname, '..', '..', 'spec', 'vectors', 'page-input.json'), 'utf8'));
   it('read as the clients mean them', () => {
     for (const v of vectors.pageKeys) {
       const config = parseInputConfig(parseBody(v.body)!.keys, true);

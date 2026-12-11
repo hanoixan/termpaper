@@ -4,7 +4,7 @@ Design, 2026-10-18. Branch `canvas-pages`, cut from and merging into `rfc-consol
 
 ## Goal
 
-Finish RFC section 9 (`reference/designs/termpaper-rfc.md`) in Termpaper and its clients, on top of B1 (`reference/designs/canvas-core-design.md`):
+Finish RFC section 9 (`spec/termpaper-rfc.md`) in Termpaper and its clients, on top of B1 (`reference/designs/canvas-core-design.md`):
 - blobs (`bl`, 9.9), with a content-addressed cache so that rebuilds resend only what the terminal lacks;
 - input to interactive textures (`in`, 9.11): pointer, wheel and keyboard;
 - the rest of the canvas page interface (RFC 9.10, appendix B.3): blob access, `drawHTML`, frame errors, sound;
@@ -260,7 +260,7 @@ Same behavior. SHA-256 is implemented in the header (public-domain-style compact
 
 ### 5.3 Conformance vectors
 
-`fixtures/1338/canvas.json` gains cases for `bl` with data and by reference, `bc` on `sc`, `bh` parsing, and `be`. Python and C run them.
+`spec/vectors/canvas.json` gains cases for `bl` with data and by reference, `bc` on `sc`, `bh` parsing, and `be`. Python and C run them.
 
 ---
 

@@ -7,7 +7,7 @@ from termpaper.fnv import BASIS, fnv_hex, fnv_update
 from termpaper.key import base62, make_key
 from termpaper.wire import body, parse
 
-FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "1338"
+FIXTURES = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 
 
 def load(name):

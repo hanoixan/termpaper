@@ -1,5 +1,5 @@
 """Line feed content's placement and blending (RFC 8.2 to 8.4): the keys content() sends, against
-fixtures/1338/content.json, and the line feeds it prints (8.3), a replay included."""
+spec/vectors/content.json, and the line feeds it prints (8.3), a replay included."""
 import io
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from termpaper import Termpaper, end
 from termpaper.client import reserved
 from test_client import connect
 
-VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "content.json").read_text(encoding="utf-8"))
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "spec" / "vectors" / "content.json").read_text(encoding="utf-8"))
 
 
 def _args(raw: dict) -> dict:

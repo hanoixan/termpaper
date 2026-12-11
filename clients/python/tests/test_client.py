@@ -1116,7 +1116,7 @@ def test_ctrl_c_during_runs_wait_ends_it_without_taking_the_events_lock(monkeypa
     assert stopped.is_set()
 
 
-_CLIENT = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "client.json").read_text(encoding="utf-8"))
+_CLIENT = json.loads((Path(__file__).resolve().parents[3] / "spec" / "vectors" / "client.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("case", _CLIENT["x"], ids=lambda c: c["name"])

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import vectors from '../../fixtures/1338/content.json';
+import vectors from '../../spec/vectors/content.json';
 import { coverage, DEFAULT_BLEND, endOnly, endTied, type Natural, parseBlend, parsePlacement, type Placement, placementOfRows, reserved, resolve } from '../../src/protocol/placement';
 import { edge, parseBody } from '../../src/protocol/wire';
 
@@ -11,7 +11,7 @@ const place = (body: string) => parsePlacement(keysOf(`c;k=1;i=0;${body}`))!;
 const at = (body: string, anchor: number, end: number, natural: Natural | null = null, blend = DEFAULT_BLEND) =>
   resolve(place(body), { anchor, end, cols: 80, cell, screen, natural, blend });
 
-describe('line feed content placement (RFC 8.2 to 8.4, fixtures/1338/content.json)', () => {
+describe('line feed content placement (RFC 8.2 to 8.4, spec/vectors/content.json)', () => {
   it.each(vectors.valid)('parses $name', (v) => {
     const keys = keysOf(v.body);
     const p = parsePlacement(keys)!;

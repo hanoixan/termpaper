@@ -7,7 +7,7 @@ import pytest
 from termpaper.blobs import blob_token
 from test_client import connect
 
-VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "canvas.json").read_text(encoding="utf-8"))
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "spec" / "vectors" / "canvas.json").read_text(encoding="utf-8"))
 
 
 def b64(text):

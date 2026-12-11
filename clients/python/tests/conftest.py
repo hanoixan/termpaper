@@ -6,6 +6,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
+def pytest_configure(config):
+    """The vectors come from the spec/ submodule (termpaper-rfc); say so plainly when it is missing."""
+    if not (Path(__file__).resolve().parents[3] / "spec" / "vectors" / "wire.json").is_file():
+        raise pytest.UsageError("spec/ (the termpaper-rfc submodule) is not checked out: run git submodule update --init")
+
+
 @pytest.fixture(autouse=True)
 def _no_real_job_control(monkeypatch):
     """A Termpaper made in a test takes neither this process's SIGTSTP and SIGCONT nor a service

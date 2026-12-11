@@ -6,7 +6,7 @@ Thanks for helping. Bug reports, fixes, examples and protocol clients in other l
 
 - **Bugs:** open an issue with the platform, the Termpaper version (or commit), what you did, what happened and what you expected. Termpaper's log (`termpaper.log`, see the README) often shows why.
 - **Features and larger changes:** open an issue first to talk it over, so the work fits the design. `docs/architecture-proposals.md` lists larger changes already known to be wanted.
-- **Protocol changes:** the protocol is specified in its own repository, termpaper-rfc. A change to the wire format starts there, and Termpaper, the Python client and the C client follow it together.
+- **Protocol changes:** the protocol is specified in its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc), checked out here at `spec/` as a git submodule (`git submodule update --init`). A change to the wire format starts there, and Termpaper, the Python client and the C client follow it together: a Termpaper change that needs a new revision of the protocol moves the `spec/` submodule to it in the same change.
 - **Security issues:** report them privately, as [SECURITY.md](SECURITY.md) describes, not in an issue.
 
 ## Building and testing
@@ -17,7 +17,7 @@ Thanks for helping. Bug reports, fixes, examples and protocol clients in other l
 powershell -File scripts/ci.ps1          # Windows (add -Wsl for the Linux checks in WSL)
 ```
 
-or, on Linux and macOS, the steps `scripts/ci-wsl.sh` runs. A change to the protocol code must keep the TypeScript, Python and C implementations agreeing: the shared vectors in `fixtures/1338/` and the examples' parity check (`examples/c/parity.py`) test that.
+or, on Linux and macOS, the steps `scripts/ci-wsl.sh` runs. A change to the protocol code must keep the TypeScript, Python and C implementations agreeing: the shared vectors in `spec/vectors/` and the examples' parity check (`examples/c/parity.py`) test that.
 
 ## Style
 

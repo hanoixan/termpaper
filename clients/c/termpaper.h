@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
  * termpaper.h: single-header client for the Termpaper protocol (OSC 1338).
- * Spec: reference/designs/termpaper-rfc.md
+ * Spec: spec/termpaper-rfc.md
  *
  * In exactly one C file:
  *     #define TERMPAPER_IMPLEMENTATION
@@ -2898,7 +2898,7 @@ int termpaper_content_placed(termpaper_t *tp, unsigned i, const char *html, int 
         || (p->scale && strcmp(p->scale, "fit") && strcmp(p->scale, "fill") && strcmp(p->scale, "stretch"))
         || (p->justify && (strlen(p->justify) != 2 || !strchr("lcr", p->justify[0]) || !strchr("tcb", p->justify[1])))
         || (p->edges && (!*p->edges || strlen(p->edges) > 2 || strspn(p->edges, "ct") != strlen(p->edges)))) return -1;
-    /* The keys in the clients' order, each only where it differs from its default (fixtures/1338/content.json). */
+    /* The keys in the clients' order, each only where it differs from its default (spec/vectors/content.json). */
     snprintf(keys, sizeof keys, ";i=%u;cb=%s", i, e[0]);
     if (ct != 0) { strcat(keys, ";ct="); strcat(keys, e[1]); }
     if (cl != 0) { strcat(keys, ";cl="); strcat(keys, e[2]); }
@@ -2985,7 +2985,7 @@ void termpaper_set_output(termpaper_t *tp, FILE *out) {
     tp__unhold(tp);
 }
 
-/* td keys in the order the clients send them (fixtures/1338/canvas.json). */
+/* td keys in the order the clients send them (spec/vectors/canvas.json). */
 static const char *const TP__TD_ORDER[] = { "t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed" };
 #define TP__TD_KEYS 16
 

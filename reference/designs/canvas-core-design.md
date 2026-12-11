@@ -4,7 +4,7 @@ Design, 2026-10-16. Branch `canvas-core`, cut from and merging into `rfc-consoli
 
 ## Goal
 
-Implement the core of RFC section 9 (`reference/designs/termpaper-rfc.md`) in Termpaper and its clients:
+Implement the core of RFC section 9 (`spec/termpaper-rfc.md`) in Termpaper and its clients:
 - canvases (`cv`) as hidden, sandboxed pages drawing into a pixel canvas;
 - textures (`td`) with grids, masks, `nf`, `tn`, scaling, justification and edge modes;
 - draw runs (`d`), glyph runs, and `dr`;
@@ -301,7 +301,7 @@ void termpaper_on_canvas(termpaper_t *tp, int v, const char *name, termpaper_eve
 
 ### 5.3 Conformance vectors
 
-`fixtures/1338/canvas.json` holds:
+`spec/vectors/canvas.json` holds:
 - the exact bytes of every canvas command the clients produce, for given arguments (Python and C check them);
 - `td` defaults and grid expansion: input messages and the resulting definitions (TypeScript checks them);
 - glyph-run selection: `(t, u, n, grid, cp)` and the bound texture or none (TypeScript checks them).

@@ -27,6 +27,10 @@ for pkg in webkit2gtk-4.1 gtk+-3.0 libsoup-3.0; do need pkg-config --exists "$pk
 need command -v python3
 need python3 -m pytest --version
 need command -v "${CC:-cc}"
+if [ ! -f "$repo/spec/vectors/wire.json" ]; then
+  echo "missing: $repo/spec, the termpaper-rfc submodule (run git submodule update --init)" >&2
+  missing=1
+fi
 if [ ! -f "$repo/dist/index.html" ]; then
   echo "missing: $repo/dist (build the frontend on Windows: npm run build)" >&2
   missing=1

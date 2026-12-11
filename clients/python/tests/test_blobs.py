@@ -16,7 +16,7 @@ from termpaper.blobs import BlobSource, blob_hash, blob_token
 from termpaper.wire import PART_BUDGET, message_bodies
 from test_client import connect
 
-VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "canvas.json").read_text(encoding="utf-8"))["blobs"]
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "spec" / "vectors" / "canvas.json").read_text(encoding="utf-8"))["blobs"]
 ABC = next(v["h"] for v in VECTORS["hashes"] if v["text"] == "abc")
 HELLO = next(v["h"] for v in VECTORS["hashes"] if v["text"] == "hello, blob")
 

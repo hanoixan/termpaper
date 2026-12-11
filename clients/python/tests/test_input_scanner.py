@@ -1,4 +1,4 @@
-"""The input-direction scanner (RFC 2.7) against fixtures/1338/input.json, and fuzzed."""
+"""The input-direction scanner (RFC 2.7) against spec/vectors/input.json, and fuzzed."""
 import json
 import os
 import random
@@ -10,7 +10,7 @@ import pytest
 
 from termpaper.stdin_reader import InputScanner, StdinReader
 
-FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "1338"
+FIXTURES = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 VECTORS = json.loads((FIXTURES / "input.json").read_text(encoding="utf-8"))
 HEAVY = os.environ.get("TERMPAPER_FUZZ") == "heavy"
 

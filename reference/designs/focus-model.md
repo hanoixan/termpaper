@@ -704,4 +704,4 @@ Where the note left a rule open, the choice a user would expect, now in the RFC 
 
 - **Harness (all four platforms, unfocused windows; no test takes the focus):** over a first-focus page and a modal page, each of: a click, typing (claimed and not), the wheel (claimed and not); a page with no handlers behaves as today; bashtp-shaped canvas: a press on an adornment, then typing reaches the shell with no Escape.
 - **TypeScript:** the key page rule; ordering of keys across both paths; coalescing; each timeout; `ac` ∩ handlers; output-only scopes forced modal; the runtime's handler contract (`true`, `false`, throws, Promise, several handlers).
-- **Python and C:** `ie`/`ir`/`ia` from shared vectors in `fixtures/1338/`; the default typing in order; `take`, `on_claimed`, `claimed`, tickets (C), `claimed()` refused on the reader thread (Python) and in a callback (C); a rebuild with events waiting.
+- **Python and C:** `ie`/`ir`/`ia` from shared vectors in `spec/vectors/`; the default typing in order; `take`, `on_claimed`, `claimed`, tickets (C), `claimed()` refused on the reader thread (Python) and in a callback (C); a rebuild with events waiting.

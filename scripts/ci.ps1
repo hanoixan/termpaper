@@ -55,6 +55,10 @@ function Step([string]$name, [scriptblock]$run) {
 
 Push-Location $repo
 try {
+  # The protocol tests read the RFC and its vectors from the spec/ submodule (termpaper-rfc).
+  if (-not (Test-Path (Join-Path $repo 'spec/vectors/wire.json'))) {
+    throw 'spec/ (the termpaper-rfc submodule) is not checked out: run git submodule update --init'
+  }
   if ($NpmCi) { Step 'npm ci' { npm ci } }
   # The type checks read vendor/xterm/out (vitest's aliases); only npm test's pretest builds it otherwise.
   Step 'npm run build:xterm' { npm run build:xterm }
@@ -133,7 +137,7 @@ try {
     }
     if ($results[$results.Count - 1].Passed) {
       Step 'macOS checks on the Mac (scripts/ci-mac.sh)' {
-        & $sshExe @sshOptions $MacHost "cd '$MacDir' && git checkout -f -q --detach $sha && test `"`$(git rev-parse HEAD)`" = $sha && bash scripts/ci-mac.sh"
+        & $sshExe @sshOptions $MacHost "cd '$MacDir' && git checkout -f -q --detach $sha && git submodule update --init -q && test `"`$(git rev-parse HEAD)`" = $sha && bash scripts/ci-mac.sh"
       }
     } else {
       Write-Host 'macOS checks skipped: the commit did not reach the Mac' -ForegroundColor Red

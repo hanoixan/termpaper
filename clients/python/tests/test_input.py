@@ -36,7 +36,7 @@ def routes(term):
     return [b for b in term.bodies if b.startswith("ir;")]
 
 
-VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "page-input.json").read_text(encoding="utf-8"))
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "spec" / "vectors" / "page-input.json").read_text(encoding="utf-8"))
 _FLAGS = {"k": Input.KEY, "m": Input.MOVE, "b": Input.BUTTON, "w": Input.WHEEL}
 
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by `reference/designs/termpaper-rfc.md`, the Termpaper protocol, which is authoritative. Kept as a record of the first design.
+Superseded by `spec/termpaper-rfc.md`, the Termpaper protocol, which is authoritative. Kept as a record of the first design.
 
 ## Abstract
 

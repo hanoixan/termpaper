@@ -29,6 +29,10 @@ need cargo fmt --version
 need command -v python3
 need command -v "${CC:-cc}"
 need command -v perl
+if [ ! -f "$repo/spec/vectors/wire.json" ]; then
+  echo "missing: $repo/spec, the termpaper-rfc submodule (run git submodule update --init)" >&2
+  missing=1
+fi
 if [ "$missing" -ne 0 ]; then
   echo "install: Node, Rust (rustup component add clippy rustfmt), Python 3, Xcode's command line tools" >&2
   exit 2

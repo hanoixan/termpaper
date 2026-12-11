@@ -80,7 +80,7 @@ MAX_SENT = 4096
 CLOSE_QUIET_S = 0.15
 CLOSE_DRAIN_S = 0.6
 
-# td keys in the order the clients send them (fixtures/1338/canvas.json).
+# td keys in the order the clients send them (spec/vectors/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
 
 
@@ -162,7 +162,7 @@ def content_keys(*, ct=0, cb=9, cl=0, cr=_END0, reserve: bool = True, over: bool
                  no_fg: bool = False, tint: bool = False, scale: str | None = None, justify: str | None = None,
                  edges: str | None = None) -> Keys:
     """The placement and blend keys of a c (RFC 8.2 to 8.4), defaults left out, in the clients' order
-    (fixtures/1338/content.json)."""
+    (spec/vectors/content.json)."""
     for name, value in (("ct", ct), ("cb", cb), ("cl", cl), ("cr", cr)):
         _edge(name, value)
     if not _upper_ok(ct, cb):

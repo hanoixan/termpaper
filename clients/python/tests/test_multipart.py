@@ -1,4 +1,4 @@
-"""Multipart messages (RFC 3.6): assembling input from the terminal, against fixtures/1338/multipart.json,
+"""Multipart messages (RFC 3.6): assembling input from the terminal, against spec/vectors/multipart.json,
 and sending output in parts."""
 import base64
 import json
@@ -10,7 +10,7 @@ import pytest
 
 from termpaper.wire import PART_BUDGET, PartAssembler, message_bodies, parse
 
-FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "1338"
+FIXTURES = Path(__file__).resolve().parents[3] / "spec" / "vectors"
 CASES = json.loads((FIXTURES / "multipart.json").read_text(encoding="utf-8"))
 HEAVY = os.environ.get("TERMPAPER_FUZZ") == "heavy"
 
