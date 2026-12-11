@@ -131,6 +131,9 @@ mod window_files;
 pub mod window_opacity;
 // Termpaper as the system's default terminal (Settings, --default-terminal).
 mod default_terminal;
+// Its pure parts are tested everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod mac_default_terminal;
 #[cfg(windows)]
 mod win_default_terminal;
 // The values for Windows' default terminal handoff (pure; tested everywhere).
@@ -1184,11 +1187,60 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// macOS: whether this launch was for an opened script or link (Finder, `open`, a link): such a launch
+/// opens only their windows, as Terminal.app does, and the main window comes with the next ordinary
+/// launch (the Dock's reopen, `becomes_ordinary`).
+#[cfg(target_os = "macos")]
+mod launch_opens {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// How long after setup the main window waits for the launch's opens: macOS delivers them as the
+    /// app finishes launching, after setup.
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+    static DECIDED: AtomicBool = AtomicBool::new(false);
+    static FOR_OPENS: AtomicBool = AtomicBool::new(false);
+
+    /// An open was heard (RunEvent::Opened): before the main window is decided, the launch was for it.
+    pub fn heard() {
+        if !DECIDED.load(Ordering::SeqCst) {
+            FOR_OPENS.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub fn started_for_them() -> bool {
+        FOR_OPENS.load(Ordering::SeqCst)
+    }
+
+    /// Opens the main window after `WAIT`, unless the launch was for opens.
+    pub fn decide_main_window(app: &tauri::AppHandle) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(WAIT);
+            let handle = app.clone();
+            let posted = app.run_on_main_thread(move || {
+                DECIDED.store(true, Ordering::SeqCst);
+                if started_for_them() {
+                    crate::applog::info("open: started for an opened script or link: no main window");
+                } else if let Err(e) = super::open_main_window(&handle) {
+                    crate::applog::error(&format!("the main window did not open: {e}"));
+                }
+            });
+            if let Err(e) = posted {
+                crate::applog::error(&format!("the main window was not decided: {e}"));
+            }
+        });
+    }
+}
+
 /// In a run -w/-W started (`--spawn-server`, no main window yet), the user's first ordinary
 /// launch (a second instance, or macOS's reopen) opens the main window, with the session restore
 /// any start offers: the run is an ordinary one from then on. False (nothing done) otherwise.
 fn becomes_ordinary(app: &tauri::AppHandle) -> bool {
-    if !app.state::<LaunchArgs>().0.spawn_server || app.get_webview_window("main").is_some() {
+    #[cfg(target_os = "macos")]
+    let windowless = app.state::<LaunchArgs>().0.spawn_server || launch_opens::started_for_them();
+    #[cfg(not(target_os = "macos"))]
+    let windowless = app.state::<LaunchArgs>().0.spawn_server;
+    if !windowless || app.get_webview_window("main").is_some() {
         return false;
     }
     applog::info("spawn: an ordinary launch: the main window opens, with the saved session");
@@ -1943,6 +1995,15 @@ pub fn run() {
                 config::apply_log_setting(&dir);
             }
             if !app.state::<LaunchArgs>().0.spawn_server {
+                // macOS: put off a moment, so a launch for an opened script or link (RunEvent::Opened,
+                // which comes after setup) opens only its windows, as Terminal.app does.
+                #[cfg(target_os = "macos")]
+                if app.state::<LaunchArgs>().0.self_test.is_none() {
+                    launch_opens::decide_main_window(app.handle());
+                } else {
+                    open_main_window(app.handle())?;
+                }
+                #[cfg(not(target_os = "macos"))]
                 open_main_window(app.handle())?;
             }
             // Temporary files of writes the last run never finished.
@@ -2021,6 +2082,7 @@ pub fn run() {
         // Termpaper (Info.plist): a window running it.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = &event {
+            launch_opens::heard();
             open_with::open(app_handle, urls);
         }
         if let tauri::RunEvent::Exit = event {
