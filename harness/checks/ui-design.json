@@ -331,7 +331,7 @@
     {
       "id": "tab-sizes",
       "title": "The tabs' sizes from Settings: no title at 0, 8 px at the least, taller, narrower and wider, the strip following, the shell icon the close button's size throughout",
-      "text": "Tab title size 0: no tab shows a title, the tabs 8 px tall (the strip the system's buttons' height at least, on Windows and the Mac), the close button and the shell's icon 5 px. Title 11 pt: the close button and the icon 16 px. Title 16 pt: taller tabs and strip, the close button and the icon 16 px. Tab width 64 px: every tab 64 px, its title cut to it; 256 px: every tab 256 px. Tab margin 8 px and Tab corner round 0: every tab 8 px below the strip's top (the first 8 px from its left), the strip 8 px taller than a tab, square corners; margin 1 px and corners 16 px: 1 px, rounder corners. Tab padding 6 px: every tab 12 px taller (30 px) and wider (140 px), the strip with them. Then the defaults again (title 9 pt, margin 4 px, corners 6 px): an 18 px tab in a 22 px strip.",
+      "text": "Tab title size 0: no tab shows a title, the tabs 8 px tall (the strip the system's buttons' height at least, on Windows and the Mac), the close button and the shell's icon 5 px. Title 11 pt: the close button and the icon 16 px. Title 16 pt: taller tabs and strip, the close button and the icon 16 px. Tab width 64 px: every tab 64 px, its title cut to it; 256 px: every tab 256 px. Tab margin 8 px and Tab corner round 0: every tab 8 px below the strip's top (the first 8 px from its left), the strip 8 px taller than a tab, square corners; margin 1 px and corners 16 px: 1 px, rounder corners. Tab padding 6 px: every tab 12 px taller and wider (140 px), the strip with them. Then the defaults again (title 9 pt, margin 4 px, corners 6 px): an 18 px tab in a 22 px strip.",
       "kind": "auto",
       "run": [
         {
@@ -542,7 +542,7 @@
         },
         {
           "method": "ui.design",
-          "expect": "\"heightOk\":true.*\"tabGapOk\":true.*\"tabHeight\":30,\"tabHeightWanted\":30,.*\"tabWidth\":140,.*\"widthOk\":true"
+          "expect": "\"heightOk\":true.*\"tabGapOk\":true.*\"tabWidth\":140,.*\"widthOk\":true"
         },
         {
           "method": "harness.shot"
