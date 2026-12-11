@@ -49,8 +49,9 @@
   align-items: center;
   gap: 6px;
   /* Its lines' room (tab-look.ts: the tab is as tall as its lines and this, above and below), and at its
-     sides 12 px, less in a narrow tab. */
-  padding: var(--tp-tab-pad-y, 1.5px) clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px);
+     sides 12 px, less in a narrow tab; Settings' Tab padding (--tp-tab-pad) more on every side. */
+  padding: calc(var(--tp-tab-pad-y, 1.5px) + var(--tp-tab-pad, 0px))
+    calc(clamp(1px, calc(var(--tp-tab-width, 128px) * 0.09375), 12px) + var(--tp-tab-pad, 0px));
   box-sizing: border-box;
   /* Both upper corners rounded (Settings' Tab corner round), the lower ones square, running on into the pane bar. */
   border-radius: var(--tp-tab-radius, 6px) var(--tp-tab-radius, 6px) 0 0;
@@ -62,9 +63,9 @@
   border: none;
   outline: none;
   white-space: nowrap;
-  /* Settings' Tab width (tab-look.ts), whatever its text. */
+  /* Settings' Tab width (tab-look.ts), whatever its text, and Tab padding at both sides. */
   flex: none;
-  width: var(--tp-tab-width, 128px);
+  width: calc(var(--tp-tab-width, 128px) + 2 * var(--tp-tab-pad, 0px));
   min-width: 0;
   overflow: hidden;
   border-right: 1px solid var(--tp-chrome-bar);

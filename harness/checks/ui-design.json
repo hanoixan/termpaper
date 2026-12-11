@@ -231,7 +231,7 @@
     {
       "id": "tabs",
       "title": "Twelve tabs: their gap, corner, width, font, shell icon and title, the ellipses, the height, the selected tab and its pane bar",
-      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: Settings' Tab margin (4 px) from the title bar's top (the first 4 px from the strip's left), flush with its bottom; both its upper corners rounded in Tab corner round (6 px), the lower ones square; 128 px wide (Settings' Tab width); its shell's icon at its left, the close button's size and centered as it is, the shell's name its text, then its title in Tab title size (9 pt) and its bell; no shell line; its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its title's line and its padding (18 px), the strip the margin (4 px) more (or the system's buttons' height where that is more); the close button within the tab's padding (15 px); every tab's title shown, the selected tab's too; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and color), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's color. And Settings' ranges: title 0 to 24 pt, no Tab shell size, width 16 to 256 px, margin 1 to 8 px, corner round 0 to 16 px; Pane bar text size 5 to 24 pt, the focused pane's bar's text in it (9 pt) and its height from it (18 px), with Show Time Last Modified last in Settings > Panes, off.",
+      "text": "Eleven more tabs, so the strip overflows. The harness reads every tab: Settings' Tab margin (4 px) from the title bar's top (the first 4 px from the strip's left), flush with its bottom; both its upper corners rounded in Tab corner round (6 px), the lower ones square; 128 px wide (Settings' Tab width); its shell's icon at its left, the close button's size and centered as it is, the shell's name its text, then its title in Tab title size (9 pt) and its bell; no shell line; its activity glyph in its corner, the close button's place and size: shown on the other tabs (no close button there until hovered), and on the selected tab the close button and no glyph; a title too long for its line cut in the middle, its start and its end kept, an ellipsis between, fitting its line, and the others whole (the first tab's long title among the cut); every tab exactly its width, the strip scrolling where they do not fit, faded at an edge where tabs are out of view, the selected tab whole in view and clear of the fades (a new one, and one chosen from the keyboard); the first tab dragged past the strip's visible end scrolling the strip to its end and dropped last, shown whole; the tab as tall as its title's line and its padding (18 px), the strip the margin (4 px) more (or the system's buttons' height where that is more); the close button within the tab's padding (15 px); every tab's title shown, the selected tab's too; every tab outlined round its top and sides, along its corners, open at its bottom: the selected tab in the focused pane's dotted line (its width, style and color), the others 1 px solid in the selected tab's background; the focused pane's bar in the selected tab's color. And Settings' ranges: title 0 to 24 pt, no Tab shell size, width 16 to 256 px, margin 1 to 8 px, padding 0 to 12 px, corner round 0 to 16 px; Pane bar text size 5 to 24 pt, the focused pane's bar's text in it (9 pt) and its height from it (18 px), with Show Time Last Modified last in Settings > Panes, off.",
       "kind": "auto",
       "run": [
         {
@@ -286,7 +286,7 @@
         },
         {
           "method": "ui.design",
-          "expect": "\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"iconOk\":true.*\"noShellLine\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarOk\":true,\"paneBarRange\":\\[5,24\\],\"paneBarSizeOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"margin\":\\[1,8\\],\"radius\":\\[0,16\\],\"shell\":null,\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeBoxOff\":true,\"timeInPanes\":true.*\"titlesShown\":true.*\"widthOk\":true"
+          "expect": "\"buttonsTogether\":true,\"closeOk\":true,\"cuts\":[1-9][0-9]*,\"fitOk\":true.*\"fontsOk\":true,\"glyphCorner\":true,\"heightOk\":true.*\"iconOk\":true.*\"noShellLine\":true.*\"othersOutlineOk\":true,\"outline\":.*\"outlineOk\":true.*\"paneBarOk\":true,\"paneBarRange\":\\[5,24\\],\"paneBarSizeOk\":true.*\"radiusOk\":true,\"ranges\":\\{\"margin\":\\[1,8\\],\"padding\":\\[0,12\\],\"radius\":\\[0,16\\],\"shell\":null,\"title\":\\[0,24\\],\"width\":\\[16,256\\]\\}.*\"tabGapOk\":true.*\"timeBoxOff\":true,\"timeInPanes\":true.*\"titlesShown\":true.*\"widthOk\":true"
         },
         {
           "method": "harness.shot"
@@ -331,7 +331,7 @@
     {
       "id": "tab-sizes",
       "title": "The tabs' sizes from Settings: no title at 0, 8 px at the least, taller, narrower and wider, the strip following, the shell icon the close button's size throughout",
-      "text": "Tab title size 0: no tab shows a title, the tabs 8 px tall (the strip the system's buttons' height at least, on Windows and the Mac), the close button and the shell's icon 5 px. Title 11 pt: the close button and the icon 16 px. Title 16 pt: taller tabs and strip, the close button and the icon 16 px. Tab width 64 px: every tab 64 px, its title cut to it; 256 px: every tab 256 px. Tab margin 8 px and Tab corner round 0: every tab 8 px below the strip's top (the first 8 px from its left), the strip 8 px taller than a tab, square corners; margin 1 px and corners 16 px: 1 px, rounder corners. Then the defaults again (title 9 pt, margin 4 px, corners 6 px): an 18 px tab in a 22 px strip.",
+      "text": "Tab title size 0: no tab shows a title, the tabs 8 px tall (the strip the system's buttons' height at least, on Windows and the Mac), the close button and the shell's icon 5 px. Title 11 pt: the close button and the icon 16 px. Title 16 pt: taller tabs and strip, the close button and the icon 16 px. Tab width 64 px: every tab 64 px, its title cut to it; 256 px: every tab 256 px. Tab margin 8 px and Tab corner round 0: every tab 8 px below the strip's top (the first 8 px from its left), the strip 8 px taller than a tab, square corners; margin 1 px and corners 16 px: 1 px, rounder corners. Tab padding 6 px: every tab 12 px taller (30 px) and wider (140 px), the strip with them. Then the defaults again (title 9 pt, margin 4 px, corners 6 px): an 18 px tab in a 22 px strip.",
       "kind": "auto",
       "run": [
         {
@@ -526,6 +526,33 @@
         },
         {
           "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabPadding",
+            "value": 6
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 500
+          }
+        },
+        {
+          "method": "ui.design",
+          "expect": "\"heightOk\":true.*\"tabGapOk\":true.*\"tabHeight\":30,\"tabHeightWanted\":30,.*\"tabWidth\":140,.*\"widthOk\":true"
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "tabPadding",
+            "value": 0
+          }
         },
         {
           "method": "settings.set",

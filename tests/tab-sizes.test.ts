@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { middleEllipsis } from '../src/tab-fit';
 import {
-  applyTabLook, closeButtonSize, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_RADIUS_DEFAULT_PX, TAB_RADIUS_MAX_PX,
+  applyTabLook, closeButtonSize, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_PADDING_DEFAULT_PX, TAB_PADDING_MAX_PX,
+  TAB_PADDING_MIN_PX, TAB_RADIUS_DEFAULT_PX, TAB_RADIUS_MAX_PX,
   TAB_RADIUS_MIN_PX, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, tabHeight, tabStripHeight,
 } from '../src/tab-look';
 import { defaultSetting, parseSettings } from '../src/settings';
@@ -84,7 +85,7 @@ describe('the tabs\' sizes', () => {
   });
   it('are tokens the CSS takes, and size 0 hides the title', () => {
     const root = document.createElement('div');
-    const look = { tabMargin: 4, tabCornerRadius: 6 };
+    const look = { tabMargin: 4, tabPadding: 0, tabCornerRadius: 6 };
     expect(applyTabLook({ tabTitleSizePt: 0, tabWidth: 64, ...look }, root)).toBe(tabStripHeight(0));
     expect(root.classList.contains('tp-tab-no-title')).toBe(true);
     expect(root.style.getPropertyValue('--tp-tab-width')).toBe('64px');
@@ -98,12 +99,30 @@ describe('the tabs\' sizes', () => {
   });
   it('set the margin and the corners as tokens, the strip following the margin', () => {
     const root = document.createElement('div');
-    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 4, tabCornerRadius: 6 }, root)).toBe(22);
+    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 4, tabPadding: 0, tabCornerRadius: 6 }, root)).toBe(22);
     expect(root.style.getPropertyValue('--tp-tab-gap')).toBe('4px');
     expect(root.style.getPropertyValue('--tp-tab-radius')).toBe('6px');
-    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 8, tabCornerRadius: 0 }, root)).toBe(26);
+    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 8, tabPadding: 0, tabCornerRadius: 0 }, root)).toBe(26);
     expect(root.style.getPropertyValue('--tp-tab-gap')).toBe('8px');
     expect(root.style.getPropertyValue('--tp-tab-radius')).toBe('0px');
+  });
+  it("have no padding by default (the tabs as they were), within Settings' range, anything but a number the default", () => {
+    expect(parseSettings('{}').tabPadding).toBe(0);
+    expect(defaultSetting('tabPadding')).toBe(0);
+    expect([TAB_PADDING_DEFAULT_PX, TAB_PADDING_MIN_PX, TAB_PADDING_MAX_PX]).toEqual([0, 0, 12]);
+    expect(parseSettings('{"tabPadding": -2}').tabPadding).toBe(0);
+    expect(parseSettings('{"tabPadding": 30}').tabPadding).toBe(12);
+    expect(parseSettings('{"tabPadding": 5}').tabPadding).toBe(5);
+    expect(parseSettings('{"tabPadding": "lots"}').tabPadding).toBe(0);
+  });
+  it('grow the tab, and the strip with it, by twice the padding; the close button keeps its size', () => {
+    expect(tabHeight(9, 0)).toBe(tabHeight(9));
+    expect(tabHeight(9, 5)).toBe(tabHeight(9) + 10);
+    expect(tabStripHeight(9, 4, 5)).toBe(22 + 10);
+    const root = document.createElement('div');
+    expect(applyTabLook({ tabTitleSizePt: 9, tabWidth: 128, tabMargin: 4, tabPadding: 5, tabCornerRadius: 6 }, root)).toBe(32);
+    expect(root.style.getPropertyValue('--tp-tab-pad')).toBe('5px');
+    expect(root.style.getPropertyValue('--tp-tab-close-size')).toBe(`${closeButtonSize(9)}px`);
   });
 });
 

@@ -4,7 +4,7 @@
  * as `--tp-tab-*`). A tab shows its shell's icon left of its title, the close button's size.
  *
  * A tab is as tall as its title's line (1.2 times its font's size, none at 0) rounded up to a whole pixel,
- * and TAB_PAD_Y above and below; the strip is Tab margin more, the room above the tabs (and left of the
+ * and TAB_PAD_Y above and below, and Tab padding round it all; the strip is Tab margin more, the room above the tabs (and left of the
  * first), and the tabs run flush into the pane bar below. At the defaults (title 9 pt, margin 4 px) that is
  * an 18 px tab in a 22 px strip (with the shell line over the title, gone now, it was 27 px in 31 px). The
  * frame may keep the strip taller (frame.ts: the system's caption buttons, the Mac's title bar), never
@@ -35,6 +35,14 @@ export const TAB_WIDTH_DEFAULT_PX = 128;
 export const TAB_MARGIN_MIN_PX = 1;
 export const TAB_MARGIN_MAX_PX = 8;
 export const TAB_MARGIN_DEFAULT_PX = 4;
+/**
+ * Tab padding: more room round a tab's title, on every side (titlebar.css `--tp-tab-pad`): the tab is twice
+ * it wider than Tab width and taller than its lines, and the strip taller with it. 0 by default, the tabs as
+ * they were.
+ */
+export const TAB_PADDING_MIN_PX = 0;
+export const TAB_PADDING_MAX_PX = 12;
+export const TAB_PADDING_DEFAULT_PX = 0;
 /** Tab corner round: the radius of a tab's two upper corners (titlebar.css `--tp-tab-radius`), 6 px by default. */
 export const TAB_RADIUS_MIN_PX = 0;
 export const TAB_RADIUS_MAX_PX = 16;
@@ -51,17 +59,17 @@ export function clampTabSize(value: unknown, min: number, max: number, fallback:
 /** A line's height for its size in pt; 0 (no line) none. */
 const lineHeight = (pt: number) => (pt > 0 ? pt * PT_PX * LINE : 0);
 
-/** A tab's height in CSS px for its title's size, in pt (0: no title); 8 px at least. */
-export function tabHeight(titlePt: number): number {
-  return Math.max(TAB_MIN_HEIGHT_PX, Math.ceil(lineHeight(titlePt)) + 2 * TAB_PAD_Y);
+/** A tab's height in CSS px for its title's size, in pt (0: no title), 8 px at least; and Tab padding twice. */
+export function tabHeight(titlePt: number, paddingPx = TAB_PADDING_DEFAULT_PX): number {
+  return Math.max(TAB_MIN_HEIGHT_PX, Math.ceil(lineHeight(titlePt)) + 2 * TAB_PAD_Y) + 2 * paddingPx;
 }
 
 /**
  * The strip's height the tabs want: a tab's and the margin above it.
  * @internal Exported for its tests.
  */
-export function tabStripHeight(titlePt: number, marginPx = TAB_MARGIN_DEFAULT_PX): number {
-  return tabHeight(titlePt) + marginPx;
+export function tabStripHeight(titlePt: number, marginPx = TAB_MARGIN_DEFAULT_PX, paddingPx = TAB_PADDING_DEFAULT_PX): number {
+  return tabHeight(titlePt, paddingPx) + marginPx;
 }
 
 /**
@@ -78,6 +86,7 @@ interface TabLookSettings {
   tabTitleSizePt: number;
   tabWidth: number;
   tabMargin: number;
+  tabPadding: number;
   tabCornerRadius: number;
 }
 
@@ -88,7 +97,8 @@ export function applyTabLook(settings: TabLookSettings, root: HTMLElement = docu
   root.style.setProperty('--tp-tab-close-size', `${closeButtonSize(settings.tabTitleSizePt)}px`);
   root.style.setProperty('--tp-tab-pad-y', `${TAB_PAD_Y}px`);
   root.style.setProperty('--tp-tab-gap', `${settings.tabMargin}px`);
+  root.style.setProperty('--tp-tab-pad', `${settings.tabPadding}px`);
   root.style.setProperty('--tp-tab-radius', `${settings.tabCornerRadius}px`);
   root.classList.toggle('tp-tab-no-title', settings.tabTitleSizePt <= 0);
-  return tabStripHeight(settings.tabTitleSizePt, settings.tabMargin);
+  return tabStripHeight(settings.tabTitleSizePt, settings.tabMargin, settings.tabPadding);
 }

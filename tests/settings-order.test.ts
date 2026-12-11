@@ -37,7 +37,7 @@ const GLOBAL: [string, [string, string][]][] = [
   ]],
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],
-    ['tabMargin', 'Tab margin'], ['tabCornerRadius', 'Tab corner round'],
+    ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
   ]],
   ['Window', [

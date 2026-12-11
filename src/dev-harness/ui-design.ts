@@ -166,7 +166,7 @@ export function designMetrics() {
   const paneRing = focusedPane ? getComputedStyle(focusedPane, '::after') : null;
   const paneLine = paneRing ? { width: parseFloat(paneRing.borderTopWidth), style: paneRing.borderTopStyle, color: paneRing.borderTopColor } : null;
   const settings = getSettings();
-  const wantTab = tabHeight(settings.tabTitleSizePt);
+  const wantTab = tabHeight(settings.tabTitleSizePt, settings.tabPadding);
   // Tab margin: the room above the tabs and left of the first; Tab corner round: their upper corners.
   const margin = settings.tabMargin;
   const radius = `${settings.tabCornerRadius}px`;
@@ -189,7 +189,7 @@ export function designMetrics() {
   const activeBackground = active ? getComputedStyle(active).backgroundColor : '';
   const othersOutlineOk = !!active && others.every((t) => ringOf(t).ok && ringOf(t).color === activeBackground);
   // The close button's room: the tab within its padding.
-  const closeRoom = wantTab - 3;
+  const closeRoom = wantTab - 3 - 2 * settings.tabPadding;
   return {
     tabs: tabs.length,
     tabTop: r1(firstBox.top - bar.top),
@@ -214,7 +214,7 @@ export function designMetrics() {
     icon: lines[0]!.icon,
     iconOk: lines.every((l) => l.iconOk),
     tabWidth: r1(lines[0]!.width),
-    widthOk: lines.every((l) => near(l.width, settings.tabWidth)),
+    widthOk: lines.every((l) => near(l.width, settings.tabWidth + 2 * settings.tabPadding)),
     tabHeight: r1(lines[0]!.height),
     tabHeightWanted: wantTab,
     stripHeight: r1(bar.height),
@@ -226,7 +226,7 @@ export function designMetrics() {
     closeOk: lines.every((l) => !l.close || (l.close.height <= closeRoom + 0.5 && near(l.close.height, closeButtonSize(settings.tabTitleSizePt)))),
     ranges: {
       title: range('tabTitleSizePt'), shell: range('tabShellSizePt'), width: range('tabWidth'),
-      margin: range('tabMargin'), radius: range('tabCornerRadius'),
+      margin: range('tabMargin'), padding: range('tabPadding'), radius: range('tabCornerRadius'),
     },
     // Every tab's title shown, the selected one's too (it was hidden while the shell line was there).
     titlesShown: settings.tabTitleSizePt === 0 || tabs.every((t) => shown(t.querySelector('.tab-title'))),

@@ -182,6 +182,17 @@ fn icon_path(places: &Places, size: &str) -> PathBuf {
         .join(format!("{APP_ID}.png"))
 }
 
+/// The hicolor theme's own folder in the user's data folder touched (its time now), as the icon theme spec
+/// asks of whoever adds or removes icons: icon caches (KDE's `icon-cache.kcache`, GTK's) look at that
+/// folder's time to know their icons changed, and writing into `hicolor/<size>/apps` does not change it.
+/// Without it KDE kept showing the icon it had cached before. A failure is no reason to stop.
+fn touch_theme(places: &Places) {
+    let theme = places.data_home.join("icons/hicolor");
+    if let Err(e) = std::fs::File::open(&theme).and_then(|d| d.set_modified(std::time::SystemTime::now())) {
+        crate::applog::warn(&format!("desktop entry: {} not touched: {e}", theme.display()));
+    }
+}
+
 /// `bytes` at `path` unless it holds them already (written beside it, then moved over it); whether written.
 fn put(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
     if std::fs::read(path).is_ok_and(|have| have == bytes) {
@@ -211,12 +222,17 @@ pub fn ensure(exe: &Path, places: &Places) -> std::io::Result<Outcome> {
             removed = true;
         }
         // The icons made here: only those that are still ours, byte for byte.
+        let mut icons_gone = false;
         for (size, png) in ICONS {
             let path = icon_path(places, size);
             if std::fs::read(&path).is_ok_and(|have| have == png) {
                 std::fs::remove_file(&path)?;
                 removed = true;
+                icons_gone = true;
             }
+        }
+        if icons_gone {
+            touch_theme(places);
         }
         return Ok(if removed {
             Outcome::Removed(found)
@@ -240,6 +256,15 @@ pub fn ensure(exe: &Path, places: &Places) -> std::io::Result<Outcome> {
     let mut wrote = false;
     for (size, png) in ICONS {
         wrote |= put(&icon_path(places, size), png)?;
+    }
+    // Also when the folder is older than the icons in it: written by a run from before it was touched.
+    let theme_time = std::fs::metadata(places.data_home.join("icons/hicolor")).and_then(|m| m.modified());
+    let stale = ICONS.iter().any(|(size, _)| {
+        let icon = std::fs::metadata(icon_path(places, size)).and_then(|m| m.modified());
+        matches!((&theme_time, icon), (Ok(theme), Ok(icon)) if icon > *theme)
+    });
+    if wrote || stale {
+        touch_theme(places);
     }
     // Last: an entry whose icons are in place.
     wrote |= put(&own, text.as_bytes())?;
@@ -276,6 +301,24 @@ mod tests {
             .map(|(k, v)| (k.to_string(), OsString::from(v)))
             .collect();
         move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn new_icons_touch_the_theme_folder_so_icon_caches_read_them_again() {
+        let root = scratch("touch");
+        let at = places(&root);
+        let theme = at.data_home.join("icons/hicolor");
+        std::fs::create_dir_all(theme.join("128x128/apps")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        std::fs::File::open(&theme).unwrap().set_modified(old).unwrap();
+        let when = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        assert!(when(&theme) <= old + std::time::Duration::from_secs(1));
+        assert_eq!(ensure(Path::new("/opt/termpaper"), &at).unwrap(), Outcome::Written);
+        assert!(when(&theme) > old + std::time::Duration::from_secs(3600), "hicolor/ was not touched");
+        // Icons in place from an earlier run, the folder older than they are: touched, nothing written.
+        std::fs::File::open(&theme).unwrap().set_modified(old).unwrap();
+        assert_eq!(ensure(Path::new("/opt/termpaper"), &at).unwrap(), Outcome::Current);
+        assert!(when(&theme) > old + std::time::Duration::from_secs(3600), "a stale hicolor/ was not touched");
     }
 
     #[test]
