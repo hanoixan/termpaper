@@ -90,7 +90,7 @@ export async function exampleTiles(): Promise<SceneResult> {
     const map = '#.+>~@gor!$?';
     await pane.send(`cv;k=${k};v=1;w=256;h=192`, withConfig(tilesPage, { scale: 1 }));
     await pane.send(`td;k=${k};t=100;v=1;g=16x12;nf;a=stretch`);
-    const row = (t: number, bg: number) => `\x1b]1338;d;k=${k};t=${t};u=32;n=95\x07\x1b[${bg}m${map}\x1b[49m\x1b]1338;d;k=${k}\x07\r\n`;
+    const row = (t: number, bg: number) => `\x1b]1533;d;k=${k};t=${t};u=32;n=95\x07\x1b[${bg}m${map}\x1b[49m\x1b]1533;d;k=${k}\x07\r\n`;
     await pane.feed(row(100, 41) + row(100, 44) + row(196, 41));
     await pane.settle(800);
     const lit = [...map].map((_, i) => cellMean(pane, i, 0));
@@ -131,8 +131,8 @@ export async function exampleBanner(): Promise<SceneResult> {
     await cut(32, 1, 32, 2);
     await cut(219, 2, 119, 4);
     // The top row of each block: 'I' is ### over .#. there; 'w' is ... over #.#
-    await pane.feed(`\x1b[31m\x1b]1338;d;k=${k};t=73\x07I   \x1b]1338;d;k=${k};t=32\x07  \x1b]1338;d;k=${k}\x07\r\n`
-      + `\x1b]1338;d;k=${k};t=219\x07w\x1b]1338;d;k=${k}\x07\x1b[39m\r\n`);
+    await pane.feed(`\x1b[31m\x1b]1533;d;k=${k};t=73\x07I   \x1b]1533;d;k=${k};t=32\x07  \x1b]1533;d;k=${k}\x07\r\n`
+      + `\x1b]1533;d;k=${k};t=219\x07w\x1b]1533;d;k=${k}\x07\x1b[39m\r\n`);
     await pane.settle(800);
     const ink = (p: Rgba) => !near(p, BACKGROUND, 30) && p[0] > p[1] + 40;
     const blank = (p: Rgba) => near(p, BACKGROUND, 12);

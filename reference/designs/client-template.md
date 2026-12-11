@@ -59,17 +59,17 @@ SOH = 0x01    # Start of Heading — input-direction message introducer
 
 **Output direction** (application writes to stdout):
 ```
-OSC 1338 header:  ESC ] 1338;       (bytes: 1B 5D 31 33 33 38 3B)
+OSC 1533 header:  ESC ] 1533;       (bytes: 1B 5D 31 35 33 33 3B)
 ```
 
 **Input direction** (terminal writes to application's stdin):
 ```
-SOH 1338 header:  SOH 1338;         (bytes: 01 31 33 33 38 3B)
+SOH 1533 header:  SOH 1533;         (bytes: 01 31 35 33 33 3B)
 ```
 
 Both directions terminate with `BEL` (0x07). The output direction also accepts `ESC \` (0x1B 0x5C) as a terminator, but input MUST use BEL only (ESC is unsafe through ConPTY).
 
-### 1338 Message Format
+### 1533 Message Format
 
 ```
 <header><command>[;key=value | ;flag]*[:<base64-payload>]<BEL>
@@ -82,9 +82,9 @@ Both directions terminate with `BEL` (0x07). The output direction also accepts `
 
 ### Legacy 7770 Protocol (TCP Mode)
 
-The legacy protocol uses OSC 7770 and a TCP side-channel for input. It exists for terminals that don't support 1338. Mode is selected by the `TERMPAPER_USE_TCP` environment variable:
+The legacy protocol uses OSC 7770 and a TCP side-channel for input. It exists for terminals that don't support 1533. Mode is selected by the `TERMPAPER_USE_TCP` environment variable:
 
-- **If `TERMPAPER_USE_TCP` is absent**: use 1338 protocol (default)
+- **If `TERMPAPER_USE_TCP` is absent**: use 1533 protocol (default)
 - **If `TERMPAPER_USE_TCP` is set**: use legacy 7770 + TCP
 
 Legacy 7770 wire format:
@@ -94,7 +94,7 @@ ESC ] 7770; T <comma-separated key=value> [;<base64-payload>] BEL
 
 Legacy 7770 input arrives over a TCP connection to `127.0.0.1:<TERMPAPER_INPUT_PORT>` as newline-delimited messages. The client sends `<client_id>\n` as a handshake upon connecting.
 
-**Implementation note**: The legacy protocol is optional. New SDKs MAY implement only 1338. If implementing both, the mode check should happen once at construction time.
+**Implementation note**: The legacy protocol is optional. New SDKs MAY implement only 1533. If implementing both, the mode check should happen once at construction time.
 
 ### Compression
 
@@ -105,7 +105,7 @@ Legacy 7770 input arrives over a TCP connection to `127.0.0.1:<TERMPAPER_INPUT_P
 
 ### Chunk Budgets
 
-- **1338 mode**: 48,000 base64 bytes per message part (leaves room within the 64 KB max)
+- **1533 mode**: 48,000 base64 bytes per message part (leaves room within the 64 KB max)
 - **7770 mode**: 4,000 base64 bytes per chunk
 
 ---
@@ -116,20 +116,20 @@ This module handles encoding and parsing individual messages. It is pure (no I/O
 
 ### 3.1 Functions to Implement
 
-#### `encode_1338(cmd, kvs, payload?) → string`
+#### `encode_1533(cmd, kvs, payload?) → string`
 
-Build a complete OSC 1338 escape sequence for stdout.
+Build a complete OSC 1533 escape sequence for stdout.
 
 ```
 Input:  cmd="c", kvs={"h": "10", "i": "0", "z": true}, payload=null
-Output: "\x1b]1338;c;h=10;i=0;z\x07"
+Output: "\x1b]1533;c;h=10;i=0;z\x07"
 
 Input:  cmd="c", kvs={"h": "10"}, payload="<html>Hello</html>"
-Output: "\x1b]1338;c;h=10:<base64-of-payload>\x07"
+Output: "\x1b]1533;c;h=10:<base64-of-payload>\x07"
 ```
 
 Algorithm:
-1. Start with `ESC ] 1338; <cmd>`
+1. Start with `ESC ] 1533; <cmd>`
 2. For each key-value pair:
    - If value is boolean `true`: append `;key`
    - If value is boolean `false`: **skip entirely** (do not emit)
@@ -141,13 +141,13 @@ Algorithm:
    - Append `:<base64>`
 4. Append `BEL`
 
-#### `encode_1338_raw(cmd, kvs, b64_payload) → string`
+#### `encode_1533_raw(cmd, kvs, b64_payload) → string`
 
-Same as `encode_1338` but accepts a pre-encoded base64 string (used by the chunking transport layer). Does not compress or re-encode.
+Same as `encode_1533` but accepts a pre-encoded base64 string (used by the chunking transport layer). Does not compress or re-encode.
 
-#### `parse_1338(body) → (cmd, kvs, payload)`
+#### `parse_1533(body) → (cmd, kvs, payload)`
 
-Parse a 1338 message body (content between the header and terminator, i.e., after `1338;` is stripped by the stdin reader).
+Parse a 1533 message body (content between the header and terminator, i.e., after `1533;` is stripped by the stdin reader).
 
 ```
 Input:  "c;h=10;i=0;z:PGh0bWw+..."
@@ -197,21 +197,21 @@ Body is the content between `ESC ] 7770; T` and `BEL`. Split on first `;` to sep
 
 Handles splitting large payloads into multiple protocol messages. Writes directly to stdout.
 
-### 4.1 `send_chunked_1338(cmd, kvs, payload)`
+### 4.1 `send_chunked_1533(cmd, kvs, payload)`
 
-Encode and send a 1338 message, splitting into multipart if the base64 payload exceeds `CHUNK_BUDGET_1338` (48,000 bytes).
+Encode and send a 1533 message, splitting into multipart if the base64 payload exceeds `CHUNK_BUDGET_1533` (48,000 bytes).
 
 **Single message path** (base64 length <= budget):
 ```
-ESC]1338;<cmd>;key=val:<full-base64>BEL
+ESC]1533;<cmd>;key=val:<full-base64>BEL
 ```
 
 **Multipart path** (base64 length > budget):
 ```
-Part 0: ESC]1338;<cmd>;<original-kvs>;p:<chunk0-b64>BEL    (first part: all kvs + p flag)
-Part 1: ESC]1338;<cmd>;p:<chunk1-b64>BEL                   (middle: only p flag)
+Part 0: ESC]1533;<cmd>;<original-kvs>;p:<chunk0-b64>BEL    (first part: all kvs + p flag)
+Part 1: ESC]1533;<cmd>;p:<chunk1-b64>BEL                   (middle: only p flag)
 ...
-Part N: ESC]1338;<cmd>:<chunkN-b64>BEL                     (final: no p flag)
+Part N: ESC]1533;<cmd>:<chunkN-b64>BEL                     (final: no p flag)
 ```
 
 Key rules:
@@ -249,7 +249,7 @@ The stdin reader runs on a daemon background thread. It reads stdin character-by
 ```
 StdinReader(
     on_message: callback(string) → void,   # called with message body (after header stripped)
-    use_1338: bool,                         # protocol mode
+    use_1533: bool,                         # protocol mode
     client_id: string | null,               # for TCP handshake (legacy only)
 )
 ```
@@ -261,7 +261,7 @@ Internal state:
 
 ### 5.2 Console Raw Mode
 
-Before reading stdin in 1338 mode, the reader MUST put the terminal into character-at-a-time mode. Without this, stdin blocks until a newline in canonical/cooked mode, and SOH-framed messages never arrive.
+Before reading stdin in 1533 mode, the reader MUST put the terminal into character-at-a-time mode. Without this, stdin blocks until a newline in canonical/cooked mode, and SOH-framed messages never arrive.
 
 **Unix (termios)**:
 ```
@@ -281,18 +281,18 @@ On stop, restore the saved settings.
 
 Provide a `reapply_raw_mode()` method — the shell resets terminal mode during suspend/resume (SIGTSTP), and the client needs to re-enter raw mode after resuming.
 
-### 5.3 Input State Machine (1338 Mode)
+### 5.3 Input State Machine (1533 Mode)
 
 The reader scans stdin for SOH-framed messages:
 
 ```
-Format: SOH 1338; <body> BEL
+Format: SOH 1533; <body> BEL
 ```
 
 States:
 ```
 NORMAL → on SOH → READING_HEADER
-READING_HEADER → accumulate chars until 5 collected ("1338;")
+READING_HEADER → accumulate chars until 5 collected ("1533;")
     → if match → IN_FRAME
     → if no match → flush SOH + accumulated chars to input_buffer → NORMAL
 IN_FRAME → accumulate chars until BEL
@@ -340,7 +340,7 @@ A second daemon thread connects to `127.0.0.1:<TERMPAPER_INPUT_PORT>`:
 
 ### 5.6 Lifecycle
 
-- `start()`: Set up raw mode (1338), start stdin thread (and TCP thread if legacy)
+- `start()`: Set up raw mode (1533), start stdin thread (and TCP thread if legacy)
 - `stop()`: Signal threads, restore console mode, close TCP socket
 - Threads are daemon threads (do not prevent process exit)
 
@@ -363,8 +363,8 @@ client_id: string = random_hex(8)             # 8-char hex, e.g., "a1b2c3d4"
 listeners: map<string, list<callback>>        # event name → handlers
 pending_responses: map<string, (event, data)> # handle → (threading event, result)
 
-# 1338-specific
-use_1338: bool = (env TERMPAPER_USE_TCP is absent)
+# 1533-specific
+use_1533: bool = (env TERMPAPER_USE_TCP is absent)
 channel_id_counter: u8 = 0                   # wraps at 256
 active_channel: int | null = null
 pending_channels: map<int, event>            # channel_id → threading event
@@ -395,14 +395,14 @@ Display HTML content inline in the terminal. Returns a handle/channel ID string.
 - `rows`: terminal rows to reserve (1–65535)
 - `lifetime`: what happens when the content ends (the program exits or is suspended, its scope or channel ends, or it is replaced): `"f"` (the default) freezes it to a still in place; `"r"` removes it, erasing its rows, which the terminal may delete at the next prompt (RFC 8, 8.1). Any other value is refused. On the wire it is `l=r`; `f` is the default and is never sent
 
-**1338 implementation:**
+**1533 implementation:**
 1. Ensure stdin reader is started (lazy start)
 2. Allocate next channel ID (0–255, wrapping)
-3. Send `s` (start channel) command: `ESC]1338;s;i=<channel_id>BEL`
+3. Send `s` (start channel) command: `ESC]1533;s;i=<channel_id>BEL`
 4. Wait up to 2 seconds for `r` (ready) response via threading event
 5. On timeout: raise error
 6. On success: store as active channel
-7. Send content via `send_chunked_1338("c", {h: rows, i: channel_id} plus {l: "r"} when lifetime is "r", html)`
+7. Send content via `send_chunked_1533("c", {h: rows, i: channel_id} plus {l: "r"} when lifetime is "r", html)`
 8. Write `rows` newlines to stdout (reserves screen space)
 9. Flush stdout
 10. Cache html, rows, lifetime for rebuild
@@ -419,10 +419,10 @@ Display HTML content inline in the terminal. Returns a handle/channel ID string.
 
 Send a named event with JSON payload to the displayed content.
 
-**1338 implementation:**
+**1533 implementation:**
 1. If no active channel, return silently
 2. JSON-encode: `{"name": name, "data": data}`
-3. Send: `ESC]1338;x;i=<active_channel>:<base64-of-json>BEL`
+3. Send: `ESC]1533;x;i=<active_channel>:<base64-of-json>BEL`
 
 **7770 implementation:**
 1. JSON-encode data
@@ -451,10 +451,10 @@ Remove a previously registered event handler.
 
 Query the terminal window dimensions in CSS pixels.
 
-**1338 implementation:**
+**1533 implementation:**
 1. Ensure reader started
 2. Allocate next handle
-3. Send: `ESC]1338;mq;h=<handle>;wh;wwBEL` (`wh` and `ww` are valueless flags)
+3. Send: `ESC]1533;mq;h=<handle>;wh;wwBEL` (`wh` and `ww` are valueless flags)
 4. Wait up to `timeout` seconds for `mr` response
 5. Return `{widthPx: ..., heightPx: ...}` or raise timeout error
 
@@ -467,8 +467,8 @@ Query the terminal window dimensions in CSS pixels.
 
 Close and remove the displayed content.
 
-**1338 implementation:**
-1. If active channel exists, send: `ESC]1338;e;i=<active_channel>BEL`
+**1533 implementation:**
+1. If active channel exists, send: `ESC]1533;e;i=<active_channel>BEL`
 2. Flush stdout
 3. Clear active channel, reset rows to 0
 
@@ -505,9 +505,9 @@ Output: ("file.txt", <decoded bytes>)
 
 The stdin reader calls back with raw message bodies. The client dispatches based on command:
 
-#### 1338 Dispatch (`_handle_incoming_1338`)
+#### 1533 Dispatch (`_handle_incoming_1533`)
 
-Parse with `parse_1338(body)` → `(cmd, kvs, payload)`.
+Parse with `parse_1533(body)` → `(cmd, kvs, payload)`.
 
 **Wrap the entire handler in a try/catch** — malformed input must never crash the reader thread. Catch value/parse/JSON errors and silently drop the message.
 
@@ -623,8 +623,8 @@ All client SDKs MUST pass these conformance vectors. See `spec/vectors/README.md
 
 ### 8.2 Required Test Categories
 
-1. **Protocol encoding**: Verify `encode_1338` produces correct wire format (boolean true → valueless flag, boolean false → omitted, string values → `key=value`)
-2. **Protocol parsing**: Verify `parse_1338` correctly splits command, kvs, and payload; verify `z` flag is consumed (removed from returned kvs)
+1. **Protocol encoding**: Verify `encode_1533` produces correct wire format (boolean true → valueless flag, boolean false → omitted, string values → `key=value`)
+2. **Protocol parsing**: Verify `parse_1533` correctly splits command, kvs, and payload; verify `z` flag is consumed (removed from returned kvs)
 3. **Payload encoding**: Verify base64 roundtrip, compression threshold, compression flag
 4. **Chunking**: Verify single-message path (under budget) and multipart path (over budget); verify `p` flag presence/absence; verify kvs only on first part
 5. **Stdin reader**: Verify SOH-frame detection; verify non-protocol bytes go to input buffer; verify EOF handling
@@ -702,7 +702,7 @@ Follow the target language's conventions:
 
 ## Appendix A: Command Reference
 
-All 1338 commands, for quick reference. See `reference/designs/1338-protocol.md` for the full specification.
+All 1533 commands, for quick reference. See `reference/designs/1533-protocol.md` for the full specification.
 
 | Cmd | Direction | Purpose | Required KVs | Optional KVs |
 |-----|-----------|---------|-------------|--------------|
@@ -741,8 +741,8 @@ Application                              Terminal
 
 ## Appendix C: Key Implementation Pitfalls
 
-1. **Boolean false in kvs**: `encode_1338` must skip `false` values entirely, not stringify them as `"False"` or `"false"`.
-2. **`z` flag leaking**: `parse_1338` must remove `z` from the returned kvs after using it for decompression.
+1. **Boolean false in kvs**: `encode_1533` must skip `false` values entirely, not stringify them as `"False"` or `"false"`.
+2. **`z` flag leaking**: `parse_1533` must remove `z` from the returned kvs after using it for decompression.
 3. **Unbounded input buffer**: Cap the keyboard input buffer (4096 entries) to prevent memory growth.
 4. **Reader thread crash on malformed input**: Wrap the entire incoming message handler in try/catch. Bare int-parsing or JSON-parsing of untrusted input will throw on malformed data.
 5. **Raw mode not restored**: Always restore terminal mode in a finally/defer block, even on unexpected errors. Leaving the terminal in raw mode makes it unusable.

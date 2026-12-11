@@ -2,7 +2,7 @@
  * Pre-parser that intercepts Termpaper OSC sequences from the PTY byte
  * stream before they reach xterm.js: the output parser of RFC 2.7.
  *
- * It recognizes ESC ] 1338 ; <body> BEL (or ESC \) and nothing else. It is
+ * It recognizes ESC ] 1533 ; <body> BEL (or ESC \) and nothing else. It is
  * a state machine in the ECMA-48 / DEC parser model:
  * - CAN or SUB inside a message cancels it (the byte is consumed);
  * - ESC followed by anything but `\` cancels it, and starts a new escape
@@ -14,7 +14,7 @@
  * It holds at most MAX_BODY + 7 bytes between reads.
  *
  * Echoes of the input-direction messages the terminal wrote (ConPTY's
- * `^A1338;…^G`) are not handled here: they are stripped in Rust
+ * `^A1533;…^G`) are not handled here: they are stripped in Rust
  * (src-tauri/src/echo_strip.rs), which sees what was written and removes
  * exactly those. SOH and `^` are ordinary text to this parser.
  *
@@ -33,13 +33,13 @@ const BACKSLASH = 0x5c; // '\'
 const RIGHT_BRACKET = 0x5d; // ']'
 const SEMICOLON = 0x3b; // ';'
 
-/** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1338 ;" and the terminator. */
+/** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1533 ;" and the terminator. */
 const MAX_BODY = MAX_MESSAGE - OUTPUT_FRAME_BYTES;
 
-/** The longest OSC number held while it is read: longer ones are not 1338 and go to the terminal as text. */
+/** The longest OSC number held while it is read: longer ones are not 1533 and go to the terminal as text. */
 const MAX_OSC_ID = 5;
 
-const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
+const OSC_ID_1533 = [0x31, 0x35, 0x33, 0x33]; // "1533"
 
 const enum State {
   /** Text. */
@@ -48,9 +48,9 @@ const enum State {
   Escape,
   /** ESC ] and up to MAX_OSC_ID digits seen. */
   OscNumber,
-  /** In a 1338 body. */
+  /** In a 1533 body. */
   Body,
-  /** ESC seen in a 1338 body. */
+  /** ESC seen in a 1533 body. */
   BodyEscape,
   /** A body too long: dropped up to its terminator or a cancel. */
   Discard,
@@ -65,7 +65,7 @@ export type ParsedSegment =
 export class OscParser {
   private state = State.Ground;
   private oscId: number[] = [];
-  /** The body of the 1338 message being read: never more than MAX_BODY bytes. */
+  /** The body of the 1533 message being read: never more than MAX_BODY bytes. */
   private body = new Uint8Array(MAX_BODY);
   private bodyLength = 0;
 
@@ -176,7 +176,7 @@ export class OscParser {
    * A body being dropped is given as one too long, so the new parser drops the rest of it too.
    */
   pending(): Uint8Array {
-    const frame = [ESC, RIGHT_BRACKET, ...OSC_ID_1338, SEMICOLON];
+    const frame = [ESC, RIGHT_BRACKET, ...OSC_ID_1533, SEMICOLON];
     switch (this.state) {
       case State.Ground:
         return new Uint8Array(0);
@@ -241,7 +241,7 @@ export class OscParser {
 }
 
 function isTarget(id: number[]): boolean {
-  return id.length === OSC_ID_1338.length && id.every((b, idx) => b === OSC_ID_1338[idx]);
+  return id.length === OSC_ID_1533.length && id.every((b, idx) => b === OSC_ID_1533[idx]);
 }
 
 /** Bytes appended one or a few at a time into a buffer that grows by doubling; never spread. */

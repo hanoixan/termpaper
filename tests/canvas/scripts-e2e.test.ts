@@ -99,7 +99,7 @@ describe('canvas check scripts, end to end', () => {
     it('paced, so each page draws before the next canvas is made, canvas 1 freezes showing its last frame', async () => {
       const p = pane('y');
       const framed = new Set<object>();
-      for (const part of stream().split(/(?=\x1b\]1338;)/)) {
+      for (const part of stream().split(/(?=\x1b\]1533;)/)) {
         p.protocol.feed(new TextEncoder().encode(part));
         await new Promise((r) => setTimeout(r, 0));
         for (const page of p.pages) {

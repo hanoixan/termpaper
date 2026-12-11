@@ -28,8 +28,8 @@ export function int(r: () => number, n: number): number {
 
 /** Pieces of the protocol's framing, so random input hits the parser's states often. */
 const PIECES = [
-  '\x1b', '\x1b]', '\x1b]1338;', '\x1b\\', '\x07', '\x18', '\x1a', '\x01', '\x011338;', '^', '^A', '^A1338;', '^G',
-  '1338', '133', ';', ':', '=', ']', '\\', 'k=1', 'hb', 'c;k=1;i=0;cb=0:', 'AAAA', 'PGI+', '\r\n', 'text ', 'é',
+  '\x1b', '\x1b]', '\x1b]1533;', '\x1b\\', '\x07', '\x18', '\x1a', '\x01', '\x011533;', '^', '^A', '^A1533;', '^G',
+  '1533', '153', '133', ';', ':', '=', ']', '\\', 'k=1', 'hb', 'c;k=1;i=0;cb=0:', 'AAAA', 'PGI+', '\r\n', 'text ', 'é',
 ];
 
 /** A random string mixing protocol pieces, random bytes and plain text, about `len` long. */

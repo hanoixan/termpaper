@@ -19,12 +19,12 @@ TABLE = ("  PID USER      %%CPU  RSS  TIME CMD\\n"
          "  412 sean      12.5 2048  0:01 bash\\n"
          "  977 sean       3.0 8192  0:13 python3\\n"
          " 1022 sean       0.0  512  0:00 ps\\n")
-PEN = r"\x1b\]1338;d;k=[^;\x07]+;t=(\d+);o=(\d+),0\x07"
+PEN = r"\x1b\]1533;d;k=[^;\x07]+;t=(\d+);o=(\d+),0\x07"
 
 
 def test_a_table_shows_only_as_its_view_once_its_page_is_ready():
     result = pipe_terminal.run(GLAMIFY + ["sh", "-c", f"printf '{TABLE}'; sleep 1.5"], meta=META, timeout=20,
-                               steps=[("until", "\x1b]1338;cv;"), ("event", 1, "ready", {"v": 1})])
+                               steps=[("until", "\x1b]1533;cv;"), ("event", 1, "ready", {"v": 1})])
     assert result.code == 0, result.err
     heads = result.heads
     assert any(h.startswith("cv") for h in heads) and any(h.startswith("td") for h in heads), heads
@@ -64,7 +64,7 @@ def test_a_full_screen_program_becomes_a_live_view():
     assert "\x1b[?1049h" in quiet and "\x1b[?1049l" in quiet
     alt = quiet[quiet.index("\x1b[?1049h"):quiet.index("\x1b[?1049l")]
     assert "\x1b[2J" not in alt  # glamify drew the screen itself
-    assert re.search(r"\x1b\]1338;d;k=[^;\x07]+;t=\d+;o=0,0\x07", alt)
+    assert re.search(r"\x1b\]1533;d;k=[^;\x07]+;t=\d+;o=0,0\x07", alt)
     assert "11.5" in alt and "done" in quiet[quiet.index("\x1b[?1049l"):]
 
 

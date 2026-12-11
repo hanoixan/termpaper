@@ -2,7 +2,7 @@
 
 <img src="art/termpaper_icon.png" alt="Termpaper icon" width="96" align="right">
 
-Termpaper is a terminal emulator for Windows, macOS and Linux in which command-line programs can show web content: an HTML page in a band of rows, or live pixels from a hidden page bound to ordinary text cells. Programs write OSC 1338 messages to stdout; Termpaper shows the page in a sandboxed frame, and page events come back to the program on stdin. It all goes over the PTY, so it works through SSH and ConPTY, and in a terminal without the protocol the same program prints plain text.
+Termpaper is a terminal emulator for Windows, macOS and Linux in which command-line programs can show web content: an HTML page in a band of rows, or live pixels from a hidden page bound to ordinary text cells. Programs write OSC 1533 messages to stdout; Termpaper shows the page in a sandboxed frame, and page events come back to the program on stdin. It all goes over the PTY, so it works through SSH and ConPTY, and in a terminal without the protocol the same program prints plain text.
 
 It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xtermjs.org/) (TypeScript), and ships a zero-dependency Python client and a single-header C client.
 
@@ -99,7 +99,7 @@ The log, `termpaper.log`, is in `%LOCALAPPDATA%\com.termpaper.app\logs` on Windo
 
 ## Protocol in short
 
-Programs talk to Termpaper with OSC 1338 messages on stdout; replies come back on stdin, framed by SOH … BEL so they survive ConPTY.
+Programs talk to Termpaper with OSC 1533 messages on stdout; replies come back on stdin, framed by SOH … BEL so they survive ConPTY.
 
 In short:
 
@@ -132,7 +132,7 @@ termpaper/
 │   ├── window-*.ts, frame.ts, full-screen.ts      # Windows: sessions, saved sets, the frame and full screen
 │   ├── segment-manager.ts, consent-prompt.ts      # Program content: placing its frames, and the consent bar
 │   ├── protocol/            #   The Termpaper protocol (no DOM, except handlers/)
-│   │   ├── stream.ts        #     Splits PTY bytes into text and 1338 messages
+│   │   ├── stream.ts        #     Splits PTY bytes into text and 1533 messages
 │   │   ├── wire.ts          #     Message grammar, numbers, Base64, gzip
 │   │   ├── limits.ts        #     Every protocol limit (RFC 3.8)
 │   │   ├── multipart.ts     #     Part assembly by routing keys, transfer limits

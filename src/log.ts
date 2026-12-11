@@ -6,7 +6,7 @@
  * TERMPAPER_LOG=info or Settings' "Detailed log (for bug reports)"; otherwise they are dropped there.
  *
  * Use it for every warning and error: `log.warn('tab', 'Could not restore a tab:', e)`. The source is a
- * short name of the part of the app (tab, startup, session, 1338...). Never pass terminal contents or
+ * short name of the part of the app (tab, startup, session, 1533...). Never pass terminal contents or
  * anything a program sent (its output, its page's messages, a blob): the log is for the app's own
  * failures, and a program could fill it. The Rust side bounds what reaches the file anyway (length and
  * rate), and only the app's own windows can write.

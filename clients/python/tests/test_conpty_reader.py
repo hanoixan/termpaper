@@ -44,7 +44,7 @@ def test_a_lone_ctrl_a_reaches_the_program_on_a_real_console(tmp_path):
         time.sleep(0.3)  # raw mode set
         pty.write(b"\x01")
         assert wait_for(log, "K01", 2), f"a lone Ctrl+A was held: {log.read_text(encoding='utf-8')!r}"
-        pty.write(b"\x011338;hr;k=1\x07")
+        pty.write(b"\x011533;hr;k=1\x07")
         assert wait_for(log, "Fhr;k=1", 2), log.read_text(encoding="utf-8")
         pty.write(b"x")
         assert wait_for(log, "K78", 2), log.read_text(encoding="utf-8")
@@ -63,7 +63,7 @@ def test_messages_arrive_at_a_pace_a_dropped_file_needs(tmp_path):
         assert wait_for(log, "ready", 15), pty.output
         time.sleep(0.3)  # raw mode set
         body = "x;k=1;i=0:" + "QUFB" * 16000
-        frames = [f"\x011338;{body}{n}\x07".encode() for n in range(3)]
+        frames = [f"\x011533;{body}{n}\x07".encode() for n in range(3)]
         start = time.monotonic()
         for frame in frames:
             pty.write(frame)

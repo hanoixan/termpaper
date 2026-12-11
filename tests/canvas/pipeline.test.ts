@@ -6,7 +6,7 @@ import { encodeBase64Utf8 } from '../../src/protocol/wire';
 import { createMockTerminal } from '../protocol/mock-terminal';
 import { fakeFactory, fromPage } from './fakes';
 
-const osc = (body: string) => `\x1b]1338;${body}\x07`;
+const osc = (body: string) => `\x1b]1533;${body}\x07`;
 
 function pane(placeholder = false, consent: Consent = 'y') {
   document.body.innerHTML = '';

@@ -25,7 +25,7 @@ class Heartbeat:
         self._last_beat = c._now()
         # Set while no heartbeat is waiting for its hr: close() waits for one that is, so the terminal's
         # answer is read here and never reaches the shell as typed input (the soak of 2026-11-12:
-        # nine_canvases ended with "1338;hr;...;cs=y" on PowerShell's command line).
+        # nine_canvases ended with "1533;hr;...;cs=y" on PowerShell's command line).
         self._beat_answered = threading.Event()
         self._beat_answered.set()
         self._beat_every = heartbeat or c.HEARTBEAT_S  # a long blob stream beats itself this often

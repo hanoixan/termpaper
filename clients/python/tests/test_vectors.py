@@ -55,7 +55,7 @@ def test_malformed(case):
 @pytest.mark.parametrize("case", load("wire")["encodeOutput"])
 def test_encode_output(case):
     keys = [tuple(k) for k in case["keys"]]
-    assert "\x1b]1338;" + body(case["cmd"], keys, case["payload"]) + "\x07" == case["wire"]
+    assert "\x1b]1533;" + body(case["cmd"], keys, case["payload"]) + "\x07" == case["wire"]
 
 
 # ---- the test terminal against the terminal-side scripts ------------------------------------------
@@ -81,6 +81,6 @@ def test_fake_terminal_plays_the_scope_scripts(script):
         if "consent" in step:
             term.consent = step["consent"]
             continue
-        term.write(f"\x1b]1338;{step['send']}\x07")
+        term.write(f"\x1b]1533;{step['send']}\x07")
         assert term.client.got == step["replies"], step
         term.client.got.clear()

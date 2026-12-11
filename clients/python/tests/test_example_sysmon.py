@@ -40,8 +40,8 @@ def test_the_history_keeps_one_reading_a_column_at_least_ten(samples):
 
 def test_a_loaded_page_is_sent_the_whole_history(samples):
     r = sysmon_run("--interval", "1500", "--samples", samples,
-                   steps=[PAGE_UP, ("until", "\x1b]1338;x;"), ("item-event", 0, "@loaded", {}),
-                          ("until", "\x1b]1338;x;"), ("keys", "q")])
+                   steps=[PAGE_UP, ("until", "\x1b]1533;x;"), ("item-event", 0, "@loaded", {}),
+                          ("until", "\x1b]1533;x;"), ("keys", "q")])
     assert r.code == 0, r.err
     assert sent(r) == [("sample", {"sample": [125, 400], "keep": 80}),
                        ("history", {"samples": [[125, 400]], "keep": 80})]

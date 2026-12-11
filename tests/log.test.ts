@@ -65,18 +65,18 @@ describe('the frontend log', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     let now = 0;
     const throttle = new LogThrottle(60000, () => now);
-    for (let i = 0; i < 5; i++) throttle.warn('SyntaxError', '1338', 'a message failed:', 'SyntaxError');
-    throttle.warn('TypeError', '1338', 'a message failed:', 'TypeError');
+    for (let i = 0; i < 5; i++) throttle.warn('SyntaxError', '1533', 'a message failed:', 'SyntaxError');
+    throttle.warn('TypeError', '1533', 'a message failed:', 'TypeError');
     expect(warn.mock.calls).toEqual([
-      ['1338', 'a message failed:', 'SyntaxError'],
-      ['1338', 'a message failed:', 'TypeError'],
+      ['1533', 'a message failed:', 'SyntaxError'],
+      ['1533', 'a message failed:', 'TypeError'],
     ]);
     now = 59999;
-    throttle.warn('SyntaxError', '1338', 'a message failed:', 'SyntaxError');
+    throttle.warn('SyntaxError', '1533', 'a message failed:', 'SyntaxError');
     expect(warn).toHaveBeenCalledTimes(2);
     now = 60000;
-    throttle.warn('SyntaxError', '1338', 'a message failed:', 'SyntaxError');
-    expect(warn).toHaveBeenLastCalledWith('1338', 'a message failed:', 'SyntaxError', '(and 5 more like it since the last)');
+    throttle.warn('SyntaxError', '1533', 'a message failed:', 'SyntaxError');
+    expect(warn).toHaveBeenLastCalledWith('1533', 'a message failed:', 'SyntaxError', '(and 5 more like it since the last)');
     // Its keys are bounded: past them, all others share one.
     for (let i = 0; i < 100; i++) throttle.warn(`k${i}`, 'x', 'y');
     expect(warn.mock.calls.length).toBeLessThan(3 + 100);

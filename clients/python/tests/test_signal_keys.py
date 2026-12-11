@@ -56,7 +56,7 @@ if ending == "crash":
     raise RuntimeError("the program fails")
 """
 
-SC = re.compile(rb"\x1b\]1338;sc;k=([0-9A-Za-z]{6});h")
+SC = re.compile(rb"\x1b\]1533;sc;k=([0-9A-Za-z]{6});h")
 
 
 class Pty:
@@ -131,7 +131,7 @@ def run(tmp_path: Path, ending: str) -> str:
             found = SC.search(child.text())
             time.sleep(0.02)
         assert found, child.text()
-        child.write(b"\x011338;sr;k=" + found.group(1) + b";s=1;cs=y\x07")
+        child.write(b"\x011533;sr;k=" + found.group(1) + b";s=1;cs=y\x07")
         assert wait_for(log, "page off", 10), log.read_text(encoding="utf-8")
         time.sleep(0.2)
         child.write(b"\x03")  # Ctrl+C as Termpaper writes it when the page leaves it

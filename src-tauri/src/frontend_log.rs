@@ -600,42 +600,42 @@ mod tests {
     fn a_source_has_a_burst_then_waits_for_the_refill_and_says_what_it_dropped() {
         let mut r = Run::new();
         for i in 0..BURST as usize {
-            assert_eq!(r.warn("1338", &format!("m{i}")).len(), 1);
+            assert_eq!(r.warn("1533", &format!("m{i}")).len(), 1);
         }
         for i in 0..30 {
-            assert!(r.warn("1338", &format!("d{i}")).is_empty());
+            assert!(r.warn("1533", &format!("d{i}")).is_empty());
         }
         r.at(1);
         assert_eq!(
-            r.warn("1338", "next"),
+            r.warn("1533", "next"),
             [
-                "frontend [main] 1338: 30 line(s) dropped (too many at once)",
-                "frontend warn [main] 1338: next"
+                "frontend [main] 1533: 30 line(s) dropped (too many at once)",
+                "frontend warn [main] 1533: next"
             ]
         );
-        assert!(r.warn("1338", "and").is_empty());
+        assert!(r.warn("1533", "and").is_empty());
     }
 
     #[test]
     fn one_source_spending_its_burst_leaves_the_others_and_its_errors_heard() {
         let mut r = Run::new();
         for i in 0..1000 {
-            r.warn("1338", &format!("bad {i}"));
+            r.warn("1533", &format!("bad {i}"));
         }
         assert_eq!(
             r.warn("session", "Could not save"),
             ["frontend warn [main] session: Could not save"]
         );
         assert_eq!(
-            r.say(Level::Warn, "w2", "1338", "its own pane"),
-            ["frontend warn [w2] 1338: its own pane"]
+            r.say(Level::Warn, "w2", "1533", "its own pane"),
+            ["frontend warn [w2] 1533: its own pane"]
         );
         // The same source's errors have a bucket of their own (and say what its warnings dropped).
         assert_eq!(
-            r.say(Level::Error, "main", "1338", "an error"),
+            r.say(Level::Error, "main", "1533", "an error"),
             [
-                "frontend [main] 1338: 980 line(s) dropped (too many at once)",
-                "frontend error [main] 1338: an error"
+                "frontend [main] 1533: 980 line(s) dropped (too many at once)",
+                "frontend error [main] 1533: an error"
             ]
         );
     }

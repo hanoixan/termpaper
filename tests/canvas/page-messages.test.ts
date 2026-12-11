@@ -77,7 +77,7 @@ describe('a page message that cannot be sent (RFC 7.2)', () => {
     fromPage(pages[0], 'click', 1);
     expect(pages[0].posted).toContainEqual({ name: '_send_error', data: expect.objectContaining({ name: 'click' }) });
     // The page's name for its message is not logged.
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a page message was not sent: the program is no longer listening');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a page message was not sent: the program is no longer listening');
     // The reason is the real one: a small message to a scope that is gone was not "too large".
     const sent = pages[0].posted.find((m: any) => m.name === '_send_error') as any;
     expect(sent.data.error).toBe('the program is no longer listening');

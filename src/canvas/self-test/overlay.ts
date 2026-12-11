@@ -7,7 +7,7 @@ const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d'); g.fillStyle = '${fill}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
 });</script>`;
 
-const osc = (body: string) => `\x1b]1338;${body}\x07`;
+const osc = (body: string) => `\x1b]1533;${body}\x07`;
 const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 const rgba = (packed: number): Rgba => [(packed >>> 24) & 255, (packed >>> 16) & 255, (packed >>> 8) & 255, packed & 255];

@@ -69,7 +69,7 @@ def test_mask_mode_draws_a_run_over_blue_cells_under_a_border_and_caption(photo)
     assert r.code == 0, r.err
     assert "td;k=1;t=1;v=1;r=20;c=80;m=4" in r.heads and "dr;k=1;t=1" not in r.heads
     raw = r.quiet  # heartbeats out: one landing inside the run would break the slice
-    run_text = raw[raw.index("d;k=1;t=1\x07") + len("d;k=1;t=1\x07"):raw.index("\x1b]1338;d;k=1\x07")]
+    run_text = raw[raw.index("d;k=1;t=1\x07") + len("d;k=1;t=1\x07"):raw.index("\x1b]1533;d;k=1\x07")]
     lines = run_text.split("\r\n")
     assert len(lines) == 21 and lines[-1] == ""                       # 20 rows, each ended by CR LF
     assert lines[0] == "┌" + "─" * 78 + "┐"            # the border's top
@@ -204,7 +204,7 @@ class Stderr:
 
     def write(self, s):
         if s.strip():
-            self.lines.append((s, self.run.screen.raw.endswith("\x1b]1338;sc;k=1;x\x07")))
+            self.lines.append((s, self.run.screen.raw.endswith("\x1b]1533;sc;k=1;x\x07")))
 
     def flush(self):
         pass
@@ -259,7 +259,7 @@ def test_ctrl_c_while_it_waits_to_start_ends_it_with_no_fallback_line(photo, wai
     assert "cannot show pictures" not in r.text and r.heads[-1] == "sc;k=1;x"
 
 
-END_OF_RUN = "\x1b]1338;d;k=1\x07"
+END_OF_RUN = "\x1b]1533;d;k=1\x07"
 
 
 def test_ctrl_c_mid_mask_draw_ends_the_run_and_resets_the_colors(monkeypatch, photo):
@@ -278,7 +278,7 @@ def test_ctrl_c_mid_mask_draw_ends_the_run_and_resets_the_colors(monkeypatch, ph
     assert run_.finish() == 0
     raw = run_.screen.raw
     tail = raw[raw.index("\x1b[44m"):]
-    assert tail.endswith(END_OF_RUN + "\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(tail[-200:])
+    assert tail.endswith(END_OF_RUN + "\x1b[0m\x1b]1533;sc;k=1;x\x07"), repr(tail[-200:])
 
 
 INTERRUPT_MID_DRAW = r"""
@@ -314,4 +314,4 @@ def test_a_sigint_mid_mask_draw_ends_the_run_and_resets_the_colors(photo):
     assert (r.code, r.err) == (0, "")
     raw = r.quiet
     tail = raw[raw.index("\x1b[44m"):]
-    assert END_OF_RUN in tail and tail.endswith("\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(tail[-200:])
+    assert END_OF_RUN in tail and tail.endswith("\x1b[0m\x1b]1533;sc;k=1;x\x07"), repr(tail[-200:])

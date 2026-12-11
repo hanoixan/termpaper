@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * termpaper.h: single-header client for the Termpaper protocol (OSC 1338).
+ * termpaper.h: single-header client for the Termpaper protocol (OSC 1533).
  * Spec: spec/termpaper-rfc.md
  *
  * In exactly one C file:
@@ -276,7 +276,7 @@ typedef struct { const char *key; const char *value; } termpaper_kv_t;  /* value
 /** Parse a message body in place. Returns the number of keys, or -1 if malformed. Past max_kvs distinct keys,
  *  the later new keys are skipped, not the message (RFC 3.1: unknown keys are ignored). */
 int  termpaper_parse(char *body, const char **cmd, termpaper_kv_t *kvs, int max_kvs, const char **payload);
-/** "ESC ] 1338 ; <cmd><keys>[:<payload>] BEL"; `keys` like ";k=1;i=0". Returns its length, or -1. */
+/** "ESC ] 1533 ; <cmd><keys>[:<payload>] BEL"; `keys` like ";k=1;i=0". Returns its length, or -1. */
 int  termpaper_encode(char *out, size_t cap, const char *cmd, const char *keys, const char *payload);
 
 #ifdef __cplusplus
@@ -328,7 +328,7 @@ BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); /* RtlGenRandom */
 #define TP_REPLY_MS      2000.0
 #define TP_HR_TIMEOUT_MS 10000.0              /* RFC 6.5: an hb unanswered this long, the scope is taken as lapsed */
 #define TP_MAX_SENT      4096                 /* RFC 6.5: hashes kept for the heartbeat's check, at most */
-#define TP_MAX_FRAME     65536                /* RFC 3.5: a message, SOH 1338; and BEL included */
+#define TP_MAX_FRAME     65536                /* RFC 3.5: a message, SOH 1533; and BEL included */
 #define TP_MAX_BODY      (TP_MAX_FRAME - 7)
 #define TP_MAX_LISTENERS 64
 #define TP_MAX_SUBS      8
@@ -736,8 +736,8 @@ int termpaper_parse(char *body, const char **cmd, termpaper_kv_t *kvs, int max_k
 }
 
 int termpaper_encode(char *out, size_t cap, const char *cmd, const char *keys, const char *payload) {
-    int n = payload ? snprintf(out, cap, "\x1b]1338;%s%s:%s\a", cmd, keys, payload)
-                    : snprintf(out, cap, "\x1b]1338;%s%s\a", cmd, keys);
+    int n = payload ? snprintf(out, cap, "\x1b]1533;%s%s:%s\a", cmd, keys, payload)
+                    : snprintf(out, cap, "\x1b]1533;%s%s\a", cmd, keys);
     return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
@@ -905,7 +905,7 @@ typedef struct { char kind; unsigned id; } tp__key_page;
 typedef struct { char kind; unsigned id; termpaper_input_filter_cb cb; void *ctx; } tp__filter;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
-/* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1338;" after a SOH),
+/* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1533;" after a SOH),
    2 a message's body, 3 a body too long, dropped up to its BEL. */
 typedef struct {
     int state, hdr;
@@ -1101,7 +1101,7 @@ static void tp__set_end_frame(termpaper_t *tp, const char *k) {
     tp__end_len = 0;
     if (k && k[0]) {
         tp__out_fd = fileno(tp->out);
-        n = snprintf(tp__end_frame, sizeof tp__end_frame, "\x1b]1338;sc;k=%s;x\a", k);
+        n = snprintf(tp__end_frame, sizeof tp__end_frame, "\x1b]1533;sc;k=%s;x\a", k);
         if (n > 0 && (size_t)n < sizeof tp__end_frame) tp__end_len = n;
     }
     sigprocmask(SIG_SETMASK, &old, NULL);
@@ -1365,7 +1365,7 @@ static void tp__push_sent(termpaper_t *tp) {
 /* One body. A body built from tp->k is built inside the caller's frame (tp__hold), after a Ctrl+Z is taken. */
 static void tp__write_body(termpaper_t *tp, const char *body, int hashed) {
     tp__hold(tp);
-    fputs("\x1b]1338;", tp->out);
+    fputs("\x1b]1533;", tp->out);
     fputs(body, tp->out);
     fputc('\a', tp->out);
     if (hashed) {
@@ -2347,12 +2347,12 @@ static void tp__handle(termpaper_t *tp, char *body) {
 #define tp__scan_held(s) ((size_t)(s)->hdr + ((s)->state == 2 ? (s)->len : 0))
 
 /* One byte of stdin through the scanner of RFC 2.7: a message's body goes to `frame` (NUL-ended, the
-   scanner's own buffer), every other byte to `key`, in order. A SOH not followed by "1338;" is a key, and
+   scanner's own buffer), every other byte to `key`, in order. A SOH not followed by "1533;" is a key, and
    so are the bytes after it; a control character (DEL, a byte past ASCII) inside a message cancels it and
    is itself parsed again; a message longer than TP_MAX_FRAME is dropped up to its BEL or a control
    character. Nothing is dropped for want of memory but the message being read. */
 static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*frame)(char *, void *), void *ctx) {
-    static const char header[] = "1338;";
+    static const char header[] = "1533;";
     unsigned char u = (unsigned char)c;
     int printable = u >= 0x20 && u <= 0x7e;
     switch (s->state) {
@@ -2404,7 +2404,7 @@ static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*f
 /* No input at `now` (ms): a SOH, and the header after it, held TP_HEADER_WAIT_MS since its last byte are keys
    (RFC 2.7: Ctrl+A alone must not wait for the next key). A message's body never times out. */
 static void tp__scan_idle(tp__scanner *s, double now, void (*key)(char, void *), void *ctx) {
-    static const char header[] = "1338;";
+    static const char header[] = "1533;";
     if (s->state != 1 || now - s->at < TP_HEADER_WAIT_MS) return;
     if (key) { key('\x01', ctx); for (int i = 0; i < s->hdr; i++) key(header[i], ctx); }
     s->state = 0;

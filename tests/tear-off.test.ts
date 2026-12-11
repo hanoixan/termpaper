@@ -145,7 +145,7 @@ describe('a torn-off tab\'s payload', () => {
   });
 
   it('carries the output its consent bar held, so the new window asks again and loses none of it (RFC 6.7)', () => {
-    const held = new TextEncoder().encode('\x1b]1338;sc;k=AAAAAA\x07\x00\xffafter');
+    const held = new TextEncoder().encode('\x1b]1533;sc;k=AAAAAA\x07\x00\xffafter');
     const leaf = {
       paneId: 'p7', sessionId: 'held-session',
       serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null, heldOutput: () => held },

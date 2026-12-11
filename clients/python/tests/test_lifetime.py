@@ -273,7 +273,7 @@ def test_a_replay_cut_by_a_ctrl_z_stops_there_and_writes_no_more_rows(monkeypatc
 
     def ctrl_z_inside_the_first_replayed_content(s):
         write(s)
-        if s.startswith("\x1b]1338;c;k=2;i=0") and not stops:
+        if s.startswith("\x1b]1533;c;k=2;i=0") and not stops:
             tstp(SIGTSTP, None)  # mid-frame: the stop comes once the frame (and its rows) is out
     monkeypatch.setattr(term, "write", ctrl_z_inside_the_first_replayed_content)
     term.lapsed = True

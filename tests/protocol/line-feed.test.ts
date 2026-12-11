@@ -345,7 +345,7 @@ describe('LineFeedHandler', () => {
     }
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key' }, source: a.contentWindow }));
     expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
-    expect(warn).toHaveBeenCalledWith('1338', 'a page message was not sent: the program is no longer listening');
+    expect(warn).toHaveBeenCalledWith('1533', 'a page message was not sent: the program is no longer listening');
   });
 
   it('tells the page, and logs, when its message cannot be sent (too large, RFC 3.5, 7.2)', () => {
@@ -448,7 +448,7 @@ describe('LineFeedHandler', () => {
       await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
       expect(t.frames()).toEqual([]);
     }
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a frame could not be frozen:', 'Error');
   });
 
   it('logs frames that cannot be frozen once a minute, however many a program sends', async () => {
@@ -460,7 +460,7 @@ describe('LineFeedHandler', () => {
     }
     for (const frame of t.frames()) load(frame);
     await vi.waitFor(() => expect(t.root.querySelectorAll('img[data-still="empty"]').length).toBe(5));
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a frame could not be frozen:', 'Error');
   });
 
   it('freezes content that has not loaded after 2 s', async () => {

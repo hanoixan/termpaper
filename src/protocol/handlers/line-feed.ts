@@ -337,7 +337,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       return;
     }
     item.state = 'freezing';
-    this.freezeItem(item).catch((err) => this.failures.warn(`freeze ${errorKind(err)}`, '1338', 'a frame could not be frozen:', errorKind(err)));
+    this.freezeItem(item).catch((err) => this.failures.warn(`freeze ${errorKind(err)}`, '1533', 'a frame could not be frozen:', errorKind(err)));
   }
 
   /**
@@ -375,7 +375,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       try {
         still = await this.freeze(item.element, size);
       } catch (err) {
-        this.failures.warn(`freeze ${errorKind(err)}`, '1338', 'a frame could not be frozen:', errorKind(err));
+        this.failures.warn(`freeze ${errorKind(err)}`, '1533', 'a frame could not be frozen:', errorKind(err));
         still = null;
       }
     }

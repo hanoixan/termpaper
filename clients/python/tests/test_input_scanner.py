@@ -76,7 +76,7 @@ def test_the_reader_passes_a_lone_soh_on_while_waiting_for_input(monkeypatch):
     assert typed == ["\x01"]
 
 
-PIECES = ["\x01", "\x011338;", "1338;", "\x07", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "é", "a", "13"]
+PIECES = ["\x01", "\x011533;", "1533;", "\x07", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "é", "a", "15"]
 
 
 def test_fuzz_cutting_the_input_changes_nothing():
@@ -94,7 +94,7 @@ def test_fuzz_cutting_the_input_changes_nothing():
 
 def test_a_stray_header_never_holds_more_than_a_message():
     scanner = InputScanner(lambda body: None, lambda ch: None)
-    scanner.feed("\x011338;" + "A" * 200_000)
+    scanner.feed("\x011533;" + "A" * 200_000)
     assert scanner.held() <= VECTORS["max"]
 
 
@@ -123,7 +123,7 @@ def test_an_undecodable_byte_does_not_end_the_reader(monkeypatch):
     reader._thread = threading.Thread(target=reader._loop, daemon=True)
     reader._running = True
     reader._thread.start()
-    os.write(write_fd, b"\xff\xfe junk \x011338;hr;k=1\x07")
+    os.write(write_fd, b"\xff\xfe junk \x011533;hr;k=1\x07")
     assert got.wait(5), "the reader stopped at a byte it could not decode"
     assert frames == ["hr;k=1"]
     reader.stop()

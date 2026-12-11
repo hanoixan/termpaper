@@ -757,7 +757,7 @@ mod tests {
 
     #[test]
     fn scenes_write_only_plain_file_names_in_the_profile() {
-        for ok in ["paste.txt", "soh-1338.bin", "big_8MB.dat"] {
+        for ok in ["paste.txt", "soh-1533.bin", "big_8MB.dat"] {
             assert!(plain_file_name(ok), "{ok}");
         }
         for bad in [

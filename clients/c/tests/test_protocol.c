@@ -85,11 +85,11 @@ static void run_client(termpaper_t *tp, int i) {
     else if (!strcmp(call, "release_texture")) termpaper_release_texture(tp, CLIENTS[i].t, CLIENTS[i].n);
 }
 
-/* The bodies of the 1338 messages in `text`, one per line. */
+/* The bodies of the 1533 messages in `text`, one per line. */
 static void bodies(const char *text, char *out, size_t cap) {
     size_t o = 0;
     out[0] = '\0';
-    while ((text = strstr(text, "\x1b]1338;")) != NULL) {
+    while ((text = strstr(text, "\x1b]1533;")) != NULL) {
         const char *end = strchr(text, '\a');
         size_t len;
         if (!end) break;
@@ -143,7 +143,7 @@ static void on_blob_error(unsigned item, const char *name, const char *data, voi
     if (!strcmp(name, "blob-error")) { blob_errors++; snprintf(last_blob_error, sizeof last_blob_error, "%s", data); }
 }
 
-/* Run `call(tp, arg)` with tp's output captured; the 1338 bodies it wrote, one per line, in `out`. */
+/* Run `call(tp, arg)` with tp's output captured; the 1533 bodies it wrote, one per line, in `out`. */
 static void capture(termpaper_t *tp, void (*call)(termpaper_t *, const void *), const void *arg, char *out, size_t cap) {
     char *raw;
     long size;
@@ -203,7 +203,7 @@ static termpaper_t *interactive_scope(void) {
    standing in for stdin. */
 static void open_scope_with_body(termpaper_t *tp, const char *body) {
     char reply[160];
-    int n = snprintf(reply, sizeof reply, "\x01" "1338;%s\a", body);
+    int n = snprintf(reply, sizeof reply, "\x01" "1533;%s\a", body);
 #ifdef _WIN32
     HANDLE r, w, before = tp->in;
     DWORD wrote = 0;
@@ -833,7 +833,7 @@ static void poll_once(termpaper_t *tp) { termpaper_poll(tp); }
 
 /* What the terminal would send: an sr with short id `s` for `key`. */
 static void sr_for(const char *key, const char *s, char *out, size_t cap) {
-    snprintf(out, cap, "\x01" "1338;sr;k=%s;s=%s;cs=y\a", key, s);
+    snprintf(out, cap, "\x01" "1533;sr;k=%s;s=%s;cs=y\a", key, s);
 }
 
 static void suspend_and_resume_handshake(termpaper_t *tp, const void *arg) {
@@ -849,7 +849,7 @@ static void suspend_and_resume_handshake(termpaper_t *tp, const void *arg) {
        (review focus 4). */
     sr_for(next_key, "b7RwM", reply, sizeof reply);
     with_stdin(reply, 200, poll_once, tp);
-    with_stdin("\x01" "1338;hr;k=Xk2Q9\a", 0, poll_once, tp);
+    with_stdin("\x01" "1533;hr;k=Xk2Q9\a", 0, poll_once, tp);
     with_stdin("", 0, poll_once, tp);  /* where a second rebuild would start */
 }
 
@@ -975,7 +975,7 @@ static void test_raw_again_in_wait(void) {
     tp->old_termios = t;
     tp->raw = 1;  /* the client was raw before the stop */
     tp->k[0] = '\0';
-    n = snprintf(reply, sizeof reply, "\x01" "1338;sr;k=%s;s=1;cs=y\a", tp->key);
+    n = snprintf(reply, sizeof reply, "\x01" "1533;sr;k=%s;s=1;cs=y\a", tp->key);
     if (write(master, reply, (size_t)n) != n) CHECK(0, "cannot write the reply");
     saved = dup(STDIN_FILENO);
     dup2(slave, STDIN_FILENO);
@@ -1585,9 +1585,9 @@ static void test_sr_for_another_key(void) {
 static void test_x_in_parts(void) {
     termpaper_t *tp = interactive_scope();
     const char *frames[] = {
-        "\x01" "1338;x;k=1;i=0;p:eyJuYW1l\a",
-        "\x01" "1338;x;k=1;i=0;q;p:Ijoi\a",
-        "\x01" "1338;x;k=1;i=0;q:YmlnIiwiZGF0YSI6NDJ9\a",
+        "\x01" "1533;x;k=1;i=0;p:eyJuYW1l\a",
+        "\x01" "1533;x;k=1;i=0;q;p:Ijoi\a",
+        "\x01" "1533;x;k=1;i=0;q:YmlnIiwiZGF0YSI6NDJ9\a",
     };
     x_seen = 0;
     termpaper_on(tp, 0, "big", on_x, NULL);
@@ -1721,7 +1721,7 @@ static void test_poll_passes_a_lone_soh_on(void) {
 /* Seeded fuzz: random framing noise gives bounded state, frames of printable ASCII only, and every byte
    that is not in a frame or its framing comes out as a key, in order. */
 static void test_input_fuzz(void) {
-    static const char *pieces[] = { "\x01", ("\x01" "1338;"), "1338;", "\a", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "a", "13" };
+    static const char *pieces[] = { "\x01", ("\x01" "1533;"), "1533;", "\a", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "a", "15" };
     const char *heavy = getenv("TERMPAPER_FUZZ");
     unsigned cases = heavy && strcmp(heavy, "heavy") == 0 ? 20000 : 400;
     for (unsigned seed = 1; seed <= cases; seed++) {
@@ -1764,7 +1764,7 @@ static void test_input_fuzz(void) {
 /* termpaper_on_input: bytes outside messages reach the callback; messages are still read as replies. */
 static void test_input(void) {
     termpaper_t *tp = interactive_scope();
-    const char *stream = "a\x01" "1338;hr;k=1;y;cs=p\a" "b\x1b[A";
+    const char *stream = "a\x01" "1533;hr;k=1;y;cs=p\a" "b\x1b[A";
     n_typed = 0;
     typed[0] = '\0';
     CHECK(termpaper_consent(tp) == 'y', "consent before any reply: %c", termpaper_consent(tp));
@@ -1775,6 +1775,19 @@ static void test_input(void) {
     termpaper_on_input(tp, NULL, NULL);
     tp__feed(tp, 'c');
     CHECK(strcmp(typed, "ab\x1b[A") == 0, "typed after NULL: \"%s\"", typed);
+    termpaper_close(tp);
+}
+
+/* The protocol was OSC 1338 before it was 1533: a frame with the old number is typed input, not a reply. */
+static void test_input_old_number_is_typed(void) {
+    termpaper_t *tp = interactive_scope();
+    const char *stream = "\x01" "1338;hr;k=1;y;cs=p\a";
+    n_typed = 0;
+    typed[0] = '\0';
+    termpaper_on_input(tp, on_typed, NULL);
+    for (const char *p = stream; *p; p++) tp__feed(tp, *p);
+    CHECK(strcmp(typed, stream) == 0, "typed \"%s\"", typed);
+    CHECK(termpaper_consent(tp) == 'y', "consent after an old-number frame: %c", termpaper_consent(tp));
     termpaper_close(tp);
 }
 
@@ -2232,8 +2245,8 @@ int main(void) {
             n3 = fread(raw3, 1, sizeof raw3 - 1, f);
             raw3[n3] = '\0';
             fclose(f);
-            snprintf(want3, sizeof want3, "\x1b]1338;c;k=%s;%s:PGI+aGk8L2I+\a", tp->k, CONTENT[i].keys);
-            start = strstr(raw3, "\x1b]1338;c;");
+            snprintf(want3, sizeof want3, "\x1b]1533;c;k=%s;%s:PGI+aGk8L2I+\a", tp->k, CONTENT[i].keys);
+            start = strstr(raw3, "\x1b]1533;c;");
             stop = start ? strchr(start, '\a') : NULL;
             CHECK(start && stop && (size_t)(stop + 1 - start) == strlen(want3) && !strncmp(start, want3, strlen(want3)),
                   "content %s: got \"%s\", want \"%s\"", CONTENT[i].name, start ? start + 1 : raw3, want3 + 1);
@@ -2297,6 +2310,7 @@ int main(void) {
     test_rebuild_gets_a_new_key();
     test_scope_vectors();
     test_input();
+    test_input_old_number_is_typed();
     test_input_vectors();
     test_input_timed();
     test_poll_passes_a_lone_soh_on();

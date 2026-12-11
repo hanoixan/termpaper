@@ -216,7 +216,7 @@ export class PaneProtocol implements HandlerContext {
       // A parser fault must never wedge the pane: show this read as text and start afresh, so the
       // next read is parsed from a clean state.
       const kind = errorKind(err);
-      this.failures.warn(`parser ${kind}`, '1338', 'the output parser was reset:', kind);
+      this.failures.warn(`parser ${kind}`, '1533', 'the output parser was reset:', kind);
       this.parser.reset();
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
@@ -245,7 +245,7 @@ export class PaneProtocol implements HandlerContext {
     const now = this.clock.now();
     if (now - this.droppedLoggedAt < FAILURE_LOG_MS) return;
     this.droppedLoggedAt = now;
-    log.info('1338', `${this.repliesDropped} reply(s) to a program that had ended not sent (they would have reached the shell)`);
+    log.info('1533', `${this.repliesDropped} reply(s) to a program that had ended not sent (they would have reached the shell)`);
     this.repliesDropped = 0;
   }
 
@@ -385,7 +385,7 @@ export class PaneProtocol implements HandlerContext {
       if (entry === this.raisedBy?.segment && this.raisedBy.handshake) continue;
       // The new window's session reports its own foreground; a scope opened ahead is this pane's alone.
       if (entry.kind === 'foreground' || entry.kind === 'opened') continue;
-      parts.push(entry.kind === 'data' ? entry.data : encoder.encode(`\x1b]1338;${entry.content}\x07`));
+      parts.push(entry.kind === 'data' ? entry.data : encoder.encode(`\x1b]1533;${entry.content}\x07`));
     }
     // A message still arriving, its start in the parser: the new pane's parser carries on from it.
     parts.push(this.parser.pending());
@@ -624,7 +624,7 @@ export class PaneProtocol implements HandlerContext {
     // A step never rejects: a failed message is logged and the stream goes on.
     const warn = (err: unknown) => {
       const kind = errorKind(err);
-      this.failures.warn(kind, '1338', 'a message failed:', kind);
+      this.failures.warn(kind, '1533', 'a message failed:', kind);
     };
     const run = (): Promise<void> | void => {
       try {

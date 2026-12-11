@@ -210,10 +210,10 @@ export async function minimizedBuild(ctx: Ctx): Promise<SceneResult> {
   return c.result();
 }
 
-/** `type` of a file holding ^A1338; with no ^G: the output after it, and later commands', still show. */
+/** `type` of a file holding ^A1533; with no ^G: the output after it, and later commands', still show. */
 export async function catUnterminated(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('catUnterminated');
-  const file = await writeFile('soh-1338.txt', `before-the-message\r\n\x011338;c;i=0;h=2;${'x'.repeat(200)}\r\nafter-in-the-file\r\n`);
+  const file = await writeFile('soh-1533.txt', `before-the-message\r\n\x011533;c;i=0;h=2;${'x'.repeat(200)}\r\nafter-in-the-file\r\n`);
   await newTab(ctx);
   const w = ctx.main;
   await w.run(0, `type "${file}" & echo LATER-OUTPUT`);

@@ -176,7 +176,7 @@ function wholeQuads(chunk: string): boolean {
 }
 
 /**
- * An input-direction message as the parts of RFC 3.6, each a frame (SOH 1338; … BEL) of at most
+ * An input-direction message as the parts of RFC 3.6, each a frame (SOH 1533; … BEL) of at most
  * LIMITS.part bytes: one part when it fits, else parts with `p` and `q`, later ones carrying only `k`
  * and the routing keys. Null when it cannot be sent: it has no routing keys or payload to split by, or
  * its payload decodes past the assembled limit.

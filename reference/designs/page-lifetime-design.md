@@ -53,8 +53,8 @@ Rulings made while writing this spec (open to the user's review):
 ### 1.1 `l`: lifetime, on `cv` and `c`
 
 ```
-E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
-E]1338;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
+E]1533;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
+E]1533;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
 ```
 
 | Key | Req | Value | Meaning |

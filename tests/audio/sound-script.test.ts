@@ -18,7 +18,7 @@ import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
  */
 const STREAM = readFileSync(resolve(__dirname, '../fixtures/canvas-scripts/sound.dry.txt'), 'utf8')
   .replace(/\r?\n/g, '\r\n') // Windows text-mode stdout
-  .replace(/\x1b\]1338;sc;k=\w+;x\x07/, ''); // live, tp.run() keeps the scope open
+  .replace(/\x1b\]1533;sc;k=\w+;x\x07/, ''); // live, tp.run() keeps the scope open
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 

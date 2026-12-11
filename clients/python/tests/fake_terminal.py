@@ -46,7 +46,7 @@ class FakeTerminal:
     def write(self, s: str) -> None:
         self.buffer += s
         while True:
-            start = self.buffer.find("\x1b]1338;")
+            start = self.buffer.find("\x1b]1533;")
             if start < 0:
                 self.text += self.buffer
                 self.buffer = ""

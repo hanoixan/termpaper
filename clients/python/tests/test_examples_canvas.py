@@ -93,7 +93,7 @@ def test_start_says_denied_when_the_pane_already_refused(monkeypatch, capsys):
 # A rebuild replays canvases and textures, but not draw runs (d, dr): the scripts
 # have to bind their cells again, in the same place.
 
-OSC, BEL = "\x1b]1338;", "\x07"
+OSC, BEL = "\x1b]1533;", "\x07"
 
 
 class Recorder(FakeTerminal):
@@ -319,7 +319,7 @@ def test_the_reader_passes_text_outside_frames_to_on_text():
     import io
     from termpaper.stdin_reader import StdinReader
     got = []
-    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011338;x\x07c"), on_text=lambda ch: got.append(ch))
+    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011533;x\x07c"), on_text=lambda ch: got.append(ch))
     reader.start()
     reader._thread.join(2)
     assert got == ["a", "b", ("frame", "x"), "c"]
@@ -334,7 +334,7 @@ def test_a_failing_on_text_callback_does_not_stop_the_reader(capsys):
         if ch == "a":
             raise RuntimeError("bad callback")
         got.append(ch)
-    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011338;x\x07c"), on_text=on_text)
+    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011533;x\x07c"), on_text=on_text)
     reader.start()
     reader._thread.join(2)
     assert got == ["b", ("frame", "x"), "c"]
@@ -388,7 +388,7 @@ def test_video_script_without_a_file_prints_its_usage_and_sends_nothing(monkeypa
         run_script(monkeypatch, "video.py")
     assert exited.value.code == 1
     raw = terms[0].raw if terms else ""
-    assert "usage: python video.py <file>" in raw and "1338" not in raw
+    assert "usage: python video.py <file>" in raw and "1533" not in raw
 
 
 def test_sound_checklist_starts_by_unmuting_the_window(monkeypatch):

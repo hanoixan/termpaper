@@ -24,7 +24,7 @@ from .wire import IN_FRAMING, MAX_FRAME
 
 MAX_BODY = MAX_FRAME - IN_FRAMING  # RFC 3.5: the longest input body
 
-HEADER = "1338;"
+HEADER = "1533;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 STOP_JOIN_S = 0.25  # how long stop() waits for the thread to leave its read
 CHUNK = 65536  # POSIX: the most one read takes
@@ -95,8 +95,8 @@ def _console_has_char(kernel32, handle: int, timeout_s: float) -> bool:
 
 
 class InputScanner:
-    """The input-direction scanner of RFC 2.7: SOH 1338; <body> BEL is a message (on_frame), everything
-    else is keys (on_key, one character at a time). A SOH not followed by 1338; is a key, with what
+    """The input-direction scanner of RFC 2.7: SOH 1533; <body> BEL is a message (on_frame), everything
+    else is keys (on_key, one character at a time). A SOH not followed by 1533; is a key, with what
     follows it; a control character (or DEL, or a character past ASCII) inside a message cancels it and
     is itself a key; a message longer than MAX_FRAME is dropped up to its BEL, or up to a control
     character, which is a key. It never holds more than one message."""

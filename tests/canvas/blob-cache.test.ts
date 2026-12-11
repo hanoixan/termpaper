@@ -127,7 +127,7 @@ describe('BlobCache (spec 1.5)', () => {
     for (let i = 0; i < MAX_LISTED + 10; i++) c.put(T, `${i}`.padStart(22, 'h'), blob(1), 'x');
     const held = c.held(T);
     expect(held).toHaveLength(MAX_LISTED);
-    const sr = `\x011338;sr;k=AbCdEf;s=99999;cs=y;bh=${held.join(',')}\x07`;
+    const sr = `\x011533;sr;k=AbCdEf;s=99999;cs=y;bh=${held.join(',')}\x07`;
     expect(sr.length).toBeLessThanOrEqual(65536);
   });
 

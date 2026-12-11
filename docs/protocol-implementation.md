@@ -4,11 +4,11 @@ How Termpaper implements the Termpaper protocol ([termpaper-rfc](https://github.
 
 ## Transport handling
 
-**ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1338;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
+**ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1533;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
 
 **Multipart.** Output parts are assembled by `MultipartAssembler` (`src/protocol/multipart.ts`), with the rules of 3.6. Every input message the terminal writes goes through `inputParts` there (from `PaneProtocol.send`): an `x` longer than 65,536 bytes goes in parts; one whose payload decodes past 10 MiB is not sent.
 
-**Output parsing.** The parser is the output state machine of 2.7 (`src/protocol/stream.ts`), with a fixed 64 KiB body buffer. Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream. If the parser ever throws, the pane shows that read as text and starts the parser afresh (`PaneProtocol.feed`).
+**Output parsing.** The parser is the output state machine of 2.7 (`src/protocol/stream.ts`), with a fixed 64 KiB body buffer. Other OSC sequences pass through to xterm.js, and 1533 sequences are removed before xterm.js sees the stream. If the parser ever throws, the pane shows that read as text and starts the parser afresh (`PaneProtocol.feed`).
 
 **Decompression.** `z` payloads are gunzipped as a stream (`gunzip` in `src/protocol/wire.ts`), which stops at 10 MiB (256 MiB for `bl`) and drops the message; it is already in the state hash by then, like any other dropped message. The client libraries only compress: nothing they read from the terminal is gzipped.
 

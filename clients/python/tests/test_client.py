@@ -33,8 +33,8 @@ def test_output_only_writes_scope_content_and_rows():
     tp.content(0, "<b>hi</b>", cb=1)
     key = tp._key
     assert out.getvalue() == (
-        f"\x1b]1338;sc;k={key}\x07"
-        f"\x1b]1338;c;k={key};i=0;cb=1:PGI+aGk8L2I+\x07\n\n"
+        f"\x1b]1533;sc;k={key}\x07"
+        f"\x1b]1533;c;k={key};i=0;cb=1:PGI+aGk8L2I+\x07\n\n"
     )
     assert tp._reader is None
 

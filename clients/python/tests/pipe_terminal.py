@@ -25,7 +25,7 @@ from termpaper.wire import ROUTING, parse
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "examples"
 C_OUT = EXAMPLES / "c" / "out"
-OSC, BEL = "\x1b]1338;", "\x07"
+OSC, BEL = "\x1b]1533;", "\x07"
 # sysmon's readings (make_media): CPU and memory percents, a blank line and CR LF among them.
 SAMPLES = b"12.5 40\n7 41.3\r\n\n  100\t0.0  \n0 99.9\n3.1 100\n"
 HEARTBEAT = re.compile(re.escape(OSC) + r"hb;[^\x07]*\x07")
@@ -102,7 +102,7 @@ def media_files(folder: Path) -> dict[str, str]:
 
 
 class PipeTerminal(FakeTerminal):
-    """FakeTerminal for a child process: its replies go to the child's stdin, as SOH 1338;...BEL frames.
+    """FakeTerminal for a child process: its replies go to the child's stdin, as SOH 1533;...BEL frames.
     Everything for stdin goes through one writer thread, in order, so a reply made while the output is
     being read (under `changed`) never blocks on a full stdin pipe."""
 
@@ -133,7 +133,7 @@ class PipeTerminal(FakeTerminal):
         super()._handle(body)
 
     def _reply(self, body: str) -> None:
-        self.type("\x01" + "1338;" + body + "\x07")
+        self.type("\x01" + "1533;" + body + "\x07")
 
     def type(self, text: str) -> None:
         self._writes.put(text)
@@ -145,7 +145,7 @@ class PipeTerminal(FakeTerminal):
         if live is None:
             raise RuntimeError(f"no live scope to send the {name!r} event to")
         payload = base64.b64encode(json.dumps({"name": name, "data": data}).encode("utf-8")).decode("ascii")
-        self.type("\x01" + f"1338;x;k={live};{key}={v}:{payload}" + "\x07")
+        self.type("\x01" + f"1533;x;k={live};{key}={v}:{payload}" + "\x07")
 
     def end(self, i: int) -> None:
         """Content item i ended by the terminal (e): the program hears "closed"."""

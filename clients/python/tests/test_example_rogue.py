@@ -20,7 +20,7 @@ def rogue_run(*args, steps=(), **kwargs):
 
 def first_map(raw):
     """The first drawing's map rows, as printed (runs and escapes included)."""
-    start = raw.index("\x1b]1338;d;k=1;t=") if "\x1b]1338;d;k=1;t=" in raw else raw.index("\x1b[")
+    start = raw.index("\x1b]1533;d;k=1;t=") if "\x1b]1533;d;k=1;t=" in raw else raw.index("\x1b[")
     return raw[start:].split("\x1b[2K")[0].split("\r\n")[:-1]
 
 
@@ -53,7 +53,7 @@ def test_the_status_lines_show_hp_depth_gold_kills_and_the_message():
     r = rogue_run("--seed", "7", steps=[("until", "HP 12/12"), ("keys", "q")])
     status = r.quiet.split("\x1b[2K")[1:3]
     assert status == ["HP 12/12  Depth 1  Gold 0  Kills 0\r\n", "Find the stairs (>). Click a tile to look at it."
-                      "\r\nYou leave the dungeon. Score 0.\r\n\x1b[0m\x1b]1338;sc;k=1;x\x07"]
+                      "\r\nYou leave the dungeon. Score 0.\r\n\x1b[0m\x1b]1533;sc;k=1;x\x07"]
 
 
 def test_remembered_cells_are_faint_and_drawn_from_the_dim_half(capsys):
@@ -143,7 +143,7 @@ def test_after_ctrl_z_and_fg_the_map_is_drawn_at_the_cursor_and_after_a_lapse_in
     end = run_.wait_for("HP 12/12", again)
     assert "\x1b[21A" not in run_.screen.raw[first:end]
     run_.lapse()
-    run_.wait_for("\r\x1b[21A\x1b]1338;d;k=3;t=100", end)
+    run_.wait_for("\r\x1b[21A\x1b]1533;d;k=3;t=100", end)
     run_.keys.type("q")
     assert run_.finish() == 0
 
@@ -164,7 +164,7 @@ def test_ctrl_c_in_the_game_ends_it_with_the_colors_reset_and_the_scope_closed(m
     run_ = InProcess(monkeypatch, "rogue.py", "--seed", "7")
     assert run_.finish() == 0
     raw = run_.screen.raw
-    assert raw.endswith("\r\n\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(raw[-200:])
+    assert raw.endswith("\r\n\x1b[0m\x1b]1533;sc;k=1;x\x07"), repr(raw[-200:])
     assert "You leave the dungeon" not in raw
 
 
@@ -204,7 +204,7 @@ def test_a_crash_in_the_game_still_resets_the_colors_and_closes_the_scope(monkey
     run_ = InProcess(monkeypatch, "rogue.py", "--seed", "7")
     run_._thread.join(5)
     assert run_.error is not None and "a bug" in run_.error
-    assert run_.screen.raw.endswith("\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(run_.screen.raw[-200:])
+    assert run_.screen.raw.endswith("\x1b[0m\x1b]1533;sc;k=1;x\x07"), repr(run_.screen.raw[-200:])
 
 
 class Pen:

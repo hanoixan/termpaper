@@ -15,7 +15,7 @@ const HALVES = `<script>termpaper.canvas.then((c) => {
   termpaper.invalidate();
 });</script>`;
 
-const osc = (body: string) => `\x1b]1338;${body}\x07`;
+const osc = (body: string) => `\x1b]1533;${body}\x07`;
 const center = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 const close = (a: number[], b: number[], d = 2) => channelGaps(b, a.slice(0, 3)).every((gap) => gap <= d);

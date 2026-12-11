@@ -11,7 +11,7 @@ import pipe_terminal
 from in_process import InProcess
 from pipe_terminal import PipeTerminal, Result, differences, heads, run, stale_build, transcript
 
-OSC, BEL = "\x1b]1338;", "\x07"
+OSC, BEL = "\x1b]1533;", "\x07"
 
 
 def msg(body):

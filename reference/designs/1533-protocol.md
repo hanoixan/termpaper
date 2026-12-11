@@ -1,4 +1,4 @@
-# OSC 1338: Cross-PTY Inline Content and Bidirectional Channels
+# OSC 1533: Cross-PTY Inline Content and Bidirectional Channels
 
 ## Status
 
@@ -12,7 +12,7 @@ This document specifies a protocol for structured communication between applicat
 
 Terminal applications today are limited to character-cell output. Protocols like iTerm2's OSC 1337 extended this by allowing inline image display, but only in the output direction.
 
-OSC 1338 generalizes this pattern to support arbitrary representational content (beginning with HTML) and adds a bidirectional channel mechanism so that the displayed content and the application can communicate. The protocol operates entirely over stdin and stdout, requiring no side-channel (TCP, Unix socket, etc.), making it suitable for use over SSH and through terminal multiplexers.
+OSC 1533 generalizes this pattern to support arbitrary representational content (beginning with HTML) and adds a bidirectional channel mechanism so that the displayed content and the application can communicate. The protocol operates entirely over stdin and stdout, requiring no side-channel (TCP, Unix socket, etc.), making it suitable for use over SSH and through terminal multiplexers.
 
 ### 1.1 Conventions
 
@@ -30,7 +30,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### 2.1 Output Direction
 
-The output direction uses Operating System Command (OSC) escape sequences, which pass through Windows ConPTY and Unix PTY layers reliably. The protocol registers OSC number **1338**.
+The output direction uses Operating System Command (OSC) escape sequences, which pass through Windows ConPTY and Unix PTY layers reliably. The protocol registers OSC number **1533**.
 
 ### 2.2 Input Direction
 
@@ -88,18 +88,18 @@ Where:
 Output (application to terminal):
 
 ```
-HOUT = ESC ] 1338;
-       0x1B 0x5D 0x31 0x33 0x33 0x38 0x3B
+HOUT = ESC ] 1533;
+       0x1B 0x5D 0x31 0x35 0x33 0x33 0x3B
 ```
 
 Input (terminal to application):
 
 ```
-HIN = SOH 1338;
-      0x01 0x31 0x33 0x33 0x38 0x3B
+HIN = SOH 1533;
+      0x01 0x31 0x35 0x33 0x33 0x3B
 ```
 
-Spaces in the definitions above are symbol divisions, not literal bytes. The headers share the same trailing structure (`1338;`). They differ only in the introducer byte(s): `ESC ]` for output, `SOH` for input. This symmetry allows parsers to share most of their logic.
+Spaces in the definitions above are symbol divisions, not literal bytes. The headers share the same trailing structure (`1533;`). They differ only in the introducer byte(s): `ESC ]` for output, `SOH` for input. This symmetry allows parsers to share most of their logic.
 
 ### 3.3 Key-Value Pairs
 
@@ -290,9 +290,9 @@ HIN mr;h=<handle>[;wh=<pixels>][;ww=<pixels>] ST
 
 Protocol messages and normal terminal data coexist on the same file descriptors. Normal data may appear before or after any complete protocol message, but never within one.
 
-**Output direction**: The terminal's parser scans the PTY output stream for `ESC ] 1338;`. Upon matching this header, the parser consumes all subsequent bytes as part of the protocol message until ST is encountered. Bytes outside of protocol messages are rendered as normal terminal output.
+**Output direction**: The terminal's parser scans the PTY output stream for `ESC ] 1533;`. Upon matching this header, the parser consumes all subsequent bytes as part of the protocol message until ST is encountered. Bytes outside of protocol messages are rendered as normal terminal output.
 
-**Input direction**: The application's parser scans stdin for `SOH` (0x01) followed by `1338;`. Upon matching this header, the parser consumes all subsequent bytes as part of the protocol message until BEL is encountered. Bytes outside of protocol messages are normal keyboard/paste data. SOH does not occur in normal keyboard input, so the boundary is unambiguous.
+**Input direction**: The application's parser scans stdin for `SOH` (0x01) followed by `1533;`. Upon matching this header, the parser consumes all subsequent bytes as part of the protocol message until BEL is encountered. Bytes outside of protocol messages are normal keyboard/paste data. SOH does not occur in normal keyboard input, so the boundary is unambiguous.
 
 ## 6. Typical Session
 
@@ -334,7 +334,7 @@ Protocol messages and normal terminal data coexist on the same file descriptors.
 
 ## 8. IANA Considerations
 
-This document uses OSC parameter number 1338 from the private-use range. No IANA registration is required.
+This document uses OSC parameter number 1533 from the private-use range. No IANA registration is required.
 
 ## 9. References
 

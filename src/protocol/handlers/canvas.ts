@@ -385,7 +385,7 @@ export class CanvasHandler implements Handler {
     const room = { size };
     this.blobQueue = this.blobQueue
       .then(() => this.receiveBlob(scope, record, name, hash, type, data, room))
-      .catch((err) => this.failures.warn(`blob ${errorKind(err)}`, '1338', 'a blob was dropped:', errorKind(err)))
+      .catch((err) => this.failures.warn(`blob ${errorKind(err)}`, '1533', 'a blob was dropped:', errorKind(err)))
       .finally(() => this.ctx.blobs.unreserve(room.size));
     return this.blobQueue;
   }

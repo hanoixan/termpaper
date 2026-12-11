@@ -71,7 +71,7 @@ export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
  */
 const FLOOD = `import sys, time
 out = sys.stdout.buffer
-out.write(b"\\x1b]1338;sc;k=FLoOd1\\x07\\x1b]1338;c;k=FLoOd1;i=0;cb=1:PGI+Zmxvb2Q8L2I+\\x07\\n")
+out.write(b"\\x1b]1533;sc;k=FLoOd1\\x07\\x1b]1533;c;k=FLoOd1;i=0;cb=1:PGI+Zmxvb2Q8L2I+\\x07\\n")
 out.flush()
 time.sleep(1)
 total, i = int(sys.argv[1]), 0
@@ -133,6 +133,6 @@ export async function consentHeldBanner(ctx: Ctx): Promise<SceneResult> {
     await ctx.main.run(0, 'echo AFTER-BANNER');
     return ctx.main.waitForBuffer(0, /^AFTER-BANNER$/m, 10000);
   });
-  c.ok(!/1338;mr/.test(await ctx.main.text(0)), 'a reply shows in the pane');
+  c.ok(!/1533;mr/.test(await ctx.main.text(0)), 'a reply shows in the pane');
   return c.result();
 }

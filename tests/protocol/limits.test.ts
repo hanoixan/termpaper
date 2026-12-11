@@ -17,7 +17,7 @@ import { parseBody } from '../../src/protocol/wire';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
-const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
+const out = (body: string) => enc(`\x1b]1533;${body}\x07`);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 class FakeClock implements Clock {
@@ -44,7 +44,7 @@ function pane(window: WindowLivePages | null = null) {
     promptConsent: vi.fn(),
   };
   const p = new PaneProtocol(io, clock, 'y', countingShortIds(), window);
-  const replies = () => written.splice(0).map((w) => w.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+  const replies = () => written.splice(0).map((w) => w.replace(/^\x011533;/, '').replace(/\x07$/, ''));
   return { p, clock, replies };
 }
 
@@ -344,7 +344,7 @@ describe('holding the stream, end to end (RFC 3.8, 6.6)', () => {
       const written: string[] = [];
       const io: PaneIO = {
         writeTerminal: () => {},
-        writePty: (d) => written.push(dec(d).replace(/^\x011338;/, '').replace(/\x07$/, '')),
+        writePty: (d) => written.push(dec(d).replace(/^\x011533;/, '').replace(/\x07$/, '')),
         metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
         requestFrame: () => {},
         promptConsent: vi.fn(),

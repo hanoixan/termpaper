@@ -74,7 +74,7 @@ const warned = new Set<string>();
 function warnOnce(error: string): void {
   if (warned.has(error)) return;
   warned.add(error);
-  log.warn('1338', `a page message was not sent: ${error}`);
+  log.warn('1533', `a page message was not sent: ${error}`);
 }
 
 /** @internal Exported for its tests: logs each reason again. */

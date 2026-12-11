@@ -25,4 +25,4 @@ export function allowWarnings(...expected: RegExp[]) {
 }
 
 /** channel.ts's warning when the terminal tells an output-only program's content it has loaded. */
-export const LOADED_NOT_SENT = /^\[1338\] a page message was not sent: the program is no longer listening$/;
+export const LOADED_NOT_SENT = /^\[1533\] a page message was not sent: the program is no longer listening$/;

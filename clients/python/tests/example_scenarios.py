@@ -283,7 +283,7 @@ if os.name != "nt":
 
 # echo, drop and resume show line feed content: their pages' events are item events, and the terminal
 # ends the item with ("end", 0). The page is up once its c is out.
-PAGE_UP = ("until", "\x1b]1338;c;")
+PAGE_UP = ("until", "\x1b]1533;c;")
 SCENARIOS.update({
     "echo-help": {"program": "echo", "args": ["--help"], "steps": []},
     "echo-run": {"program": "echo", "args": [], "steps": [
@@ -393,7 +393,7 @@ SCENARIOS.update({
     # The page loaded (after a rebuild too): it is sent the whole history, here after the first reading and
     # well before the second.
     "sysmon-loaded": {"program": "sysmon", "args": ["--interval", "1500", "--samples", "{samples}"], "steps": [
-        PAGE_UP, ("until", "\x1b]1338;x;"), ("item-event", 0, "@loaded", {}), ("until", "\x1b]1338;x;"),
+        PAGE_UP, ("until", "\x1b]1533;x;"), ("item-event", 0, "@loaded", {}), ("until", "\x1b]1533;x;"),
         ("keys", "q")]},
     "sysmon-closed": {"program": "sysmon", "args": ["--interval", "60000", "--samples", "{samples}"],
                       "steps": [PAGE_UP, ("end", 0)]},
@@ -480,7 +480,7 @@ SCENARIOS.update({
     # A new file: made by the first save; a rebuild's page is loaded with what was saved.
     "edit-new": {"program": "edit", "args": ["{new}"], "steps": [
         PAGE_UP, EDIT_LOADED, ("item-event", 0, "dirty", {}), ("item-event", 0, "save", {"text": "hello\n"}),
-        ("until", "Saved"), EDIT_LOADED, ("until", "\x1b]1338;x;"), ("item-event", 0, "save", {"text": ""}), ("until", "0 lines"),
+        ("until", "Saved"), EDIT_LOADED, ("until", "\x1b]1533;x;"), ("item-event", 0, "save", {"text": ""}), ("until", "0 lines"),
         ("keys", "xq")]},
     # With unsaved changes the first quit asks again; a change after the warning asks once more.
     "edit-quit-twice": {"program": "edit", "args": ["{notes}"], "steps": [
@@ -494,7 +494,7 @@ SCENARIOS.update({
     "edit-save-refused": {"program": "edit", "args": ["{crlf}"], "steps": [
         PAGE_UP, ("item-event", 0, "dirty", {}), ("item-event", 0, "save", {}), ("item-event", 0, "save", {"text": 5}),
         ("item-event", 0, "save", {"text": "a\x00b"}), ("item-event", 0, "save", {"text": "a\ud800b"}),
-        ("until", "surrogate.\r\n\x1b]1338;x;"), ("keys", "q"), ("until", "Unsaved"), ("keys", "q")]},
+        ("until", "surrogate.\r\n\x1b]1533;x;"), ("keys", "q"), ("until", "Unsaved"), ("keys", "q")]},
     "edit-cannot-save": {"program": "edit", "args": ["{no-folder}"], "steps": [
         PAGE_UP, EDIT_LOADED, ("item-event", 0, "save", {"text": "x"}), ("until", "Could not"), ("keys", "q")]},
     "edit-denied": {"program": "edit", "args": ["{notes}"], "consent": "n", "steps": []},

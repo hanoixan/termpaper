@@ -56,8 +56,8 @@ SETTLE_S = 0.04     # and only once output has paused this long (never a half-dr
 FRAME_S = 1 / 60    # the screen is drawn at most this often
 HAND_BACK_S = 1.2   # a live view on the main screen freezes after this long quiet
 RAW_QUIET_S = 2.0   # the child's own Termpaper output: passed through until this long quiet, or a prompt
-OSC_1338 = "\x1b]1338;"
-IN_START = "\x011338;"
+OSC_1533 = "\x1b]1533;"
+IN_START = "\x011533;"
 PROMPT_MARKS = ("\x1b]133;A", "\x1b]7;", "\x1b]9;9;")
 QUERY = re.compile(r"\x1b\[[?>=]?[\d;]*[nc]$")  # DSR, DA: the terminal answers where its cursor is
 CPR = re.compile(r"\x1b\[(\d+);(\d+)R")
@@ -380,12 +380,12 @@ class Glamify:
         s = self.screen
         if self.raw:
             self.pieces.append(text)
-            if text.startswith(OSC_1338):
+            if text.startswith(OSC_1533):
                 self.raw_last = time.monotonic()
             if text.startswith(PROMPT_MARKS):
                 self.raw_prompt = True
             return
-        if text.startswith(OSC_1338):
+        if text.startswith(OSC_1533):
             # The child's own Termpaper output: the terminal up to date first, then everything as it comes.
             self._draw(time.monotonic(), force=True)
             self.raw = True

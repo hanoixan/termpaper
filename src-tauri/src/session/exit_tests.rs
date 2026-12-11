@@ -205,7 +205,7 @@ fn output_and_exit_arrive_within_a_second() {
 }
 
 /// A reply written to a reader in line mode comes back in the output (ConPTY renders cmd's
-/// echo of it as ^A1338;…^G, with cursor moves inside): the echo of exactly what was written
+/// echo of it as ^A1533;…^G, with cursor moves inside): the echo of exactly what was written
 /// is stripped, and the rest of the output stays.
 fn echo_round_trip(frame: &[u8]) {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -233,19 +233,19 @@ fn echo_round_trip(frame: &[u8]) {
     let shown_text = String::from_utf8_lossy(&shown).to_string();
     assert!(shown_text.contains("got-it"), "{shown_text:?}");
     assert!(
-        !shown_text.contains("1338;"),
+        !shown_text.contains("1533;"),
         "echo left in the output: {shown_text:?} (raw {raw_text:?})"
     );
 }
 
 #[test]
 fn the_echo_of_a_reply_written_to_a_line_mode_reader_is_stripped() {
-    echo_round_trip(b"\x011338;mr;h=Ab1;r=24\x07");
+    echo_round_trip(b"\x011533;mr;h=Ab1;r=24\x07");
 }
 
 #[test]
 fn the_echo_of_a_reply_longer_than_a_line_is_stripped() {
-    let mut frame = b"\x011338;x;k=Ab1;i=0:".to_vec();
+    let mut frame = b"\x011533;x;k=Ab1;i=0:".to_vec();
     frame.extend(std::iter::repeat_n(b'Q', 200));
     frame.push(0x07);
     echo_round_trip(&frame);

@@ -13,7 +13,7 @@ import { loadVectors } from './vectors';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
-const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
+const out = (body: string) => enc(`\x1b]1533;${body}\x07`);
 /** Lets a stream released by the consent bar's answer run on (its steps are promise callbacks). */
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -56,7 +56,7 @@ function pane(consent: Consent = 'y', shortIds: ShortIdSource = countingShortIds
     promptConsent: vi.fn(),
   };
   const p = new PaneProtocol(io, clock, consent, shortIds);
-  const replies = () => written.splice(0).map((w) => w.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+  const replies = () => written.splice(0).map((w) => w.replace(/^\x011533;/, '').replace(/\x07$/, ''));
   return { p, io, clock, written, text, frames, replies };
 }
 
@@ -108,7 +108,7 @@ describe('PaneProtocol', () => {
     const t = pane();
     const r = recorder(['c']);
     t.p.addHandler(r.h);
-    const wire = 'A\x1b]1338;sc;k=BBBBBB\x07B\x1b]1338;c;k=BBBBBB;i=0;cb=1:PGI+aGk8L2I+\x07C';
+    const wire = 'A\x1b]1533;sc;k=BBBBBB\x07B\x1b]1533;c;k=BBBBBB;i=0;cb=1:PGI+aGk8L2I+\x07C';
     for (const ch of wire) t.p.feed(enc(ch));
     expect(t.text.join('')).toBe('ABC');
     expect(r.seen).toEqual([{ cmd: 'c', keys: { k: 'BBBBBB', i: '0', cb: '1' }, data: '<b>hi</b>', k: 'BBBBBB' }]);
@@ -183,7 +183,7 @@ describe('PaneProtocol', () => {
     ).arrayBuffer());
     const b64 = btoa(String.fromCharCode(...gz));
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${b64}\x07after`));
+    t.p.feed(enc(`\x1b]1533;c;k=AAAAAA;i=0;cb=0;z:${b64}\x07after`));
     await drained(t.p);
     expect(order).toEqual(['c:<b>z</b>', 'text:after']);
   });
@@ -260,7 +260,7 @@ describe('PaneProtocol', () => {
 });
 
 /**
- * Any displayed byte stream (a cat'd file, curl, git log) can carry 1338 messages. A reply to one
+ * Any displayed byte stream (a cat'd file, curl, git log) can carry 1533 messages. A reply to one
  * goes to stdin, where whoever reads it (the shell) takes it as typed input: the terminal must never
  * echo text the stream chose, beyond the narrow grammars of handles, keys and short ids (RFC 11).
  */
@@ -286,8 +286,8 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
 
   it('ends an mq at a BEL or SOH in its handle, so nothing after it is echoed', () => {
     const t = pane();
-    t.p.feed(enc('\x1b]1338;mq;h=evil\x01;rm -rf ~\x07'));
-    t.p.feed(enc('\x1b]1338;mq;h=\x07rm -rf ~\x07'));
+    t.p.feed(enc('\x1b]1533;mq;h=evil\x01;rm -rf ~\x07'));
+    t.p.feed(enc('\x1b]1533;mq;h=\x07rm -rf ~\x07'));
     expect(t.written).toEqual([]);
   });
 
@@ -333,17 +333,17 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
     t.p.feed(out('sc;k=AAAAAA;h'));
     const a = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
     // The terminal reads a heartbeat and the program's end at once (it was busy): the hr would reach the shell.
-    t.p.feed(enc(`\x1b]1338;hb;k=${a}\x07\x1b]1338;sc;k=${a};x\x07`));
+    t.p.feed(enc(`\x1b]1533;hb;k=${a}\x07\x1b]1533;sc;k=${a};x\x07`));
     expect(t.replies()).toEqual([]);
     // A rebuild's handshake read with the shell's next prompt behind it (the program was killed).
-    t.p.feed(enc('\x1b]1338;sc;k=BBBBBB;h\x07done\r\n\x1b]9;9;C:\\Users\x07PS C:\\Users> '));
+    t.p.feed(enc('\x1b]1533;sc;k=BBBBBB;h\x07done\r\n\x1b]9;9;C:\\Users\x07PS C:\\Users> '));
     expect(t.replies()).toEqual([]);
     // An sr whose short id the program then ends at once: by that id.
-    t.p.feed(enc('\x1b]1338;sc;k=CCCCCC;h\x07'));
+    t.p.feed(enc('\x1b]1533;sc;k=CCCCCC;h\x07'));
     const c = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
-    t.p.feed(enc(`\x1b]1338;hb;k=${c}\x07`));
+    t.p.feed(enc(`\x1b]1533;hb;k=${c}\x07`));
     expect(t.replies()).toEqual([expect.stringMatching(new RegExp(`^hr;k=${c};y`))]);
-    t.p.feed(enc(`\x1b]1338;sc;k=DDDDDD;h\x07\x1b]1338;hb;k=${c}\x07\x1b]1338;sc;k=${c};x\x07`));
+    t.p.feed(enc(`\x1b]1533;sc;k=DDDDDD;h\x07\x1b]1533;hb;k=${c}\x07\x1b]1533;sc;k=${c};x\x07`));
     // DDDDDD's sr goes (nothing ends it behind); c's hr does not.
     expect(t.replies()).toEqual([expect.stringMatching(/^sr;k=DDDDDD;/)]);
   });
@@ -354,7 +354,7 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
     const a = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
     t.p.feed(out('sc;k=BBBBBB;h'));
     const b = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
-    t.p.feed(enc(`\x1b]1338;hb;k=${a}\x07\x1b]1338;sc;k=${b};x\x07more text`));
+    t.p.feed(enc(`\x1b]1533;hb;k=${a}\x07\x1b]1533;sc;k=${b};x\x07more text`));
     expect(t.replies()).toEqual([expect.stringMatching(new RegExp(`^hr;k=${a};y`))]);
   });
 
@@ -386,13 +386,13 @@ describe('PaneProtocol: a failing compressed message', () => {
     const good = btoa(String.fromCharCode(...gz));
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;cb=0;z:bm90IGd6aXA=\x07after1`));
+    t.p.feed(enc(`\x1b]1533;c;k=AAAAAA;i=0;cb=0;z:${good}\x07\x1b]1533;c;k=AAAAAA;i=1;cb=0;z:bm90IGd6aXA=\x07after1`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after1');
     t.p.feed(enc('after2'));
     await drained(t.p);
     expect(t.text.join('')).toBe('after1after2');
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError'); // not gzip
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a message failed:', 'TypeError'); // not gzip
   });
 
   it('logs a program that keeps sending bad messages once a minute, not once a message', async () => {
@@ -401,11 +401,11 @@ describe('PaneProtocol: a failing compressed message', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     let bad = '';
-    for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};cb=0;z:bm90IGd6aXA=`;
+    for (let i = 0; i < 20; i++) bad += `]1533;c;k=AAAAAA;i=${i};cb=0;z:bm90IGd6aXA=`;
     t.p.feed(enc(`${bad}after`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after');
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a message failed:', 'TypeError');
   });
 });
 
@@ -423,11 +423,11 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     expect(big.length).toBeLessThan(65536 - 64);
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;cb=0;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;cb=0;z:${small}\x07after`));
+    t.p.feed(enc(`\x1b]1533;c;k=AAAAAA;i=0;cb=0;z:${big}\x07\x1b]1533;c;k=AAAAAA;i=1;cb=0;z:${small}\x07after`));
     await drained(t.p);
     expect(t.text.join('')).toBe('after');
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
-    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TooLargeError');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1533', 'a message failed:', 'TooLargeError');
   });
 });
 
@@ -558,7 +558,7 @@ function heldPane() {
 }
 
 /** A one-shot output-only program (cat of a .tans file), then the shell's prompt. */
-const ONE_SHOT = `before${'\x1b]1338;sc;k=AAAAAA\x07'}${'\x1b]1338;c;k=AAAAAA;i=0;cb=1:PGI+aGk8L2I+\x07'}\n\nafter${MARK}$ `;
+const ONE_SHOT = `before${'\x1b]1533;sc;k=AAAAAA\x07'}${'\x1b]1533;c;k=AAAAAA;i=0;cb=1:PGI+aGk8L2I+\x07'}\n\nafter${MARK}$ `;
 
 describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () => {
   it('writes nothing past the sc that raised the bar; on Allow shows the content, then its text, and ends the scope at the prompt mark', async () => {
@@ -585,7 +585,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     // Ask First asks once each time a program runs: the Deny went with its run (ended at the prompt), so
     // the next program asks again, its output held until answered.
     expect(t.p.scopes.consent).toBe('p');
-    t.p.feed(enc('\x1b]1338;sc;k=BBBBBB\x07next'));
+    t.p.feed(enc('\x1b]1533;sc;k=BBBBBB\x07next'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
     expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
   });
@@ -593,7 +593,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
   it('holds later reads too, and their acknowledgments (afterFeed), until the answer', async () => {
     const t = heldPane();
     const acked: string[] = [];
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07'));
+    t.p.feed(enc('\x1b]1533;sc;k=AAAAAA\x07'));
     t.p.afterFeed(() => acked.push('sc'));
     t.p.feed(enc('more'));
     t.p.afterFeed(() => acked.push('more'));
@@ -623,7 +623,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
 
   it('answers an mq after an output-only sc at once, so the program lays out its fallback and no late reply reaches the shell', async () => {
     const t = heldPane();
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;mq;h=q1;c;cs\x07fallback'));
+    t.p.feed(enc('\x1b]1533;sc;k=AAAAAA\x07\x1b]1533;mq;h=q1;c;cs\x07fallback'));
     expect(t.replies()).toEqual(['mr;h=q1;v=1;f=lf,cv,bl,ip,er;c=80;cs=p']);
     t.p.setConsent('n');
     await settle();
@@ -850,15 +850,15 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
 
   it('gives back what follows a handshake sc it has answered, without that sc or the hb it answered', () => {
     const t = heldPane();
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA;h\x07\x1b]1338;hb;k=1\x07\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07text'));
-    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07text');
+    t.p.feed(enc('\x1b]1533;sc;k=AAAAAA;h\x07\x1b]1533;hb;k=1\x07\x1b]1533;c;k=1;i=0;cb=1:PGI+\x07text'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1533;c;k=1;i=0;cb=1:PGI+\x07text');
   });
 
   it('gives back the start of a message still arriving, so the new pane parses its rest', async () => {
     const t = heldPane();
-    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;cb=1:PG'));
+    t.p.feed(enc('\x1b]1533;sc;k=AAAAAA\x07text\x1b]1533;c;k=AAAAAA;i=0;cb=1:PG'));
     const carried = t.p.heldOutput()!;
-    expect(dec(carried)).toBe('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;cb=1:PG');
+    expect(dec(carried)).toBe('\x1b]1533;sc;k=AAAAAA\x07text\x1b]1533;c;k=AAAAAA;i=0;cb=1:PG');
     const u = heldPane();
     u.p.feed(carried);
     u.p.feed(enc('I+\x07after'));
@@ -871,8 +871,8 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     const t = pane('y');
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.p.setContentMode('ask');
-    t.p.feed(enc('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07after'));
-    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;cb=1:PGI+\x07after');
+    t.p.feed(enc('\x1b]1533;c;k=1;i=0;cb=1:PGI+\x07after'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1533;c;k=1;i=0;cb=1:PGI+\x07after');
   });
 
   it('gives back nothing once the stream runs', async () => {
@@ -930,7 +930,7 @@ describe('PaneProtocol: prompt marks (spec 1.3)', () => {
 describe('PaneProtocol: a parser that throws', () => {
   it('shows the chunk as text, starts the parser afresh, and parses later chunks', () => {
     const t = pane();
-    t.p.feed(enc('a\x1b]1338;hb')); // the parser now holds part of a message
+    t.p.feed(enc('a\x1b]1533;hb')); // the parser now holds part of a message
     const spy = vi.spyOn(OscParser.prototype, 'parse').mockImplementationOnce(() => { throw new RangeError('boom'); });
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(enc('bad'));
@@ -952,7 +952,7 @@ describe('PaneProtocol: input messages over 64 KiB go in parts (RFC 3.6)', () =>
     const frames = t.written.splice(0);
     expect(frames.length).toBeGreaterThan(1);
     for (const f of frames) expect(new TextEncoder().encode(f).length).toBeLessThanOrEqual(65536);
-    const bodies = frames.map((f) => f.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+    const bodies = frames.map((f) => f.replace(/^\x011533;/, '').replace(/\x07$/, ''));
     expect(bodies[0].startsWith('x;k=1;i=7;p:')).toBe(true);
     for (const b of bodies.slice(1, -1)) expect(b.startsWith('x;k=1;i=7;q;p:')).toBe(true);
     expect(bodies[bodies.length - 1].startsWith('x;k=1;i=7;q:')).toBe(true);

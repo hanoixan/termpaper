@@ -24,15 +24,19 @@ def read_all(text):
 
 
 def test_frames_are_extracted_and_keys_dropped():
-    assert read_all("ab\x011338;hr;k=1\x07cd\x011338;x;k=1;i=0:e30=\x07") == ["hr;k=1", "x;k=1;i=0:e30="]
+    assert read_all("ab\x011533;hr;k=1\x07cd\x011533;x;k=1;i=0:e30=\x07") == ["hr;k=1", "x;k=1;i=0:e30="]
 
 
 def test_non_matching_soh_is_ignored():
-    assert read_all("\x01xyz\x011338;sr;k=a\x07") == ["sr;k=a"]
+    assert read_all("\x01xyz\x011533;sr;k=a\x07") == ["sr;k=a"]
+
+
+def test_the_old_number_is_not_a_frame():
+    assert read_all("\x011338;hr;k=1\x07") == []
 
 
 def test_soh_inside_a_broken_header_restarts_it():
-    assert read_all("\x0113\x011338;hb\x07") == ["hb"]
+    assert read_all("\x0115\x011533;hb\x07") == ["hb"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows stdin reader shutdown")
@@ -65,7 +69,7 @@ r.stop()
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows branch reads sys.stdin.buffer.raw")
 def test_a_stdin_without_a_raw_stream_is_still_read(monkeypatch):
     # e.g. a stdin replaced by a TextIOWrapper over BytesIO, whose buffer has no .raw
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"ab\x011338;sr;k=a\x07")))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"ab\x011533;sr;k=a\x07")))
     monkeypatch.setattr(StdinReader, "reapply_raw_mode", lambda self: None)
     monkeypatch.setattr(StdinReader, "_restore", lambda self: None)
     errors = []
@@ -268,7 +272,7 @@ def time_a_frame(reader_for) -> float:
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
 def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch):
     # Read a character at a time, with a wait on the descriptor for each, 2 MB of frames took ~7x longer.
-    frame = ("\x011338;" + "x;" + "a" * FRAME_BYTES + "\x07") * FRAMES
+    frame = ("\x011533;" + "x;" + "a" * FRAME_BYTES + "\x07") * FRAMES
     stream = time_a_frame(lambda on_frame: StdinReader(on_frame, stdin=io.StringIO(frame)))
     stdin, w = piped_stdin(monkeypatch, encoding="utf-8")
     writer = threading.Thread(target=lambda: os.write(w, frame.encode()) and None, daemon=True)

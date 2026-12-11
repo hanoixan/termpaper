@@ -24,8 +24,8 @@ def test_content_keys_and_line_feeds(case):
     tp.content(0, "<b>hi</b>", **_args(case["args"]))
     key = tp._key
     assert out.getvalue() == (
-        f"\x1b]1338;sc;k={key}\x07"
-        f"\x1b]1338;c;k={key};{case['keys']}:PGI+aGk8L2I+\x07" + "\n" * case["lineFeeds"]
+        f"\x1b]1533;sc;k={key}\x07"
+        f"\x1b]1533;c;k={key};{case['keys']}:PGI+aGk8L2I+\x07" + "\n" * case["lineFeeds"]
     )
 
 

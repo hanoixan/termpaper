@@ -73,7 +73,7 @@ export interface TestPane {
   /** One cell, in device pixels. */
   readonly cell: { width: number; height: number };
   feed(text: string): Promise<void>;
-  /** Send a 1338 message, with an optional UTF-8 payload. */
+  /** Send a 1533 message, with an optional UTF-8 payload. */
   send(body: string, payload?: string): Promise<void>;
   /** Send a blob with data (bl), in parts of `part` Base64 characters as the clients do, and wait until it is delivered; the number of parts. */
   blob(v: number, name: string, hash: string, type: string, bytes: Uint8Array, part?: number): Promise<number>;
@@ -106,7 +106,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   const replies: string[] = [];
   const protocol = new PaneProtocol({
     writeTerminal: (data) => terminal.write(data),
-    writePty: (data) => replies.push(new TextDecoder().decode(data).replace(/^\x011338;/, '').replace(/\x07$/, '')),
+    writePty: (data) => replies.push(new TextDecoder().decode(data).replace(/^\x011533;/, '').replace(/\x07$/, '')),
     metrics: () => ({ rows, cols, cellWidth: 8, cellHeight: 16, dpr: devicePixelRatio, widthPx: 0, heightPx: 0 }),
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
@@ -150,7 +150,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     await write(terminal, '');
     await nextFrames(2);
   };
-  const send = (body: string, payload?: string) => feed(`\x1b]1338;${body}${payload === undefined ? '' : ':' + encodeBase64Utf8(payload)}\x07`);
+  const send = (body: string, payload?: string) => feed(`\x1b]1533;${body}${payload === undefined ? '' : ':' + encodeBase64Utf8(payload)}\x07`);
   const openHandshake = async (): Promise<string> => {
     const before = replies.length;
     await send(`sc;k=${HANDSHAKE_KEY};h;bc=${TOKEN}`);
@@ -190,7 +190,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       for (let at = 0; at === 0 || at < b64.length; at += part) {
         const last = at + part >= b64.length;
         const keys = at === 0 ? `bl;k=${k};v=${v};n=${name};h=${hash};t=${type}` : `bl;k=${k};v=${v};n=${name}`;
-        await feed(`\x1b]1338;${keys}${at === 0 ? '' : ';q'}${last ? '' : ';p'}:${b64.slice(at, at + part)}\x07`);
+        await feed(`\x1b]1533;${keys}${at === 0 ? '' : ';q'}${last ? '' : ';p'}:${b64.slice(at, at + part)}\x07`);
         parts++;
       }
       await canvas.handler.blobsIdle();

@@ -14,22 +14,26 @@ function collect(parser: OscParser, chunks: string[]) {
   return out.join('');
 }
 
-describe('OscParser (1338 only)', () => {
+describe('OscParser (1533 only)', () => {
   it('splits text and messages in order', () => {
-    expect(collect(new OscParser(), ['a\x1b]1338;hb;k=1\x07b'])).toBe('a[hb;k=1]b');
+    expect(collect(new OscParser(), ['a\x1b]1533;hb;k=1\x07b'])).toBe('a[hb;k=1]b');
   });
 
   it('accepts ESC \\ as terminator', () => {
-    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1b\\'])).toBe('[hb;k=1]');
+    expect(collect(new OscParser(), ['\x1b]1533;hb;k=1\x1b\\'])).toBe('[hb;k=1]');
   });
 
   it('handles a message split at every byte', () => {
-    const wire = 'x\x1b]1338;c;k=1;i=0;h=2:PGI+\x07y';
+    const wire = 'x\x1b]1533;c;k=1;i=0;h=2:PGI+\x07y';
     expect(collect(new OscParser(), wire.split(''))).toBe('x[c;k=1;i=0;h=2:PGI+]y');
   });
 
   it('passes other OSC numbers through', () => {
     expect(collect(new OscParser(), ['\x1b]0;title\x07'])).toBe('\x1b]0;title\x07');
+  });
+
+  it('treats 1338, the old number, as an ordinary OSC', () => {
+    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x07'])).toBe('\x1b]1338;hb;k=1\x07');
   });
 
   it('treats 7770 as an ordinary OSC', () => {
@@ -38,56 +42,56 @@ describe('OscParser (1338 only)', () => {
 
   it('leaves SOH and caret text to the terminal: echoes are stripped in Rust, which sees the writes', () => {
     const p = new OscParser();
-    expect(collect(p, ['a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc'])).toBe('a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc');
+    expect(collect(p, ['a\x011533;hr;k=1\x07b^A1533;sr;k=x^Gc'])).toBe('a\x011533;hr;k=1\x07b^A1533;sr;k=x^Gc');
     // An unterminated header hides nothing, and a ^ or SOH at the end of a read is shown at once.
-    expect(collect(p, ['^A1338;never ended', ' more'])).toBe('^A1338;never ended more');
+    expect(collect(p, ['^A1533;never ended', ' more'])).toBe('^A1533;never ended more');
     expect(collect(p, ['x^'])).toBe('x^');
     expect(collect(p, ['y\x01'])).toBe('y\x01');
   });
 
   it('drops a message that runs past the 64 KiB limit, and what follows up to its terminator', () => {
     const p = new OscParser();
-    expect(collect(p, ['\x1b]1338;c;k=AAAAAA;i=0:' + 'A'.repeat(70000), 'AAAA\x07$ prompt'])).toBe('$ prompt');
-    expect(collect(p, ['\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+    expect(collect(p, ['\x1b]1533;c;k=AAAAAA;i=0:' + 'A'.repeat(70000), 'AAAA\x07$ prompt'])).toBe('$ prompt');
+    expect(collect(p, ['\x1b]1533;hb;k=1\x07'])).toBe('[hb;k=1]');
   });
 
   it('after an overflow, ESC \\ ends the discarding too, and CAN, SUB or another ESC sequence cancel it', () => {
-    const big = '\x1b]1338;c;k=1;i=0:' + 'A'.repeat(70000);
+    const big = '\x1b]1533;c;k=1;i=0:' + 'A'.repeat(70000);
     expect(collect(new OscParser(), [big, 'AA\x1b\\after'])).toBe('after');
     expect(collect(new OscParser(), [big, 'AA\x18after'])).toBe('after');
     expect(collect(new OscParser(), [big, 'AA\x1aafter'])).toBe('after');
     expect(collect(new OscParser(), [big, 'AA\x1b[0m$ '])).toBe('\x1b[0m$ ');
-    expect(collect(new OscParser(), [big, 'AA\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+    expect(collect(new OscParser(), [big, 'AA\x1b]1533;hb;k=1\x07'])).toBe('[hb;k=1]');
   });
 });
 
 describe('OscParser: the 65,536-byte limit is exact (RFC 3.5)', () => {
   const body = (n: number) => 'hb;k=1;' + 'a'.repeat(n - 7);
   it('takes 65,536 bytes with either terminator, and drops 65,537', () => {
-    expect(collect(new OscParser(), [`\x1b]1338;${body(65528)}\x07`])).toBe(`[${body(65528)}]`);
-    expect(collect(new OscParser(), [`\x1b]1338;${body(65527)}\x1b\\`])).toBe(`[${body(65527)}]`);
-    expect(collect(new OscParser(), [`\x1b]1338;${body(65528)}\x1b\\after`])).toBe('after');
+    expect(collect(new OscParser(), [`\x1b]1533;${body(65528)}\x07`])).toBe(`[${body(65528)}]`);
+    expect(collect(new OscParser(), [`\x1b]1533;${body(65527)}\x1b\\`])).toBe(`[${body(65527)}]`);
+    expect(collect(new OscParser(), [`\x1b]1533;${body(65528)}\x1b\\after`])).toBe('after');
   });
 });
 
 describe('OscParser: canceling a message (ECMA-48 / DEC parser model)', () => {
   it('CAN or SUB inside a message drops it; what follows is text', () => {
-    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x18after\x07'])).toBe('after\x07');
-    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1aafter'])).toBe('after');
+    expect(collect(new OscParser(), ['\x1b]1533;hb;k=1\x18after\x07'])).toBe('after\x07');
+    expect(collect(new OscParser(), ['\x1b]1533;hb;k=1\x1aafter'])).toBe('after');
   });
 
   it('ESC followed by anything but \\ drops the message and starts a new sequence', () => {
-    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1b[31mred'])).toBe('\x1b[31mred');
-    expect(collect(new OscParser(), ['\x1b]1338;junk\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
-    expect(collect(new OscParser(), ['\x1b]1338;junk\x1b', '\x1b]1338;hb;k=2\x07'])).toBe('\x1b[hb;k=2]');
+    expect(collect(new OscParser(), ['\x1b]1533;hb;k=1\x1b[31mred'])).toBe('\x1b[31mred');
+    expect(collect(new OscParser(), ['\x1b]1533;junk\x1b]1533;hb;k=1\x07'])).toBe('[hb;k=1]');
+    expect(collect(new OscParser(), ['\x1b]1533;junk\x1b', '\x1b]1533;hb;k=2\x07'])).toBe('\x1b[hb;k=2]');
   });
 
-  it('ESC ESC ] 1338 ; still opens a message', () => {
-    expect(collect(new OscParser(), ['\x1b\x1b]1338;hb;k=1\x07'])).toBe('\x1b[hb;k=1]');
+  it('ESC ESC ] 1533 ; still opens a message', () => {
+    expect(collect(new OscParser(), ['\x1b\x1b]1533;hb;k=1\x07'])).toBe('\x1b[hb;k=1]');
   });
 
   it('a byte that ends an OSC number early is parsed afresh', () => {
-    expect(collect(new OscParser(), ['\x1b]12\x1b]1338;hb;k=1\x07'])).toBe('\x1b]12[hb;k=1]');
+    expect(collect(new OscParser(), ['\x1b]12\x1b]1533;hb;k=1\x07'])).toBe('\x1b]12[hb;k=1]');
   });
 });
 
@@ -106,7 +110,7 @@ function latin(parser: OscParser, chunks: Uint8Array[]): string {
 describe('OscParser: a body that alternates ESC', () => {
   it('holds no more than the 64 KiB limit, however long the body runs', () => {
     const p = new OscParser();
-    p.parse(bytesOf('\x1b]1338;c;k=1;i=0:'));
+    p.parse(bytesOf('\x1b]1533;c;k=1;i=0:'));
     const chunk = bytesOf('\x1bA'.repeat(256 * 1024));
     for (let n = 0; n < 8; n++) {
       p.parse(chunk);
@@ -121,7 +125,7 @@ describe('OscParser: hostile OSC numbers', () => {
     const digits = '7'.repeat(200_000);
     const text = latin(p, [bytesOf('\x1b]' + digits), bytesOf(digits + ';x\x07')]);
     expect(text).toBe('\x1b]' + digits + digits + ';x\x07');
-    expect(latin(p, [bytesOf('a\x1b]1338;hb;k=1\x07b')])).toBe('a[hb;k=1]b');
+    expect(latin(p, [bytesOf('a\x1b]1533;hb;k=1\x07b')])).toBe('a[hb;k=1]b');
   });
 
   it('shows an OSC number of more than 5 digits as text, as soon as the sixth arrives', () => {
@@ -176,13 +180,13 @@ describe('OscParser.pending: the bytes held between reads, for a new parser to c
   });
 
   it('carries a message split across reads, an ESC, and an OSC number', () => {
-    expect(carried('\x1b]1338;c;k=AAAAAA', ';i=0\x07after')).toEqual([{ kind: 'osc', content: 'c;k=AAAAAA;i=0' }, { kind: 'data', data: e('after') }]);
-    expect(carried('\x1b]1338;hb;k=1\x1b', '\\after')).toEqual([{ kind: 'osc', content: 'hb;k=1' }, { kind: 'data', data: e('after') }]);
-    expect(carried('\x1b]13', '38;hb\x07')).toEqual([{ kind: 'osc', content: 'hb' }]);
+    expect(carried('\x1b]1533;c;k=AAAAAA', ';i=0\x07after')).toEqual([{ kind: 'osc', content: 'c;k=AAAAAA;i=0' }, { kind: 'data', data: e('after') }]);
+    expect(carried('\x1b]1533;hb;k=1\x1b', '\\after')).toEqual([{ kind: 'osc', content: 'hb;k=1' }, { kind: 'data', data: e('after') }]);
+    expect(carried('\x1b]15', '33;hb\x07')).toEqual([{ kind: 'osc', content: 'hb' }]);
     expect(carried('\x1b', '[1m')).toEqual([{ kind: 'data', data: e('\x1b[1m') }]);
   });
 
   it('carries a body being dropped as one: its tail is never shown', () => {
-    expect(carried(`\x1b]1338;${'x'.repeat(70000)}`, 'tail\x07after')).toEqual([{ kind: 'data', data: e('after') }]);
+    expect(carried(`\x1b]1533;${'x'.repeat(70000)}`, 'tail\x07after')).toEqual([{ kind: 'data', data: e('after') }]);
   });
 });

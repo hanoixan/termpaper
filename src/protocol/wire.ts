@@ -1,6 +1,6 @@
 /**
  * The message grammar of RFC section 3: a body is everything between
- * "1338;" and the terminator, `cmd *(;key[=value]) [:base64]`.
+ * "1533;" and the terminator, `cmd *(;key[=value]) [:base64]`.
  */
 export type KeyValue = string | true;
 
@@ -15,13 +15,13 @@ export interface Message {
 
 /** The longest message, framing included (RFC 3.5), and the framing around a body in each direction. */
 export { MAX_MESSAGE } from './limits';
-/** ESC ] 1338 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
-export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
+/** ESC ] 1533 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
+export const OUTPUT_FRAME_BYTES = '\x1b]1533;'.length + 1;
 /**
- * SOH 1338; ... BEL.
+ * SOH 1533; ... BEL.
  * @internal Exported for its tests.
  */
-export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
+export const INPUT_FRAME_BYTES = '\x011533;'.length + 1;
 
 const COMMAND = /^[a-z]{1,2}$/;
 /** A key (RFC 3.1 `key`): one to three lowercase letters. */
@@ -99,9 +99,9 @@ function bodyOf(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, p
   return payload == null ? body : `${body}:${payload}`;
 }
 
-/** An input-direction message, SOH 1338; … BEL. */
+/** An input-direction message, SOH 1533; … BEL. */
 export function inputWire(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload?: string | null): string {
-  return `\x011338;${bodyOf(cmd, keys, payload)}\x07`;
+  return `\x011533;${bodyOf(cmd, keys, payload)}\x07`;
 }
 
 export function encodeInput(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload?: string | null): Uint8Array {

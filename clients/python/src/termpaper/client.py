@@ -1030,7 +1030,7 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         """Receive each Termpaper message from the terminal that is not for this client: a reply or event
         for another scope, or a reply to a query this client did not make. A program that runs other
         programs in a terminal of its own (a multiplexer, a recorder) hands these on to them, framed again
-        as SOH 1338; <body> BEL, so the programs it runs can talk to the terminal too. Without a function
+        as SOH 1533; <body> BEL, so the programs it runs can talk to the terminal too. Without a function
         they are dropped, as before. `fn` gets the body and runs on the reader thread, as on_input's does."""
         self._foreign_cb = fn
 

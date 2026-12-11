@@ -2,10 +2,10 @@
 //! 2.6, "Echo of input messages": the ConPTY echo).
 //!
 //! What the window writes to a session goes through an [`EchoRecorder`],
-//! which notes every whole `SOH 1338; … BEL` frame in it, just before the
+//! which notes every whole `SOH 1533; … BEL` frame in it, just before the
 //! frame is written, in the session's [`EchoLog`]. An echo of one shows on
-//! the session's output either raw (`SOH 1338; … BEL`) or in caret notation
-//! (`^A1338;…^G`). [`EchoStripper`] removes from the output an exact copy,
+//! the session's output either raw (`SOH 1533; … BEL`) or in caret notation
+//! (`^A1533;…^G`). [`EchoStripper`] removes from the output an exact copy,
 //! in either form, of a frame in the log, and nothing else:
 //! - only frames written in the last [`ECHO_WINDOW`], at most
 //!   [`MAX_RECENT`] of them (and [`MAX_RECENT_BYTES`] in all); each is
@@ -26,7 +26,7 @@ const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 const CARET: u8 = b'^';
 
-const HEADER: &[u8] = b"\x011338;";
+const HEADER: &[u8] = b"\x011533;";
 
 /// The longest input frame (RFC 3.5), header and terminator included.
 /// Longer writes are not recorded, so their echo is shown.
@@ -349,7 +349,7 @@ impl EchoStripper {
         out
     }
 
-    /// ConPTY draws an echo with cursor moves inside it (`^A ESC[1;3H 1338;… ESC[1;21H ^G`):
+    /// ConPTY draws an echo with cursor moves inside it (`^A ESC[1;3H 1533;… ESC[1;21H ^G`):
     /// a CSI sequence (ESC [ parameters final), up to MAX_CSI bytes, inside a match is held
     /// with it and does not advance it. True if `b` was taken so.
     fn inside_csi(&mut self, b: u8) -> bool {
@@ -398,18 +398,18 @@ mod tests {
 
     #[test]
     fn strips_raw_soh_frame() {
-        let (mut s, _, now) = written(&[b"\x011338;c;h=5:AAAA\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;c;h=5:AAAA\x07"]);
         assert_eq!(
-            s.process_at(b"hello\x011338;c;h=5:AAAA\x07world", now),
+            s.process_at(b"hello\x011533;c;h=5:AAAA\x07world", now),
             b"helloworld"
         );
     }
 
     #[test]
     fn strips_caret_frame() {
-        let (mut s, _, now) = written(&[b"\x011338;c;h=5:AAAA\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;c;h=5:AAAA\x07"]);
         assert_eq!(
-            s.process_at(b"hello^A1338;c;h=5:AAAA^Gworld", now),
+            s.process_at(b"hello^A1533;c;h=5:AAAA^Gworld", now),
             b"helloworld"
         );
     }
@@ -417,36 +417,42 @@ mod tests {
     #[test]
     fn strips_conpty_echo_with_cursor_moves_inside() {
         // As ConPTY renders cmd.exe's echo of a reply read by `set /p`.
-        let (mut s, _, now) = written(&[b"\x011338;mr;h=Ab1;r=24\x07"]);
-        let out = s.process_at(b"\x1b[1;1H^A\x1b[1;3H\x1b[1;3H1338;mr;h=Ab1;r=24\x1b[1;21H\x1b[1;21H^G\x1b[1;23H\r\ngot-it", now);
+        let (mut s, _, now) = written(&[b"\x011533;mr;h=Ab1;r=24\x07"]);
+        let out = s.process_at(b"\x1b[1;1H^A\x1b[1;3H\x1b[1;3H1533;mr;h=Ab1;r=24\x1b[1;21H\x1b[1;21H^G\x1b[1;23H\r\ngot-it", now);
         assert_eq!(out, b"\x1b[1;1H\x1b[1;23H\r\ngot-it");
     }
 
     #[test]
     fn a_control_sequence_that_is_not_csi_ends_the_match() {
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
-        assert_eq!(s.process_at(b"^A13\x1b]0;t\x07", now), b"^A13\x1b]0;t\x07");
-        let long_csi = format!("^A13\x1b[{}m38;hr;k=1^G", "1;".repeat(40));
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
+        assert_eq!(s.process_at(b"^A15\x1b]0;t\x07", now), b"^A15\x1b]0;t\x07");
+        let long_csi = format!("^A15\x1b[{}m33;hr;k=1^G", "1;".repeat(40));
         assert_eq!(s.process_at(long_csi.as_bytes(), now), long_csi.as_bytes());
     }
 
     #[test]
+    fn the_old_number_is_not_stripped() {
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
+        assert_eq!(s.process_at(b"^A1338;hr;k=1^G", now), b"^A1338;hr;k=1^G");
+    }
+
+    #[test]
     fn each_frame_written_is_stripped_once() {
-        let (mut s, _, now) = written(&[b"\x011338;mr;h=1;r=24\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;mr;h=1;r=24\x07"]);
         assert_eq!(
-            s.process_at(b"^A1338;mr;h=1;r=24^G^A1338;mr;h=1;r=24^G", now),
-            b"^A1338;mr;h=1;r=24^G"
+            s.process_at(b"^A1533;mr;h=1;r=24^G^A1533;mr;h=1;r=24^G", now),
+            b"^A1533;mr;h=1;r=24^G"
         );
     }
 
     #[test]
     fn a_frame_differing_by_one_byte_is_shown() {
-        let (mut s, _, now) = written(&[b"\x011338;mr;h=1;r=24\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;mr;h=1;r=24\x07"]);
         assert_eq!(
-            s.process_at(b"^A1338;mr;h=1;r=25^G", now),
-            b"^A1338;mr;h=1;r=25^G"
+            s.process_at(b"^A1533;mr;h=1;r=25^G", now),
+            b"^A1533;mr;h=1;r=25^G"
         );
-        assert_eq!(s.process_at(b"^A1338;mr;h=1;r=24^G", now), b"");
+        assert_eq!(s.process_at(b"^A1533;mr;h=1;r=24^G", now), b"");
     }
 
     #[test]
@@ -459,16 +465,16 @@ mod tests {
 
     #[test]
     fn passes_through_non_matching_caret() {
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
         assert_eq!(s.process_at(b"^Bfoo ^A1337 ^", now), b"^Bfoo ^A1337 ");
         assert_eq!(s.process_at(b"x", now), b"^x");
     }
 
     #[test]
     fn handles_split_across_reads() {
-        let (mut s, _, now) = written(&[b"\x011338;c;h=5:AAAA\x07"]);
-        let mut combined = s.process_at(b"hello\x0113", now);
-        combined.extend_from_slice(&s.process_at(b"38;c;h=5:AAAA\x07world", now));
+        let (mut s, _, now) = written(&[b"\x011533;c;h=5:AAAA\x07"]);
+        let mut combined = s.process_at(b"hello\x0115", now);
+        combined.extend_from_slice(&s.process_at(b"33;c;h=5:AAAA\x07world", now));
         assert_eq!(combined, b"helloworld");
     }
 
@@ -478,19 +484,19 @@ mod tests {
         let now = Instant::now();
         {
             let mut l = lock(&log);
-            l.record_at(b"keys\x011338;hr;", now);
+            l.record_at(b"keys\x011533;hr;", now);
             l.record_at(b"k=1\x07more", now);
-            l.record_at(b"\x011338;bad\x1b\x07", now); // ESC inside: no frame
-            l.record_at(b"\x011338;\x011338;sr;k=AAAAAA\x07", now); // a SOH restarts
-            l.record_at(b"\x01 1338;x\x07", now);
+            l.record_at(b"\x011533;bad\x1b\x07", now); // ESC inside: no frame
+            l.record_at(b"\x011533;\x011533;sr;k=AAAAAA\x07", now); // a SOH restarts
+            l.record_at(b"\x01 1533;x\x07", now);
         }
         let l = lock(&log);
         let frames: Vec<&[u8]> = l.recent.iter().map(|r| r.raw.as_slice()).collect();
         assert_eq!(
             frames,
             vec![
-                &b"\x011338;hr;k=1\x07"[..],
-                &b"\x011338;sr;k=AAAAAA\x07"[..]
+                &b"\x011533;hr;k=1\x07"[..],
+                &b"\x011533;sr;k=AAAAAA\x07"[..]
             ]
         );
     }
@@ -498,7 +504,7 @@ mod tests {
     #[test]
     fn a_frame_longer_than_the_limit_is_not_recorded() {
         let log = EchoLog::shared();
-        let mut frame = b"\x011338;x;k=1:".to_vec();
+        let mut frame = b"\x011533;x;k=1:".to_vec();
         frame.resize(MAX_FRAME, b'A');
         frame.push(BEL);
         lock(&log).record_at(&frame, Instant::now());
@@ -511,7 +517,7 @@ mod tests {
         let log = EchoLog::shared();
         let now = Instant::now();
         for n in 0..4 {
-            let mut frame = format!("\x011338;x;k={n}:").into_bytes();
+            let mut frame = format!("\x011533;x;k={n}:").into_bytes();
             frame.resize(60000, b'A');
             frame.push(BEL);
             lock(&log).record_at(&frame, now);
@@ -526,10 +532,10 @@ mod tests {
     #[test]
     fn an_echo_that_starts_inside_held_bytes_is_found() {
         // A frame may hold ^ (printable): its echo can begin inside bytes held for a match that failed.
-        let (mut s, _, now) = written(&[b"\x011338;x;k=^A1\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;x;k=^A1\x07"]);
         assert_eq!(
-            s.process_at(b"^A1338;x;k=^A1338;x;k=^A1^G.", now),
-            b"^A1338;x;k=."
+            s.process_at(b"^A1533;x;k=^A1533;x;k=^A1^G.", now),
+            b"^A1533;x;k=."
         );
     }
 
@@ -538,9 +544,9 @@ mod tests {
         let log = EchoLog::shared();
         let now = Instant::now();
         for n in 0..1000 {
-            lock(&log).record_at(format!("\x011338;hr;k={n}\x07").as_bytes(), now);
+            lock(&log).record_at(format!("\x011533;hr;k={n}\x07").as_bytes(), now);
         }
-        let mut big = b"\x011338;x;k=1:".to_vec();
+        let mut big = b"\x011533;x;k=1:".to_vec();
         big.resize(60000, b'A');
         big.push(BEL);
         for _ in 0..10 {
@@ -553,15 +559,15 @@ mod tests {
 
     #[test]
     fn an_echo_after_the_window_is_shown() {
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
         let later = now + ECHO_WINDOW + Duration::from_millis(1);
-        assert_eq!(s.process_at(b"^A1338;hr;k=1^G", later), b"^A1338;hr;k=1^G");
+        assert_eq!(s.process_at(b"^A1533;hr;k=1^G", later), b"^A1533;hr;k=1^G");
     }
 
     #[test]
     fn a_held_caret_shows_after_50_ms_with_no_more_output() {
         // A reply was written and never echoed (a raw-mode reader), and the output ends in ^ or SOH.
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
         assert_eq!(s.process_at(b"$ ^", now), b"$ ");
         assert_eq!(
             s.process_at(b"", now + Duration::from_millis(20)),
@@ -583,31 +589,31 @@ mod tests {
 
     #[test]
     fn held_bytes_show_once_their_frame_expires() {
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
-        assert_eq!(s.process_at(b"$ ^A13", now), b"$ ");
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
+        assert_eq!(s.process_at(b"$ ^A15", now), b"$ ");
         let later = now + ECHO_WINDOW + Duration::from_millis(1);
-        assert_eq!(s.process_at(b"x", later), b"^A13x");
+        assert_eq!(s.process_at(b"x", later), b"^A15x");
     }
 
     #[test]
     fn output_quoting_a_frame_the_terminal_never_wrote_is_shown() {
-        // e.g. `type src\protocol\stream.ts`, whose comments hold ^A1338; and ^G
-        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
-        let text = b"// echoes appear as ^A1338;...^G in the output\r\n";
+        // e.g. `type src\protocol\stream.ts`, whose comments hold ^A1533; and ^G
+        let (mut s, _, now) = written(&[b"\x011533;hr;k=1\x07"]);
+        let text = b"// echoes appear as ^A1533;...^G in the output\r\n";
         assert_eq!(s.process_at(text, now), text.to_vec());
     }
 
     #[test]
     fn an_unterminated_header_does_not_hide_later_output() {
         let mut s = EchoStripper::new();
-        assert_eq!(s.process(b"a^A1338;b"), b"a^A1338;b".to_vec());
-        assert_eq!(s.process(b"\x011338;c"), b"\x011338;c".to_vec());
+        assert_eq!(s.process(b"a^A1533;b"), b"a^A1533;b".to_vec());
+        assert_eq!(s.process(b"\x011533;c"), b"\x011533;c".to_vec());
         assert_eq!(s.process(b"more"), b"more".to_vec());
     }
 
     #[test]
     fn an_echo_cut_short_is_shown_and_never_holds_more_than_a_frame() {
-        let mut frame = b"\x011338;x;k=1;i=0:".to_vec();
+        let mut frame = b"\x011533;x;k=1;i=0:".to_vec();
         frame.resize(60000, b'A');
         frame.push(BEL);
         let (mut s, _, now) = written(&[&frame]);
@@ -640,9 +646,9 @@ mod tests {
     fn the_recorder_records_what_it_writes() {
         let log = EchoLog::shared();
         let mut w = EchoRecorder::new(Vec::new(), log.clone());
-        w.write_all(b"ls\r\x011338;mr;h=7\x07").unwrap();
+        w.write_all(b"ls\r\x011533;mr;h=7\x07").unwrap();
         let mut s = EchoStripper::with_log(log);
-        assert_eq!(s.process(b"ls\r\n^A1338;mr;h=7^G$ "), b"ls\r\n$ ");
+        assert_eq!(s.process(b"ls\r\n^A1533;mr;h=7^G$ "), b"ls\r\n$ ");
     }
 
     /// xorshift64*: seeded, deterministic.
@@ -662,12 +668,12 @@ mod tests {
     const PIECES: &[&[u8]] = &[
         b"^",
         b"^A",
-        b"^A1338;",
+        b"^A1533;",
         b"^G",
         b"\x01",
-        b"\x011338;",
+        b"\x011533;",
         b"\x07",
-        b"1338;",
+        b"1533;",
         b"hr;k=",
         b"abc",
         b"\r\n",
@@ -699,7 +705,7 @@ mod tests {
             let mut r = Rng((seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let mut frames: Vec<Vec<u8>> = Vec::new();
             for n in 0..1 + r.below(4) {
-                frames.push(format!("\x011338;hr;k={}{}\x07", n, r.below(1000)).into_bytes());
+                frames.push(format!("\x011533;hr;k={}{}\x07", n, r.below(1000)).into_bytes());
             }
             let refs: Vec<&[u8]> = frames.iter().map(|f| f.as_slice()).collect();
             let (mut s, _, now) = written(&refs);

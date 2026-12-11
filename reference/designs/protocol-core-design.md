@@ -47,7 +47,7 @@ PTY ──bytes──▶ Rust reader (src-tauri/src/pty.rs)
                  └──▶ the pane's output channel (raw bytes; small JSON messages)
                                      │
                                      ▼
-  src/protocol/stream.ts        OscParser (kept, 1338 only): splits text from messages in stream order
+  src/protocol/stream.ts        OscParser (kept, 1533 only): splits text from messages in stream order
        │ text ──▶ xterm.write                 │ message bodies ──▶ wire.parse
                                                               ▼
   src/protocol/wire.ts          RFC 3 grammar: command, keys, flags, numbers, payload; encoder for
@@ -70,7 +70,7 @@ PTY ──bytes──▶ Rust reader (src-tauri/src/pty.rs)
 
 - **No DOM below the handlers.** Everything in `src/protocol/` except `handlers/` and `page-runtime.ts` is plain TypeScript with no DOM or xterm.js imports, so vitest tests it directly.
 - **Injected clock.** Time comes from an injected clock (`now()`, `setTimer`, `clearTimer`), so lapse, timeout and coalescing tests need no real waiting. Each pane runs one timer, set to the nearest deadline.
-- **One entry point per pane.** Each pane's leaf in `split-view.ts` holds one `PaneProtocol`, and calls `feed(bytes)`, `resized(rows, cols, metrics)`, `processExited()` and `dispose()` on it. All 1338 code now in `split-view.ts` (about lines 330–420 and 440–510) moves out.
+- **One entry point per pane.** Each pane's leaf in `split-view.ts` holds one `PaneProtocol`, and calls `feed(bytes)`, `resized(rows, cols, metrics)`, `processExited()` and `dispose()` on it. All 1533 code now in `split-view.ts` (about lines 330–420 and 440–510) moves out.
 
 ### 1.2 Removed
 

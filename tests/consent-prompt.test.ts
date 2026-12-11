@@ -78,7 +78,7 @@ describe('consent bar on a pane', () => {
       requestFrame: () => {},
       promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
     }, undefined, 'y');
-    const sc = (k: string) => protocol.feed(new TextEncoder().encode(`\x1b]1338;sc;k=${k}\x07`));
+    const sc = (k: string) => protocol.feed(new TextEncoder().encode(`\x1b]1533;sc;k=${k}\x07`));
     const bars = () => container.querySelectorAll('.consent-bar');
     return { protocol, sc, bars };
   }
@@ -138,7 +138,7 @@ describe('consent carried to another window with its pane (a tab torn off)', () 
     adopted.setConsent('y');
     const prompt = vi.fn();
     (adopted as unknown as { io: { promptConsent: () => void } }).io.promptConsent = prompt;
-    adopted.feed(new TextEncoder().encode('\x1b]1338;sc;k=AAAAAA\x07'));
+    adopted.feed(new TextEncoder().encode('\x1b]1533;sc;k=AAAAAA\x07'));
     expect(prompt).not.toHaveBeenCalled();
     expect(adopted.scopes.consent).toBe('y');
   });
@@ -165,7 +165,7 @@ describe('Allow Page Content (content-mode.ts)', () => {
 });
 
 describe('Allow Page Content in a pane', () => {
-  const sc = (body: string) => new TextEncoder().encode(`\x1b]1338;${body}\x07`);
+  const sc = (body: string) => new TextEncoder().encode(`\x1b]1533;${body}\x07`);
   function pane(consent: 'p' | 'y' | 'n') {
     const io = {
       writeTerminal: () => {},

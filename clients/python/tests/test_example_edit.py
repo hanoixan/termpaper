@@ -47,7 +47,7 @@ def test_the_page_is_modal_and_loaded_with_the_text_and_a_save_writes_it(files):
 def test_a_new_file_is_made_by_the_first_save_and_a_rebuild_loads_what_was_saved(files):
     r = edit_run(files / "new.txt", steps=[
         PAGE_UP, LOADED, ("item-event", 0, "save", {"text": "hi"}), ("until", "Saved"), LOADED,
-        ("until", "\x1b]1338;x;"), ("keys", "q")])
+        ("until", "\x1b]1533;x;"), ("keys", "q")])
     assert r.code == 0, r.err
     assert sent(r, "load") == [{"name": "new.txt", "text": "", "new": True}, {"name": "new.txt", "text": "hi", "new": False}]
     assert (files / "new.txt").read_bytes() == b"hi"

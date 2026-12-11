@@ -12,7 +12,7 @@ from pipe_terminal import CLIP, python_command, run
 from termpaper.blobs import blob_hash
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-CLOSED = "\x1b]1338;sc;k=1;x\x07"
+CLOSED = "\x1b]1533;sc;k=1;x\x07"
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_a_large_file_streams_in_parts_once_then_goes_by_reference(tmp_path):
     path.write_bytes(data)
     r = player(path, steps=[*START, ("keys", "q")])
     assert r.code == 0, r.err
-    assert r.quiet.count("\x1b]1338;bl;k=1;v=2;n=video") > 10  # its parts, each routed by k, v and n
+    assert r.quiet.count("\x1b]1533;bl;k=1;v=2;n=video") > 10  # its parts, each routed by k, v and n
     blobs = payloads(r, "bl")
     assert blobs[0].startswith(f"{len(data)} bytes") and blobs[1] is None
 

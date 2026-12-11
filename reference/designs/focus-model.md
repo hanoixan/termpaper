@@ -40,10 +40,10 @@ Three new keys on `c` (line feed content) and `cv` (canvas page):
 Examples:
 
 ```
-E]1338;c;k=3;i=0;cb=9:<html>\a                       first focus, all kinds (a page made by an old program too)
-E]1338;c;k=3;i=1;cb=5;fo=m:<html>\a                   modal, as today: an editor with real text inputs
-E]1338;cv;k=3;v=2;w=800;h=200;ac=mb:<html>\a         first focus, pointer moves and buttons only: no keys, no wheel
-E]1338;c;k=3;i=4;cb=7;ac=k;rf:<html>\a                first focus, keys only, routed through the program's filter
+E]1533;c;k=3;i=0;cb=9:<html>\a                       first focus, all kinds (a page made by an old program too)
+E]1533;c;k=3;i=1;cb=5;fo=m:<html>\a                   modal, as today: an editor with real text inputs
+E]1533;cv;k=3;v=2;w=800;h=200;ac=mb:<html>\a         first focus, pointer moves and buttons only: no keys, no wheel
+E]1533;c;k=3;i=4;cb=7;ac=k;rf:<html>\a                first focus, keys only, routed through the program's filter
 ```
 
 - Each `c` or `cv` states them, as it does `l`: a `cv` that replaces a page may change them.
@@ -114,19 +114,19 @@ The direct path is what "no filter: everything goes to the page" means, without 
 
 ```
 user presses "a" over content i=0 (made with rf)
-term: SOH 1338;ie;k=3;i=0;n=41;t=k:<{"key":"a","code":"KeyA","typed":"a","alt":false,"ctrl":false,"shift":false,"meta":false,"repeat":false}>\a
+term: SOH 1533;ie;k=3;i=0;n=41;t=k:<{"key":"a","code":"KeyA","typed":"a","alt":false,"ctrl":false,"shift":false,"meta":false,"repeat":false}>\a
       program's filter returns PAGE
-app:  E]1338;ir;k=3;n=41;r=p\a
+app:  E]1533;ir;k=3;n=41;r=p\a
       page's onKey returns false
-term: SOH 1338;ia;k=3;n=41;c=n\a
+term: SOH 1533;ia;k=3;n=41;c=n\a
       library hands "a" to the program's input callback
 ```
 
 ```
 user turns the wheel over canvas v=2 (made with rf)
-term: SOH 1338;ie;k=3;v=2;n=42;t=w:<{"x":310,"y":44,"dx":0,"dy":120,"mode":0,"t":7,...}>\a
+term: SOH 1533;ie;k=3;v=2;n=42;t=w:<{"x":310,"y":44,"dx":0,"dy":120,"mode":0,"t":7,...}>\a
       filter returns CONSOLE
-app:  E]1338;ir;k=3;n=42;r=c\a
+app:  E]1533;ir;k=3;n=42;r=c\a
       the terminal scrolls the pane by the wheel's amount; no ia follows
 ```
 
@@ -135,7 +135,7 @@ app:  E]1338;ir;k=3;n=42;r=c\a
 **`ie`: input event** (terminal to program, input direction)
 
 ```
-SOH 1338;ie;k=<short id>;i=<content>|v=<canvas>;n=<seq>;t=<k|m|b|w>:<base64 JSON> BEL
+SOH 1533;ie;k=<short id>;i=<content>|v=<canvas>;n=<seq>;t=<k|m|b|w>:<base64 JSON> BEL
 ```
 
 - `n`: the event's number, 1 at the scope's opening, one more for each event, across all the scope's pages. It identifies the event in `ir` and `ia`.
@@ -159,7 +159,7 @@ SOH 1338;ie;k=<short id>;i=<content>|v=<canvas>;n=<seq>;t=<k|m|b|w>:<base64 JSON
 **`ir`: input route** (program to terminal, output direction)
 
 ```
-E]1338;ir;k=<short id>;n=<seq>[-<seq>];r=<p|c|d> ST
+E]1533;ir;k=<short id>;n=<seq>[-<seq>];r=<p|c|d> ST
 ```
 
 - `r=p` page: offer it to the page, then answer with `ia`.
@@ -171,7 +171,7 @@ E]1338;ir;k=<short id>;n=<seq>[-<seq>];r=<p|c|d> ST
 **`ia`: input answer** (terminal to program, input direction)
 
 ```
-SOH 1338;ia;k=<short id>;n=<seq>[-<seq>];c=<y|n|t> BEL
+SOH 1533;ia;k=<short id>;n=<seq>[-<seq>];c=<y|n|t> BEL
 ```
 
 - `c=y` claimed; `c=n` not claimed; `c=t` no answer in time, or the page ended first. `t` counts as not claimed.

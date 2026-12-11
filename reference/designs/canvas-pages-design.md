@@ -62,7 +62,7 @@ These amend the RFC. Each is recorded in the RFC itself, not as a difference in 
 ### 1.1 The cache token: `bc` on `sc` (RFC 6.2)
 
 ```
-E]1338;sc;k=<key>;h;bc=<token> ST
+E]1533;sc;k=<key>;h;bc=<token> ST
 ```
 
 - `bc` is 22 Base64url characters (128 bits), chosen at random by the client once per process and reused across rebuilds.
@@ -72,7 +72,7 @@ E]1338;sc;k=<key>;h;bc=<token> ST
 ### 1.2 What the terminal holds: `bh` on `sr` (RFC 6.3)
 
 ```
-SOH 1338;sr;k=<key>;s=<short id>;cs=<…>;bh=<hash>,<hash>,… BEL
+SOH 1533;sr;k=<key>;s=<short id>;cs=<…>;bh=<hash>,<hash>,… BEL
 ```
 
 - Present when the `sc` carried `bc` and the terminal holds at least one blob under that token.
@@ -81,8 +81,8 @@ SOH 1338;sr;k=<key>;s=<short id>;cs=<…>;bh=<hash>,<hash>,… BEL
 ### 1.3 Blobs: `bl` (RFC 9.9)
 
 ```
-E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>][;z][;p]:<base64> ST    with data
-E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>] ST                       by reference
+E]1533;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>][;z][;p]:<base64> ST    with data
+E]1533;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>] ST                       by reference
 ```
 
 - `h` is the first 16 bytes of the SHA-256 of the blob's bytes (after `z` decompression), in Base64url without padding: 22 characters. It is required.
@@ -95,7 +95,7 @@ E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>] ST               
 ### 1.4 Missing or wrong: `be` (new)
 
 ```
-SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL
+SOH 1533;be;k=<short id>;n=<name>;h=<hash> BEL
 ```
 
 Sent when a reference names a hash the terminal does not hold (for instance, evicted after the `sr`), or when data does not match its `h`. The client answers by sending the blob with data, after hashing its source again. A client answers at most one `be` for a given name and hash: if the data it sent with that hash is refused again, it gives up on that blob and reports the failure to the program, so a client and terminal that disagree about a hash cannot loop. `be` is an input-direction reply, so it follows RFC 2.5's rules for writing to stdin: only to a live handshake scope.

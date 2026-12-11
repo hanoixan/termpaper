@@ -100,7 +100,7 @@ fn a_foreground_change_is_held_and_flushed_in_its_place() {
     owner.hold();
     owner.send(data(b"$ "));
     owner.send(Out::Foreground(42, false));
-    owner.send(data(b"\x1b]1338;sc\x07"));
+    owner.send(data(b"\x1b]1533;sc\x07"));
     assert!(
         outs(&got).is_empty(),
         "a foreground change overtook the hold"
@@ -112,7 +112,7 @@ fn a_foreground_change_is_held_and_flushed_in_its_place() {
         vec![
             data(b"$ "),
             Out::Foreground(42, false),
-            data(b"\x1b]1338;sc\x07")
+            data(b"\x1b]1533;sc\x07")
         ]
     );
 }

@@ -46,8 +46,8 @@ async function seamChecks(pane: TestPane): Promise<string | null> {
   await pane.send(`td;k=${KEY};t=3;v=1;r=1;c=8;a=stretch;ed=c`);
   await pane.send(`td;k=${KEY};t=4;v=2;r=8;c=2;a=stretch`);
   await pane.send(`dr;k=${KEY};t=1`);
-  await pane.feed(`\x1b[5;1H\x1b]1338;d;k=${KEY};t=2\x07${' '.repeat(32)}\x1b]1338;d;k=${KEY}\x07`);
-  await pane.feed(`\x1b[7;1H\x1b]1338;d;k=${KEY};t=3\x07${' '.repeat(16)}\x1b]1338;d;k=${KEY}\x07`);
+  await pane.feed(`\x1b[5;1H\x1b]1533;d;k=${KEY};t=2\x07${' '.repeat(32)}\x1b]1533;d;k=${KEY}\x07`);
+  await pane.feed(`\x1b[7;1H\x1b]1533;d;k=${KEY};t=3\x07${' '.repeat(16)}\x1b]1533;d;k=${KEY}\x07`);
   await pane.feed(`\x1b[1;41H`);
   await pane.send(`dr;k=${KEY};t=4`);
   await pane.settle();
