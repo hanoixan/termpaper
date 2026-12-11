@@ -123,7 +123,8 @@ describe('the tabs\' look (titlebar.css)', () => {
     expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 9pt\)/);
     expect(titlebar).toMatch(/\.tab-shell-icon \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\);/);
     expect(titlebar).not.toMatch(/tab-shell-row|--tp-tab-shell-size/);
-    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: var\(--tp-tab-width, 128px\)/);
+    // Tab width, and Tab padding at both sides.
+    expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: calc\(var\(--tp-tab-width, 128px\) \+ 2 \* var\(--tp-tab-pad, 0px\)\)/);
     expect(titlebar).toMatch(/\.tab-close \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\)/);
   });
   it('fades the strip out at an edge where tabs are scrolled out of view, with no scroll bar', () => {
