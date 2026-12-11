@@ -6,46 +6,405 @@ Upstream: `@xterm/xterm` 5.5.0 (`src/`, `css/`, `typings/xterm.d.ts`) and `@xter
 
 `npm run build:xterm` compiles this tree with `tsc` into `out/` (ignored by git). Vite and vitest alias `@xterm/xterm`, `@xterm/addon-webgl`, `common/`, `browser/` and `xterm-webgl/` to `out/` (`vite/xterm-alias.ts`).
 
-| # | Patch | Files | Purpose |
-|---|---|---|---|
-| 1 | Cell bindings and the draw pen | `common/buffer/AttributeData.ts`, `common/buffer/BufferLine.ts`, `common/Types.d.ts`, `common/canvas/*`, `common/InputHandler.ts` (`print`), `common/CoreTerminal.ts` | RFC 9.4, 9.7.1, 9.7.3: cells hold a texture handle and offsets in `ExtendedAttrs`; `print()` stamps them through the pen |
-| 2 | Pen state and `drawRect` | `common/InputHandler.ts` (constructor, `saveCursor`, `restoreCursor`, `softReset`, `fullReset`, `drawRect`), `common/CoreTerminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | RFC 9.4, 9.5: DECSC/SCOSC save the pen; RIS, DECSTR and buffer switches clear it; trimming moves its anchor; `dr` |
-| 3 | Compositor geometry | `addon-webgl/canvas/Geometry.ts` (new) | RFC 9.7.2, 9.7.5: placement, edge modes, sampling taps, regions and shared-vertex meshes |
-| 4 | Bound-handle scan | `common/CoreTerminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | Spec 2.5: `boundHandles()` lists every handle bound in the normal and alternate buffers, scrollback included |
-| 5 | The texture pass | `addon-webgl/canvas/Types.ts` (new), `addon-webgl/canvas/TextureRenderer.ts` (new), `addon-webgl/WebglRenderer.ts`, `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts` | RFC 9.7: bound cells drawn from canvas textures between backgrounds and glyphs; `setTextureProvider` |
-| 6 | Tint and hidden glyphs | `browser/renderer/shared/TextureAtlas.ts`, `browser/renderer/shared/Types.d.ts`, `addon-webgl/WebglRenderer.ts` | RFC 9.7.4: `nf`/`tn` hide the glyph, keeping decorations; `tn` paints texture alpha in the cell's glyph color |
-| 7 | Transparent default background | `addon-webgl/RectangleRenderer.ts`, `addon-webgl/WebglRenderer.ts`, `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts` | Background images under the WebGL renderer (spec 3.6) |
-| 8 | Cached wrap count | `common/canvas/DrawPen.ts` | RFC 9.7.3: the pen caches the soft wraps before the line it last bound, so a long logical line costs one step per line, not a scan per character, and trimmed wrapped lines still count |
-| 9 | Scroll regions move the pen's lines | `common/canvas/DrawPen.ts`, `common/InputHandler.ts` (`print`, `lineFeed`, `index`, `reverseIndex`) | RFC 9.7.3: LF, IND, NEL and wraps at the bottom margin of a region with a top margin, and RI at the top margin, shift lines in place; the pen's anchor lines shift with them, so each counts as a line move |
-| 10 | Clamped texel reads | `addon-webgl/canvas/TextureRenderer.ts` | RFC 9.7.5: texel reads clamp to the uploaded texture, which a page can make smaller than the source rectangle |
-| 11 | Transparent default cell backgrounds | `addon-webgl/RectangleRenderer.ts`, `addon-webgl/WebglRenderer.ts` | Spec 3.6: with a background image, a cell's own default-background rectangle (drawn for cells with extended attributes, such as bound cells) is transparent too, so textures blend over the image |
-| 12 | Texture alpha over a transparent background | `addon-webgl/canvas/TextureRenderer.ts` | Spec 3.6: the texture pass blends alpha as `ONE, ONE_MINUS_SRC_ALPHA`, so a semi-transparent texture pixel over a background image keeps its own alpha; tinted textures keep the glyph renderer's blend function, as glyphs (RFC 9.7.4); the pass restores it afterwards |
-| 13 | Overlays over textures | `addon-webgl/WebglRenderer.ts`, `addon-webgl/RectangleRenderer.ts` | RFC 9.7.4 step 4: on bound cells, the selection (in its translucent color), the block cursor (opaque) and highlight decorations draw over the texture, after the texture pass; under the block cursor an `nf`/`tn` cell keeps its glyph |
-| 14 | Cell under a point | `browser/canvas/CellAt.ts` (new), `browser/Terminal.ts` (`cellAt`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | RFC 9.11: `cellAt(clientX, clientY)` gives the buffer line and column under a viewport point, the point's place in the cell and the cell size, for input to interactive textures |
-| 15 | Delete lines above the cursor | `common/CoreTerminal.ts` (`deleteLines`), `browser/Terminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | RFC 8.1: `deleteLines(start, count)` deletes main-buffer lines anywhere above the cursor; the scrollback shrinks first, blank lines fill the bottom; the cursor, saved cursor, viewport, markers and the next line's wrapped flag follow; the selection is cleared, and a scroll event fires when the viewport moves |
-| 16 | Erase bound cells and lines | `common/CoreTerminal.ts` (`eraseBound`, `eraseLines`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | RFC 9.8, 8: an `l=r` canvas's bound cells (both buffers, scrollback included) and an `l=r` content item's rows become blank cells with default attributes, and a row left blank loses its wrapped flag; `eraseBound` lists the normal-buffer lines it changed, for collapsing, and never matches handle 0 |
-| 17 | Free the context on dispose | `addon-webgl/WebglRenderer.ts` | A disposed renderer loses its own context at once (`WEBGL_lose_context`) and clears its restoration wait: a dropped context otherwise counts against the webview's limit of about 16 until garbage collected, and past it the oldest live context, another pane's, is lost. Termpaper releases panes in hidden tabs and remakes addons after a loss, so it drops contexts often |
-| 18 | Bound lines | `common/CoreTerminal.ts` (`boundLines`, `boundRowsBack`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | RFC 3.8: `boundLines(start, end)` gives, for each texture handle bound in a range of the active buffer's lines, the last line holding it, and `boundRowsBack()` each handle's rows from the bottom of the buffer holding it (the normal buffer always, the alternate one while shown), so live canvases can be ranked by how far back they are and whether any cell is on screen |
-| 19 | Dispose the pixel ratio monitor | `browser/services/CoreBrowserService.ts` | Upstream 5.5 never disposes its `ScreenDprMonitor`: every terminal leaves a window `resize` listener and a `matchMedia` listener behind, holding the terminal. Registered with the service, they go with the terminal (tests/listener-leaks.test.ts) |
-| 20 | Cell size | `browser/Terminal.ts` (`cellSize`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | `cellSize()` gives the cell size in CSS pixels (for layout: content rows, pointer input, stills) and in device pixels (what the WebGL canvas is drawn in), copied from the render service's dimensions; undefined before the terminal is opened. Termpaper read it through `_core._renderService`, which a fork may move |
-| 21 | A clamped scroll is not the user's | `browser/Viewport.ts` (`_innerRefresh`) | When the scroll area gets shorter (a pane widened during output reflows its lines into fewer rows), the engine clamps the viewport's scrollTop, and the scroll event that follows was taken as the user's: the buffer was scrolled back (`isUserScrolling`) to the clamped place, and output then held it there, to the top of a full scrollback. That event is ignored, as the one from Viewport's own scrollTop sync is. Termpaper's mini split keeps a scrolled-back view where it is while the user types, so the false scroll no longer went away at the next key |
-| 22 | The alternate screen keeps the normal buffer's scroll-back | `common/services/BufferService.ts` (`scrollLines`) | `isUserScrolling` is the normal buffer's (the alternate one has no scrollback), but a scroll on the alternate screen (its viewport's scroll event, its scroll area shrunk to the screen) cleared it, so the first output after a full-screen program ended moved a view the user had scrolled back to the bottom. On the alternate screen `scrollLines` leaves it as it is. Termpaper's mini split comes back over that view when the program ends |
-| 23 | Held rendering | `browser/services/RenderService.ts` (`hold`), `browser/services/Services.ts`, `browser/Terminal.ts` (`holdRendering`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | `holdRendering(on)` holds the terminal's rendering, as a hidden terminal's is paused: the screen keeps the last frame drawn, and what changed meanwhile is drawn in full when it is let go (a resize deferred while hidden is applied first). A refresh queued before the hold draws nothing either, and the renderer's clear for a buffer switch waits for the next real render, so a hold set in the same parse keeps the screen (the DOM renderer empties its rows on clear). While held, the focus, blur, selection, cursor-move and clear calls, which renderers draw on at once (the DOM renderer redraws every row for them), wait too: the selection is drawn with the full redraw, the last focus change is given to the renderer at the release. Termpaper's mini split holds a scrolled-back pane's view while a full-screen program started from the strip has the pane's terminal on its alternate screen |
-| 24 | A wheel before the row is measured | `browser/Viewport.ts` (`getLinesScrolled`), `browser/Terminal.ts` (the wheel listener) | A terminal without scrollback (the alternate screen) turns the wheel into arrow keys, as many as the wheel's pixels over the row height. Before the viewport's first refresh (a terminal just opened) the row height is 0, the count infinite, and the listener's loop built the keys until the engine's string limit: 12 s and 3.4 GB in WebView2, far more in WebKit. The count is 0 until a row is measured, a count that is not finite sends nothing, and one event sends at most three screens of keys (a huge delta from a driver or a tool, a row measured tiny), built with `repeat`. Termpaper's mini split opened such a terminal under the pointer while the wheel was still turning |
-| 25 | Color transform | `browser/services/ThemeService.ts` (`setColorTransform`, `transformRgb`, `baseColors`, `programColors`), `browser/services/Services.ts`, `browser/renderer/shared/CellColorResolver.ts`, `browser/renderer/dom/DomRendererRowFactory.ts`, `addon-webgl/WebglRenderer.ts` (`_overlayColor`), `browser/Terminal.ts` (`setColorTransform`, `programColors`, the OSC reports), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | `setColorTransform(fn)` puts every color drawn through `fn` (0xRRGGBB in and out): the theme service keeps the theme's colors with the program's OSC 4, 10, 11 and 12 changes as they were set (`baseColors`, which OSC queries report) and shows them through it (`colors`: the 256-color palette, foreground, background, cursor, cursor accent, selection); the cell color resolver (WebGL), the DOM row factory and the canvas overlay put true color cells (SGR 38;2, 48;2, 58;2) and decoration colors through it, before inverse and selection. Each transform's results are kept in one direct-mapped table of 65,536 slots shared by every terminal given the same function (no cliff, nothing allocated on a hit); a new transform fires the color change, so atlases and rows are made again. `programColors()` lists the slots a program set and still has, as set, so a second terminal (Termpaper's mini split, filled by the serializer, which writes no OSC) can be given them. Termpaper's color overrides (Settings) were applied to its theme's 16 colors and text color only: 256-color and true color text (Claude Code's) never followed them, and a theme set for every change put back the palette a program had set. A theme change still puts back the program's colors, as upstream |
-| 26 | Forced selection: Shift on the Mac, never the right button | `browser/services/SelectionService.ts` (`shouldForceSelection`) | Shift+drag selects past a program's mouse reporting on the Mac as on Windows and Linux (upstream forces it only with Option, and only with `macOptionClickForcesSelection`, which Termpaper sets, so Option+drag does too). The right button is never forced: upstream kept a Shift+right press from a program that reads the mouse, which Termpaper's "Shift+right-click goes to the program" setting gives it (its pane menu takes a Shift+right click before xterm otherwise) |
-| 27 | A paste carries no control characters | `browser/Clipboard.ts` (`prepareTextForTerminal`) | Every paste (xterm's own paste event and `paste()`) loses its control characters but tab, CR and LF: C0, DEL and C1, ESC among them. Text with `ESC [201~` in it would otherwise end bracketed paste early, and what followed would run as typed; a program can now put such text on the clipboard with OSC 52, so terminal output alone could arm it. kitty, iTerm2 and Windows Terminal filter pastes the same way |
-| 28 | Cursor blink interval | `common/services/OptionsService.ts`, `common/services/Services.ts`, `browser/renderer/shared/CursorBlinkStateManager.ts`, `addon-webgl/WebglRenderer.ts` (`_updateCursorBlink`), `browser/renderer/dom/DomRenderer.ts` (the blink animations), `browser/services/RenderService.ts`, `typings/xterm.d.ts` | `cursorBlinkInterval`: how long a blinking cursor is shown, then hidden, in ms (600 by default, upstream's fixed interval; a whole number, at least 1). The WebGL renderer's blink timer takes it (its blink manager is made again at each option change, as upstream); the DOM renderer's blink animations last twice it (upstream's 1 s period, which the default makes 1.2 s there). A change of it refreshes the cursor's row. Termpaper's Settings > Focused Cursor > Blinking Vertical Line and Blinking Horizontal Line blink 500 ms on, 500 ms off |
-| 29 | Faint bar and underline cursors | `common/Types.d.ts` (`CursorInactiveStyle`), `browser/renderer/shared/Constants.ts` (`FAINT_CURSOR_OPACITY`), `addon-webgl/RectangleRenderer.ts` (`updateCursor`, `renderCursor`), `browser/renderer/dom/DomRendererRowFactory.ts`, `browser/renderer/dom/DomRenderer.ts`, `browser/services/RenderService.ts`, `typings/xterm.d.ts` | `cursorInactiveStyle: 'faintBar'`: the bar (`cursorWidth` wide) in the cursor's color at 35% opacity; `'faintUnderline'`: the underline as upstream draws `underline` (a device pixel at the cell's foot in WebGL, a 1 px bottom border in the DOM renderer) in the same faint color. The WebGL renderer's cursor pass blends as the overlay pass does (`ONE, ONE_MINUS_SRC_ALPHA` for alpha), so a faint cursor's alpha is its own over a transparent background too; an opaque cursor draws as before. A change of the inactive style refreshes the cursor's row (upstream drew it only at the next change there). Termpaper's Settings > Unfocused Cursor > Faint Vertical Line and Faint Horizontal Line (the default); its Block outline, Invisible, Vertical Line and Horizontal Line are upstream's `outline`, `none`, `bar` and `underline`. Patch 28's interval times the underline's blink as the bar's (the WebGL blink timer is the same for every style; the DOM renderer's underline animation has the same period) |
-| 30 | The DOM renderer's cells on the WebGL renderer's grid | `browser/renderer/dom/DomRenderer.ts` (`_updateDimensions`) | The DOM renderer's character width is floored to device pixels, as the WebGL renderer's is, so a terminal drawn by either has the same cell size: a fit makes the same columns, and a change between them (a pane released while its tab is hidden, a tab viewed on hover drawn by the DOM renderer before its WebGL) moves no letter. Upstream's DOM cells were the font's exact width (8.2 px where WebGL's are 8): Termpaper's hovered tab drew its letters spaced wider, then moved them as WebGL took over. On the whole-pixel grid each character keeps its cell, so a DOM-drawn pane, like a WebGL one, draws no ligatures (a font's joined pairs, as `=>` or `!=`, which upstream's DOM renderer could draw where the font's advance fit the cells) |
-| 31 | The window's focus | `browser/Terminal.ts` (the window's `focus` and `blur`), `browser/services/CoreBrowserService.ts` (`handleWindowFocus`), `browser/services/Services.ts` | At the window's focus, a terminal whose textarea is the page's focused element is focused, as at the textarea's own focus event: its focus flag set, the cursor shown, the renderer told (its blink timer started); at the window's blur, the renderer told. WebView2 and WebKitGTK give the textarea no focus event when the window gets the focus with it already focused (focused while the window had none, or kept through a switch to another window), and upstream's blink timer, made while the window had no focus (a pane's first options, a renderer made for a tab shown, any option change), started only at that event: the cursor was drawn focused and never blinked until an option changed. Termpaper's first shell, made from the launch window, showed a still vertical line where Settings said Blinking Vertical Line. A focus report (DECSET 1004) is still sent at the textarea's own events alone |
-| 32 | Stop a program's reports | `browser/Terminal.ts` (`resetReportModes`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` | `resetReportModes()` stops the mouse and focus reports a program asked for (as DECRST 9, 1000-1003 and 1004 would) and puts the mouse encoding (1005, 1006, 1015) back to the default, at once, without writing to the terminal (a reset written would land behind output still queued, and could undo a mode asked for after it). A program that reads the mouse and ended without turning its reports off (killed, crashed, its ssh connection dropped) left every mouse move sending `ESC [ < 35 ; x ; y M` to the shell, which showed it as text; Termpaper stops them when the shell has the keyboard again and when the pane's process exits (`src/split-view.ts`) |
-| 33 | Alternate scroll (DECSET 1007), declined with the mouse | `common/Types.d.ts` (`IDecPrivateModes.alternateScroll`, `mouseDeclined`), `common/services/CoreService.ts`, `common/InputHandler.ts` (`setModePrivate`, `resetModePrivate`, `requestMode`), `browser/input/AlternateScroll.ts` (new), `browser/Terminal.ts` (the wheel listener) | Upstream makes the wheel over a buffer with no scrollback (the alternate screen) into arrow keys whenever the program takes no mouse reports, and knows no DECSET 1007. tmux with its default `mouse off` is such a program, and hands every key on to its pane: the wheel walked the history of a shell at its prompt, and a command reading the terminal line by line (a build, `sleep`, `cat`) had the keys echoed as `^[[A` (`^[OA` in keypad mode). Now 1007 is honored (set, reset, DECRQM; on by default, as in Windows Terminal, VTE, kitty, Alacritty and Ghostty), and a program that turns mouse reporting off (DECRST 9, 1000, 1002, 1003) on the alternate screen, as tmux does at its start, gets no arrow keys from the wheel until it leaves the alternate screen or sets 1007. A pager that says nothing of the mouse (less, man) still scrolls by the wheel (tests/alternate-scroll.test.ts) |
-| 34 | Line feed content under and over the text | `addon-webgl/WebglRenderer.ts` (`setContentLayers`, `_updateModel`), `addon-webgl/RectangleRenderer.ts` (`updateBackgrounds`), `addon-webgl/canvas/Types.ts` (`IContentCover`, `IContentLayers`), `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts` | RFC 8.4: `setContentLayers(layers)` gives the renderer the line feed content over the viewport's cells, asked at each render (`cover()`, versioned, so a changed cover rebuilds every row) and told of changes between renders (`onChange`). Under the text, a cell whose stored background matches the topmost item's mask (9.7.1's test, `maskMatches`, inverse ignored) is a hole: no background rectangle, so the content under the canvas shows, with the selection, the block cursor and highlights drawn as overlays, as over a texture (patch 13); any other covered cell draws its background over the content as an opaque rectangle, the default one included. A covering item's `nf` hides the glyph (a space keeps decorations) but under the block cursor. With no cover nothing changes. Termpaper's pane draws its default background transparent while such content shows (`setTransparentBackground`, patches 7 and 11); the content's frame lies under the canvas (src/styles/panes.css) |
-| 35 | Tinted line feed content | `addon-webgl/WebglRenderer.ts` (`_captureBinding`, `_boundTexture`, `_texturesNow`), `addon-webgl/canvas/Types.ts` (`IContentCover.tint`, `textures`) | RFC 8.4 `tn`: the content cover gives each cell under a tinted item a virtual binding (a negative handle, the row and column offset in its rectangle) and the handle's texture (the page's last snapshot, stretched over the rectangle's cells, `tint` and `noFg`). A cell no texture binds takes it, and the texture pass draws it as it draws a bound tinted cell (9.7.4): the snapshot's alpha in the cell's foreground color. Negative handles are looked up in the cover, the others in the canvas provider, so real bindings win |
-| 36 | The underline cursors under the font's underbar | `addon-webgl/UnderbarCursor.ts` (new: `underbarInk`, `underbarTop`), `addon-webgl/RectangleRenderer.ts` (`updateCursor`) | The WebGL renderer draws the `underline` and `faintUnderline` cursors with their top just under the ink of `_` (measured once per font and size from a canvas, on the baseline the atlas draws glyphs on), a whole device pixel, kept within the cell; upstream drew them at the cell's foot, which a font with a deep descent (WSL's fallback monospace) put well below the text. With no canvas to measure, the cell's foot as upstream. The outline's bottom edge stays at the foot. The DOM renderer (a tab viewed on hover before its WebGL) still draws its underline as a bottom border |
-| 37 | The cursor kept by a drawing of other rows | `addon-webgl/WebglRenderer.ts` (`_updateModel`, upstream's body now `_updateModelRows`) | A model update of rows that do not hold the cursor updates the cursor's row too (when it is in the viewport), in the style and visibility of the moment. Upstream cleared the model's cursor at each update and set it again only from its row, so a drawing of other rows alone (a link's underline; Termpaper's follow-up drawing of row 0 under WSLg, `src/late-frames.ts`) drew no cursor until its row was drawn again. Under WSLg, where a drawing shows only once the next is drawn, that follow-up was the drawing a pane's click brought to the screen: the faint cursor went, and the focused one came only at a second click (tests/xterm-cursor.test.ts). The DOM renderer keeps each row's own elements, and so its cursor |
-| 38 | Glyph alpha blended as coverage | `addon-webgl/GlyphRenderer.ts` (constructor), `addon-webgl/RectangleRenderer.ts` (`renderCursor`) | The standing blend state is `blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)`, not upstream's `blendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)`: that left a glyph edge of coverage a at alpha a² over a transparent default background (its color premultiplied by a), so over a light page behind the canvas dark text looked thin while a cell with its own opaque background looked right. The cursor no longer puts the old state back |
+## Patches
+
+Each patch is told as the **situation** it arises in, the **problem** there, and the **solution** the patch makes. The code and tests cite patches by number, so keep the numbers.
+
+### 1. Cell bindings and the draw pen
+
+**Files:** `common/buffer/AttributeData.ts`, `common/buffer/BufferLine.ts`, `common/Types.d.ts`, `common/canvas/*`, `common/InputHandler.ts` (`print`), `common/CoreTerminal.ts`
+
+**Situation.** A program draws a canvas by printing characters while a texture is selected: each printed cell must remember which texture it shows and which part of it (RFC 9.4, 9.7.1, 9.7.3).
+
+**Problem.** Upstream's cells hold a character, colors and attributes, with no place for a texture. A list kept beside the buffer would lose its cells as soon as they scroll, reflow, or move with an insert or a delete.
+
+**Solution.** Cells hold a texture handle and offsets in `ExtendedAttrs`, so a binding moves with its character. `print()` stamps them through a draw pen, which holds the selected texture and counts the offsets from the first character printed.
+
+### 2. Pen state and `drawRect`
+
+**Files:** `common/InputHandler.ts` (constructor, `saveCursor`, `restoreCursor`, `softReset`, `fullReset`, `drawRect`), `common/CoreTerminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Programs save and restore the cursor, reset the terminal and switch to the alternate screen in the middle of drawing, and some want to fill a whole rectangle at once (RFC 9.4, 9.5).
+
+**Problem.** The pen of patch 1 is state upstream knows nothing of. It would stay set across a reset or a buffer switch, be lost by a cursor restore, and keep its anchor on the wrong line once the scrollback is trimmed. There was no way to draw a rectangle (`dr`).
+
+**Solution.** DECSC and SCOSC save the pen, and their restores bring it back; RIS, DECSTR and buffer switches clear it; trimming moves its anchor. `drawRect` writes rows of spaces under the current pen.
+
+### 3. Compositor geometry
+
+**Files:** `addon-webgl/canvas/Geometry.ts` (new)
+
+**Situation.** A texture is placed over a block of cells with a scale, a justification and an edge mode (tile or clamp) for each axis, at any cell size (RFC 9.7.2, 9.7.5).
+
+**Problem.** Cells drawn as separate rectangles show seams where rounding differs between neighbors, and bilinear sampling at the border of the source rectangle takes in pixels from outside it.
+
+**Solution.** A module of pure arithmetic works out the placement, the edge modes and the sampling taps, which stay inside the source rectangle. It groups bound cells into regions and gives each region one mesh, whose neighboring cells share vertices.
+
+### 4. Bound-handle scan
+
+**Files:** `common/CoreTerminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** A texture definition can be released or replaced while cells already drawn from it keep showing it, in the scrollback too (spec 2.5).
+
+**Problem.** A cell cannot report that it was overwritten, so the definitions still in use cannot be counted, and the unused ones could not be told from the rest and freed.
+
+**Solution.** `boundHandles()` lists every handle bound in the normal and alternate buffers, scrollback included. What it does not list can go.
+
+### 5. The texture pass
+
+**Files:** `addon-webgl/canvas/Types.ts` (new), `addon-webgl/canvas/TextureRenderer.ts` (new), `addon-webgl/WebglRenderer.ts`, `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts`
+
+**Situation.** Bound cells show part of a canvas page, over the cell's background and under its character (RFC 9.7).
+
+**Problem.** Upstream's WebGL renderer draws background rectangles, then glyphs, and has no step between them, nor any way to be given a texture.
+
+**Solution.** A texture pass between the two draws the bound cells from canvas textures. `setTextureProvider` gives the renderer the textures.
+
+### 6. Tint and hidden glyphs
+
+**Files:** `browser/renderer/shared/TextureAtlas.ts`, `browser/renderer/shared/Types.d.ts`, `addon-webgl/WebglRenderer.ts`
+
+**Situation.** A texture definition can hide the characters of its cells (`nf`), or paint its shape in their text color (`tn`), as an icon or a font does (RFC 9.7.4).
+
+**Problem.** Upstream always draws a cell's glyph, and keeps the color it drew it in to itself, so the character would show over the texture and a tint could not match the text beside it.
+
+**Solution.** `nf` and `tn` hide the glyph and keep its decorations, such as underlines. `tn` paints the texture's alpha in the cell's glyph color, which the texture atlas now gives.
+
+### 7. Transparent default background
+
+**Files:** `addon-webgl/RectangleRenderer.ts`, `addon-webgl/WebglRenderer.ts`, `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts`
+
+**Situation.** Termpaper can show a picture behind the terminal (spec 3.6).
+
+**Problem.** The WebGL renderer paints the default background opaque, which covers the picture. Termpaper had to fall back to the DOM renderer for it, which cannot draw canvas textures.
+
+**Solution.** `setTransparentBackground` draws the default background transparent; backgrounds a program sets stay opaque.
+
+### 8. Cached wrap count
+
+**Files:** `common/canvas/DrawPen.ts`
+
+**Situation.** A texture's column is counted along the logical line, across soft wraps (RFC 9.7.3).
+
+**Problem.** The pen scanned back over all the wrapped rows for every character it printed, so a long logical line cost time that grew with the square of its length. Wrapped rows trimmed from the top of the scrollback also dropped out of the count.
+
+**Solution.** The pen caches the number of soft wraps before the line it last bound. A long line costs one step per row, and trimmed rows still count.
+
+### 9. Scroll regions move the pen's lines
+
+**Files:** `common/canvas/DrawPen.ts`, `common/InputHandler.ts` (`print`, `lineFeed`, `index`, `reverseIndex`)
+
+**Situation.** A program can set a scroll region (DECSTBM), in which a line feed at the bottom margin moves the region's lines instead of the cursor (RFC 9.7.3).
+
+**Problem.** The pen takes the texture's row from the cursor's line in the buffer. With a top margin the lines shift in place and that line does not change, so every row drawn after such a scroll repeated the same row of the texture.
+
+**Solution.** LF, IND, NEL and wraps at the bottom margin of a region with a top margin, and RI at the top margin, shift the pen's anchor lines with the region's lines, so each counts as a line move.
+
+### 10. Clamped texel reads
+
+**Files:** `addon-webgl/canvas/TextureRenderer.ts`
+
+**Situation.** A canvas page can resize its canvas at any time, or send a frame of another size (RFC 9.7.5).
+
+**Problem.** The source rectangle in the texture definition can then reach past the texture uploaded, and what `texelFetch` returns outside a texture is undefined.
+
+**Solution.** Texel reads clamp to the uploaded texture.
+
+### 11. Transparent default cell backgrounds
+
+**Files:** `addon-webgl/RectangleRenderer.ts`, `addon-webgl/WebglRenderer.ts`
+
+**Situation.** With a background picture set, patch 7 draws the default background transparent (spec 3.6).
+
+**Problem.** A cell with extended attributes, as every bound cell is, gets a background rectangle of its own even on the default background. That one was still opaque, so a texture's transparent pixels showed the terminal's background color instead of the picture.
+
+**Solution.** Those rectangles are transparent too while the default background is, so textures blend over the picture.
+
+### 12. Texture alpha over a transparent background
+
+**Files:** `addon-webgl/canvas/TextureRenderer.ts`
+
+**Situation.** Textures have half-transparent pixels, and the canvas itself can be transparent over a background picture (spec 3.6).
+
+**Problem.** Upstream's blend function multiplies the alpha by itself, so over a transparent background a pixel of alpha a ended at a², and half-transparent texture pixels looked washed out.
+
+**Solution.** The texture pass blends alpha as `ONE, ONE_MINUS_SRC_ALPHA`, so a pixel keeps its own alpha. Tinted textures keep the glyph renderer's blend function, so they match the glyphs (RFC 9.7.4). The pass puts the renderer's function back afterwards.
+
+### 13. Overlays over textures
+
+**Files:** `addon-webgl/WebglRenderer.ts`, `addon-webgl/RectangleRenderer.ts`
+
+**Situation.** Cells drawn from a texture can be selected, highlighted, or be under the cursor (RFC 9.7.4 step 4).
+
+**Problem.** Upstream folds the selection, the block cursor and highlight decorations into the cell's background. The texture pass then covers them, and `nf` hid the character under the cursor as well.
+
+**Solution.** On bound cells these draw over the texture, after the texture pass: the selection in its translucent color, the block cursor opaque, highlights in their own color. Under the block cursor an `nf` or `tn` cell keeps its glyph.
+
+### 14. Cell under a point
+
+**Files:** `browser/canvas/CellAt.ts` (new), `browser/Terminal.ts` (`cellAt`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** An interactive texture gets the pointer's events, at the pixel of the canvas page under the pointer (RFC 9.11).
+
+**Problem.** Upstream has no public way to ask which cell is at a point on the screen, let alone where in the cell the point is.
+
+**Solution.** `cellAt(clientX, clientY)` gives the buffer line and column under a viewport point, the point's place in the cell, and the cell size.
+
+### 15. Delete lines above the cursor
+
+**Files:** `common/CoreTerminal.ts` (`deleteLines`), `browser/Terminal.ts`, `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Content in the terminal's output can end, and the rows it took collapse (RFC 8.1).
+
+**Problem.** Those rows can be anywhere above the cursor, in the scrollback too. The escape sequences that delete lines reach only the screen, and change what the program sees of it; upstream has no call for the rest.
+
+**Solution.** `deleteLines(start, count)` deletes main-buffer lines anywhere above the cursor. The scrollback shrinks first, and blank lines fill the bottom. The cursor, the saved cursor, the viewport, markers and the next line's wrapped flag follow; the selection is cleared, and a scroll event fires when the viewport moves.
+
+### 16. Erase bound cells and lines
+
+**Files:** `common/CoreTerminal.ts` (`eraseBound`, `eraseLines`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Some canvases and content items are to vanish when they end (`l=r`), leaving blank cells (RFC 8, 9.8).
+
+**Problem.** Their cells can be anywhere in both buffers and the scrollback, where no escape sequence reaches. A row blanked but still flagged as wrapped also counts as part of the line above, which never collapses.
+
+**Solution.** `eraseBound` makes a canvas's bound cells blank, with default attributes, in both buffers and the scrollback; `eraseLines` does the same for an item's rows. A row left blank loses its wrapped flag. `eraseBound` lists the normal-buffer lines it changed, for collapsing, and never matches handle 0, which means unbound.
+
+### 17. Free the context on dispose
+
+**Files:** `addon-webgl/WebglRenderer.ts`
+
+**Situation.** A webview allows about 16 live WebGL contexts. Termpaper releases the panes of hidden tabs and remakes addons after a loss, so it drops contexts often.
+
+**Problem.** A dropped context counts against the limit until it is garbage collected. Past the limit the oldest live context is lost, and that one belongs to another pane.
+
+**Solution.** A disposed renderer loses its own context at once (`WEBGL_lose_context`) and clears its restoration wait.
+
+### 18. Bound lines
+
+**Files:** `common/CoreTerminal.ts` (`boundLines`, `boundRowsBack`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** The number of live pages is limited, and past the limit the one furthest back in the scrollback, and longest off the screen, ends first (RFC 3.8).
+
+**Problem.** `boundHandles()` (patch 4) says that a canvas is in use, not where, so canvases could not be ranked, nor those on the screen told from the rest.
+
+**Solution.** `boundLines(start, end)` gives, for each texture handle bound in a range of the active buffer's lines, the last line holding it. `boundRowsBack()` gives each handle's rows from the bottom of the buffer holding it: the normal buffer always, the alternate one while shown.
+
+### 19. Dispose the pixel ratio monitor
+
+**Files:** `browser/services/CoreBrowserService.ts`
+
+**Situation.** Each terminal watches the window's device pixel ratio with a `ScreenDprMonitor`.
+
+**Problem.** Upstream 5.5 never disposes it: every terminal closed leaves a window `resize` listener and a `matchMedia` listener behind, and they hold the terminal in memory.
+
+**Solution.** The monitor is registered with its service, so the listeners go with the terminal (tests/listener-leaks.test.ts).
+
+### 20. Cell size
+
+**Files:** `browser/Terminal.ts` (`cellSize`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper needs the size of a cell for layout (content rows, pointer input, stills) and for drawing.
+
+**Problem.** Upstream has no public call for it. Termpaper read it through `_core._renderService`, which a fork may move.
+
+**Solution.** `cellSize()` gives the cell size in CSS pixels, for layout, and in device pixels, which the WebGL canvas is drawn in, copied from the render service's dimensions. It is undefined before the terminal is opened.
+
+### 21. A clamped scroll is not the user's
+
+**Files:** `browser/Viewport.ts` (`_innerRefresh`)
+
+**Situation.** A pane widened while a program prints reflows its lines into fewer rows, which makes the scroll area shorter.
+
+**Problem.** The browser engine then clamps the viewport's scrollTop, and xterm took the scroll event that follows as the user's: the buffer was scrolled back (`isUserScrolling`) to the clamped place, and output held it there, up to the top of a full scrollback. The next key used to end that, but Termpaper's mini split keeps a scrolled-back view where it is while the user types.
+
+**Solution.** That event is ignored, as the one from Viewport's own scrollTop sync is.
+
+### 22. The alternate screen keeps the normal buffer's scroll-back
+
+**Files:** `common/services/BufferService.ts` (`scrollLines`)
+
+**Situation.** The user scrolls back, then starts a full-screen program, which runs on the alternate screen. Termpaper's mini split comes back over the scrolled-back view when the program ends.
+
+**Problem.** `isUserScrolling` belongs to the normal buffer, as the alternate one has no scrollback. A scroll on the alternate screen (its viewport's scroll event, when its scroll area shrinks to the screen) cleared it all the same, so the first output after the program ended moved the view to the bottom.
+
+**Solution.** On the alternate screen `scrollLines` leaves the flag as it is.
+
+### 23. Held rendering
+
+**Files:** `browser/services/RenderService.ts` (`hold`), `browser/services/Services.ts`, `browser/Terminal.ts` (`holdRendering`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper's mini split keeps a scrolled-back pane's view on the screen while a full-screen program started from the strip has the pane's terminal on its alternate screen.
+
+**Problem.** Upstream draws whatever the terminal holds, so the alternate screen would replace that view. Several calls draw at once as well, outside the render queue: focus, blur, selection, cursor move and clear, for which the DOM renderer redraws or empties every row.
+
+**Solution.** `holdRendering(on)` holds the terminal's rendering, as a hidden terminal's is paused:
+
+- The screen keeps the last frame drawn. A refresh queued before the hold draws nothing either, and the clear for a buffer switch waits for the next real render, so a hold set in the same parse keeps the screen.
+- The focus, blur, selection, cursor-move and clear calls wait while it is held.
+- At the release, what changed is drawn in full, the selection with it; a resize deferred while hidden is applied first, and the renderer is given the last focus change.
+
+### 24. A wheel before the row is measured
+
+**Files:** `browser/Viewport.ts` (`getLinesScrolled`), `browser/Terminal.ts` (the wheel listener)
+
+**Situation.** A terminal without scrollback (the alternate screen) turns the wheel into arrow keys, as many as the wheel's pixels over the row height.
+
+**Problem.** Before the viewport's first refresh, in a terminal just opened, the row height is 0 and the count infinite. The listener's loop then built keys until the engine's string limit: 12 s and 3.4 GB in WebView2, far more in WebKit. Termpaper's mini split opened such a terminal under the pointer while the wheel was still turning.
+
+**Solution.** The count is 0 until a row is measured, and a count that is not finite sends nothing. One event sends at most three screens of keys, built with `repeat`, which also covers a huge delta from a driver or a tool and a row measured tiny.
+
+### 25. Color transform
+
+**Files:** `browser/services/ThemeService.ts` (`setColorTransform`, `transformRgb`, `baseColors`, `programColors`), `browser/services/Services.ts`, `browser/renderer/shared/CellColorResolver.ts`, `browser/renderer/dom/DomRendererRowFactory.ts`, `addon-webgl/WebglRenderer.ts` (`_overlayColor`), `browser/Terminal.ts` (`setColorTransform`, `programColors`, the OSC reports), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper's color overrides (Settings) change how every color in a pane looks. Programs choose colors in three ways: the theme's 16, the 256-color palette and true color. They can also change the palette and the default colors (OSC 4, 10, 11 and 12).
+
+**Problem.** The overrides were applied to the theme's 16 colors and text color only, so 256-color and true color text (Claude Code's) never followed them. Each change also set a new theme, which put back the palette a program had set.
+
+**Solution.** `setColorTransform(fn)` puts every color drawn through `fn` (0xRRGGBB in and out):
+
+- **Theme colors.** The theme service keeps the theme's colors, with the program's OSC changes, as they were set (`baseColors`, which OSC queries report), and shows them through `fn` (`colors`: the 256-color palette, foreground, background, cursor, cursor accent, selection).
+- **Cell colors.** The cell color resolver (WebGL), the DOM row factory and the canvas overlay put true color cells (SGR 38;2, 48;2, 58;2) and decoration colors through it, before inverse and selection.
+- **Cost.** Each transform's results are kept in one direct-mapped table of 65,536 slots, shared by every terminal given the same function (no cliff, nothing allocated on a hit). A new transform fires the color change, so atlases and rows are made again.
+- **A second terminal.** `programColors()` lists the slots a program set and still has, as set, so that Termpaper's mini split can be given them: the serializer that fills it writes no OSC.
+
+A theme change still puts back the program's colors, as upstream.
+
+### 26. Forced selection: Shift on the Mac, never the right button
+
+**Files:** `browser/services/SelectionService.ts` (`shouldForceSelection`)
+
+**Situation.** While a program reads the mouse, a modifier lets the user select text anyway. Termpaper also has a setting, "Shift+right-click goes to the program"; without it, its pane menu takes that click before xterm.
+
+**Problem.** Upstream's modifier is Shift on Windows and Linux, but on the Mac only Option, and only with `macOptionClickForcesSelection`. It also kept a Shift+right press from the program, so the setting could not work.
+
+**Solution.** Shift+drag selects on the Mac as elsewhere. Option+drag does too, as Termpaper sets that option. The right button is never forced, so the program gets it.
+
+### 27. A paste carries no control characters
+
+**Files:** `browser/Clipboard.ts` (`prepareTextForTerminal`)
+
+**Situation.** A program that asks for bracketed paste gets pasted text between two markers, so that it does not run it as typed. A program can also set the clipboard, with OSC 52.
+
+**Problem.** Text with `ESC [201~` in it ends the paste early, and what follows runs as if typed. With OSC 52, terminal output alone could put such text on the clipboard.
+
+**Solution.** Every paste (xterm's own paste event and `paste()`) loses its control characters but tab, CR and LF: C0, DEL and C1, ESC among them. kitty, iTerm2 and Windows Terminal filter pastes the same way.
+
+### 28. Cursor blink interval
+
+**Files:** `common/services/OptionsService.ts`, `common/services/Services.ts`, `browser/renderer/shared/CursorBlinkStateManager.ts`, `addon-webgl/WebglRenderer.ts` (`_updateCursorBlink`), `browser/renderer/dom/DomRenderer.ts` (the blink animations), `browser/services/RenderService.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper's blinking cursors (Settings > Focused Cursor > Blinking Vertical Line and Blinking Horizontal Line) blink 500 ms on, 500 ms off.
+
+**Problem.** Upstream's blink interval is fixed: 600 ms in the WebGL renderer, and a period of 1 s in the DOM renderer's animations.
+
+**Solution.** `cursorBlinkInterval` is how long a blinking cursor is shown, then hidden, in ms (a whole number, at least 1; 600 by default). The WebGL renderer's blink timer takes it, its blink manager made again at each option change, as upstream; the DOM renderer's animations last twice it, which makes their default period 1.2 s. A change of it refreshes the cursor's row.
+
+### 29. Faint bar and underline cursors
+
+**Files:** `common/Types.d.ts` (`CursorInactiveStyle`), `browser/renderer/shared/Constants.ts` (`FAINT_CURSOR_OPACITY`), `addon-webgl/RectangleRenderer.ts` (`updateCursor`, `renderCursor`), `browser/renderer/dom/DomRendererRowFactory.ts`, `browser/renderer/dom/DomRenderer.ts`, `browser/services/RenderService.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper marks the cursor of a pane without the focus with a faint line (Settings > Unfocused Cursor > Faint Vertical Line, or Faint Horizontal Line, which is the default). Its Block outline, Invisible, Vertical Line and Horizontal Line are upstream's `outline`, `none`, `bar` and `underline`.
+
+**Problem.** Upstream has no faint style. Its WebGL cursor pass would also get a faint cursor's alpha wrong over a transparent background, and a change of the inactive style showed only at the next change on the cursor's row.
+
+**Solution.** Two values of `cursorInactiveStyle` draw in the cursor's color at 35% opacity: `'faintBar'` is the bar, `cursorWidth` wide; `'faintUnderline'` is the underline as upstream draws `underline` (a device pixel at the cell's foot in WebGL, a 1 px bottom border in the DOM renderer). The cursor pass blends as the overlay pass does (`ONE, ONE_MINUS_SRC_ALPHA` for alpha), so a faint cursor's alpha is its own; an opaque cursor draws as before. A change of the inactive style refreshes the cursor's row. Patch 28's interval times the underline's blink as the bar's: the WebGL blink timer is the same for every style, and the DOM renderer's underline animation has the same period.
+
+### 30. The DOM renderer's cells on the WebGL renderer's grid
+
+**Files:** `browser/renderer/dom/DomRenderer.ts` (`_updateDimensions`)
+
+**Situation.** A pane can change between the DOM and WebGL renderers: its tab is hidden and the pane released, or a tab viewed on hover is drawn by the DOM renderer before its WebGL.
+
+**Problem.** Upstream's DOM cells are the font's exact width (8.2 px where WebGL's are 8). Termpaper's hovered tab drew its letters spaced wider, then moved them as WebGL took over.
+
+**Solution.** The DOM renderer's character width is floored to device pixels, as the WebGL renderer's is. Both have the same cell size, so a fit makes the same columns and a change of renderer moves no letter. The cost: each character keeps its cell on the whole-pixel grid, so a DOM-drawn pane, like a WebGL one, draws no ligatures (a font's joined pairs, as `=>` or `!=`), which upstream's DOM renderer could draw where the font's advance fit the cells.
+
+### 31. The window's focus
+
+**Files:** `browser/Terminal.ts` (the window's `focus` and `blur`), `browser/services/CoreBrowserService.ts` (`handleWindowFocus`), `browser/services/Services.ts`
+
+**Situation.** A terminal shows a focused, blinking cursor while its textarea has the keyboard and the window has the focus.
+
+**Problem.** WebView2 and WebKitGTK give the textarea no focus event when the window gets the focus with it already focused: focused while the window had none, or kept through a switch to another window. Upstream's blink timer, when made while the window had no focus (a pane's first options, a renderer made for a tab shown, any option change), started only at that event. The cursor was drawn focused and never blinked until an option changed: Termpaper's first shell, made from the launch window, showed a still line where Settings said Blinking Vertical Line.
+
+**Solution.** At the window's focus, a terminal whose textarea is the page's focused element is focused as at the textarea's own event: its focus flag set, the cursor shown, the renderer told, its blink timer started. At the window's blur, the renderer is told. A focus report (DECSET 1004) is still sent at the textarea's own events alone.
+
+### 32. Stop a program's reports
+
+**Files:** `browser/Terminal.ts` (`resetReportModes`), `browser/Types.d.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** A program asks for mouse and focus reports, and is to turn them off when it ends.
+
+**Problem.** One that is killed, crashes, or loses its ssh connection does not. Every mouse move then sent `ESC [ < 35 ; x ; y M` to the shell, which showed it as text. A reset written to the terminal would land behind output still queued, and could undo a mode asked for after it.
+
+**Solution.** `resetReportModes()` stops the mouse and focus reports (as DECRST 9, 1000-1003 and 1004 would) and puts the mouse encoding (1005, 1006, 1015) back to the default, at once, without writing to the terminal. Termpaper calls it when the shell has the keyboard again and when the pane's process exits (`src/split-view.ts`).
+
+### 33. Alternate scroll (DECSET 1007), declined with the mouse
+
+**Files:** `common/Types.d.ts` (`IDecPrivateModes.alternateScroll`, `mouseDeclined`), `common/services/CoreService.ts`, `common/InputHandler.ts` (`setModePrivate`, `resetModePrivate`, `requestMode`), `browser/input/AlternateScroll.ts` (new), `browser/Terminal.ts` (the wheel listener)
+
+**Situation.** Upstream makes the wheel over a buffer with no scrollback (the alternate screen) into arrow keys whenever the program takes no mouse reports, so that a pager scrolls by the wheel. DECSET 1007 (alternate scroll) is how a program turns that on or off.
+
+**Problem.** Upstream knows no DECSET 1007. tmux with its default `mouse off` takes no mouse reports either, and hands every key on to its pane: the wheel walked the history of a shell at its prompt, and a command reading the terminal line by line (a build, `sleep`, `cat`) had the keys echoed as `^[[A` (`^[OA` in keypad mode).
+
+**Solution.** 1007 is honored (set, reset, DECRQM), and on by default, as in Windows Terminal, VTE, kitty, Alacritty and Ghostty. A program that turns mouse reporting off (DECRST 9, 1000, 1002, 1003) on the alternate screen, as tmux does at its start, gets no arrow keys from the wheel until it leaves the alternate screen or sets 1007. A pager that says nothing of the mouse (less, man) still scrolls by the wheel (tests/alternate-scroll.test.ts).
+
+### 34. Line feed content under and over the text
+
+**Files:** `addon-webgl/WebglRenderer.ts` (`setContentLayers`, `_updateModel`), `addon-webgl/RectangleRenderer.ts` (`updateBackgrounds`), `addon-webgl/canvas/Types.ts` (`IContentCover`, `IContentLayers`), `addon-webgl/WebglAddon.ts`, `typings/addon-webgl.d.ts`
+
+**Situation.** Content placed in the terminal's output can lie under or over the text in its rows (RFC 8.4).
+
+**Problem.** The content is a frame under the terminal's canvas, where the cells' backgrounds hide it. The renderer did not know which cells content covers, nor which of their backgrounds the content is to replace.
+
+**Solution.** `setContentLayers(layers)` gives the renderer the content over the viewport's cells. It is asked at each render (`cover()`, versioned, so a changed cover rebuilds every row) and told of changes between renders (`onChange`).
+
+- **Background.** Under the text, a cell whose stored background matches the topmost item's mask (9.7.1's test, `maskMatches`, inverse ignored) is a hole: it gets no background rectangle, so the content shows. The selection, the block cursor and highlights are drawn there as overlays, as over a texture (patch 13). Any other covered cell draws its background over the content as an opaque rectangle, the default one included.
+- **Glyph.** A covering item's `nf` hides the glyph (a space keeps decorations), but not under the block cursor.
+
+With no cover nothing changes. Termpaper's pane draws its default background transparent while such content shows (`setTransparentBackground`, patches 7 and 11); the content's frame lies under the canvas (src/styles/panes.css).
+
+### 35. Tinted line feed content
+
+**Files:** `addon-webgl/WebglRenderer.ts` (`_captureBinding`, `_boundTexture`, `_texturesNow`), `addon-webgl/canvas/Types.ts` (`IContentCover.tint`, `textures`)
+
+**Situation.** Content in the output can ask to be painted in the text's color (RFC 8.4 `tn`), as a tinted texture is.
+
+**Problem.** Content is a page under the canvas, not a texture bound to cells, so the texture pass, which does the tinting, had nothing to draw for it.
+
+**Solution.** The content cover gives each cell under a tinted item a virtual binding (a negative handle, the row and column offset in its rectangle) and the handle's texture (the page's last snapshot, stretched over the rectangle's cells, `tint` and `noFg`). A cell no texture binds takes it, and the texture pass draws it as a bound tinted cell (9.7.4): the snapshot's alpha in the cell's foreground color. Negative handles are looked up in the cover, the others in the canvas provider, so real bindings win.
+
+### 36. The underline cursors under the font's underbar
+
+**Files:** `addon-webgl/UnderbarCursor.ts` (new: `underbarInk`, `underbarTop`), `addon-webgl/RectangleRenderer.ts` (`updateCursor`)
+
+**Situation.** The `underline` and `faintUnderline` cursors draw a line under the character.
+
+**Problem.** Upstream draws it at the cell's foot, which a font with a deep descent (WSL's fallback monospace) puts well below the text.
+
+**Solution.** The WebGL renderer draws their top just under the ink of `_`, measured once per font and size from a canvas, on the baseline the atlas draws glyphs on: a whole device pixel, kept within the cell. With no canvas to measure, it is the cell's foot, as upstream. The outline's bottom edge stays at the foot, and the DOM renderer (a tab viewed on hover before its WebGL) still draws its underline as a bottom border.
+
+### 37. The cursor kept by a drawing of other rows
+
+**Files:** `addon-webgl/WebglRenderer.ts` (`_updateModel`, upstream's body now `_updateModelRows`)
+
+**Situation.** A renderer often draws only some rows: for a link's underline, or for Termpaper's follow-up drawing of row 0 under WSLg (`src/late-frames.ts`), where a drawing shows only once the next is drawn.
+
+**Problem.** Upstream cleared the model's cursor at each update and set it again only from its own row, so a drawing of other rows alone drew no cursor until its row was drawn again. Under WSLg, that follow-up was the drawing a pane's click brought to the screen: the faint cursor went, and the focused one came only at a second click.
+
+**Solution.** A model update of rows that do not hold the cursor updates the cursor's row too, when it is in the viewport, in the style and visibility of the moment (tests/xterm-cursor.test.ts). The DOM renderer keeps each row's own elements, and so its cursor.
+
+### 38. Glyph alpha blended as coverage
+
+**Files:** `addon-webgl/GlyphRenderer.ts` (constructor), `addon-webgl/RectangleRenderer.ts` (`renderCursor`)
+
+**Situation.** Glyphs are drawn with soft edges, and Termpaper's canvas is transparent where a picture or a page shows behind it.
+
+**Problem.** Upstream's `blendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA)` left a glyph edge of coverage a at alpha a² over a transparent default background, its color premultiplied by a. Over a light page behind the canvas, dark text looked thin, while a cell with its own opaque background looked right.
+
+**Solution.** The standing blend state is `blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)`, so an edge's alpha is its coverage. The cursor no longer puts the old state back.
 
 ## Not patched: the keyboard modes
 
