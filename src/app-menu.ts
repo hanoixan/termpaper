@@ -55,6 +55,8 @@ export interface AppMenuHandlers {
   preset(name: string): void;
   loadSet(name: string): void;
   selectTab(id: string): void;
+  /** About Termpaper (the app menu's and Help's): Settings' About section. */
+  about(): void;
 }
 
 /** The tabs as the bar shows them: each one's id and its whole title (tab-fit.ts keeps it in data-full). */
@@ -79,6 +81,10 @@ export function chooseItem(id: string, handlers: AppMenuHandlers): boolean {
     ['tp.set.', handlers.loadSet],
     ['tp.tab.', handlers.selectTab],
   ];
+  if (id === 'tp.about' || id === 'tp.about.help') {
+    handlers.about();
+    return true;
+  }
   if (id === 'tp.closeWindow') {
     handlers.closeWindow();
     return true;

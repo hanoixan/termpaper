@@ -36,6 +36,10 @@ const APP_MENU_EVENT: &str = "app-menu";
 /// The ids of Termpaper's items: each starts with `tp.` (src/app-menu.ts reads them).
 const ACTION: &str = "tp.action.";
 const CLOSE_WINDOW_ID: &str = "tp.closeWindow";
+/// About Termpaper, in the app menu and in Help: Settings' About section (src/settings-sections/about.ts), not
+/// AppKit's panel, so it holds the licenses. Two ids, as a menu's ids are its own; the page takes both.
+const ABOUT_ID: &str = "tp.about";
+const ABOUT_HELP_ID: &str = "tp.about.help";
 const NEW_TAB_SHELL: &str = "tp.newTab.shell.";
 const NEW_TAB_TEMPLATE: &str = "tp.newTab.template.";
 const NEW_WINDOW_SHELL: &str = "tp.newWindow.shell.";
@@ -70,7 +74,6 @@ pub struct Tab {
 /// One of macOS's own items (AppKit's, through Tauri's predefined ones).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum System {
-    About,
     Services,
     Hide,
     HideOthers,
@@ -231,7 +234,7 @@ pub fn tree(model: &Model, app_name: &str) -> Vec<Node> {
             app_name,
             true,
             vec![
-                Node::System(S::About),
+                item(ABOUT_ID, format!("About {app_name}"), true, None),
                 Node::Separator,
                 action(model, "openSettings", "Settings\u{2026}", true),
                 Node::Separator,
@@ -288,7 +291,7 @@ pub fn tree(model: &Model, app_name: &str) -> Vec<Node> {
             id: Some(tauri::menu::HELP_SUBMENU_ID),
             text: "Help".into(),
             enabled: true,
-            items: Vec::new(),
+            items: vec![item(ABOUT_HELP_ID, format!("About {app_name}"), true, None)],
         },
     ]
 }
@@ -362,20 +365,8 @@ fn predefined<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     system: System,
 ) -> tauri::Result<tauri::menu::PredefinedMenuItem<R>> {
-    use tauri::menu::{AboutMetadata, PredefinedMenuItem as P};
+    use tauri::menu::PredefinedMenuItem as P;
     Ok(match system {
-        System::About => {
-            let pkg = app.package_info();
-            let config = app.config();
-            let about = AboutMetadata {
-                name: Some(pkg.name.clone()),
-                version: Some(pkg.version.to_string()),
-                copyright: config.bundle.copyright.clone(),
-                authors: config.bundle.publisher.clone().map(|p| vec![p]),
-                ..Default::default()
-            };
-            P::about(app, None, Some(about))?
-        }
         System::Services => P::services(app, None)?,
         System::Hide => P::hide(app, None)?,
         System::HideOthers => P::hide_others(app, None)?,
@@ -630,6 +621,21 @@ mod tests {
             texts(&tree),
             ["Termpaper", "File", "Edit", "View", "Window", "Help"]
         );
+    }
+
+    #[test]
+    fn about_opens_termpapers_own_in_the_app_menu_and_help() {
+        let tree = tree(&Model::default(), "Termpaper");
+        let ids = |menu: &[Node]| -> Vec<String> {
+            menu.iter()
+                .filter_map(|n| match n {
+                    Node::Item { id, text, .. } if text == "About Termpaper" => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(ids(menu(&tree, "Termpaper")), [ABOUT_ID]);
+        assert_eq!(ids(menu(&tree, "Help")), [ABOUT_HELP_ID]);
     }
 
     #[test]

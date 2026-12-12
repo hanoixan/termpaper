@@ -32,7 +32,7 @@ function tab(id: string, title: string, active = false): HTMLElement {
 function handlers(): AppMenuHandlers & Record<string, ReturnType<typeof vi.fn>> {
   return {
     action: vi.fn(), closeWindow: vi.fn(), newTab: vi.fn(), newWindow: vi.fn(), templateTab: vi.fn(),
-    templateWindow: vi.fn(), preset: vi.fn(), loadSet: vi.fn(), selectTab: vi.fn(),
+    templateWindow: vi.fn(), preset: vi.fn(), loadSet: vi.fn(), selectTab: vi.fn(), about: vi.fn(),
   };
 }
 
@@ -73,6 +73,10 @@ describe('the app menu', () => {
     expect(h.loadSet).toHaveBeenCalledWith('mine');
     chooseItem('tp.tab.b', h);
     expect(h.selectTab).toHaveBeenCalledWith('b');
+    // About Termpaper, from the app menu and from Help.
+    expect(chooseItem('tp.about', h)).toBe(true);
+    expect(chooseItem('tp.about.help', h)).toBe(true);
+    expect(h.about).toHaveBeenCalledTimes(2);
     chooseItem('tp.closeWindow', h);
     expect(h.closeWindow).toHaveBeenCalledOnce();
     expect(chooseItem('tp.heading.Templates', h)).toBe(false);

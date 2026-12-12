@@ -1,0 +1,17 @@
+## Rust crates
+
+The Rust crates built into Termpaper's program, by license. Each crate's source is on crates.io under its name and version.
+
+{{#each licenses}}
+### {{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} ({{{crate.repository}}}){{/if}}
+{{/each}}
+
+```
+{{{text}}}
+```
+
+{{/each}}

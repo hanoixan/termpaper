@@ -154,6 +154,7 @@ export const APP_COMMANDS = [
   'update_check',
   'update_install',
   'update_restart',
+  'license_text',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];
 

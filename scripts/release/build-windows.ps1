@@ -101,6 +101,9 @@ try {
         if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     }
 
+    # The licenses of the crates and npm packages built in, made now so they are current (tauri.ship.conf.json).
+    python (Join-Path $root 'scripts/release/notices.py')
+    if ($LASTEXITCODE -ne 0) { throw "notices.py failed with exit code $LASTEXITCODE" }
     # The backgrounds the installers ship: backgrounds/ship.json's, as build.rs stages them (tauri.ship.conf.json).
     $configs = @('--config', $configFile, '--config', (Join-Path $root 'src-tauri/tauri.ship.conf.json'))
     if ($ExtraConfig) {

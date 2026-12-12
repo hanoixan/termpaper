@@ -49,6 +49,40 @@ From the Tauri project (https://github.com/tauri-apps), vendored with patches in
 Apache-2.0 or MIT (`vendor/wry/LICENSE-APACHE`, `vendor/wry/LICENSE-MIT`). Copyright 2020-2023, The Tauri
 Programme in the Commons Conservancy.
 
+## The AppImage's bundled libraries (Linux AppImage only)
+
+The AppImage carries the system libraries Termpaper runs on, taken unmodified from Ubuntu 22.04's packages
+(the build machine's), so it runs where they are missing. The `.deb`, the `.rpm` and the Flatpak carry none
+of them: they use the system's or the Flatpak runtime's. Each library keeps its own license, and its source
+is Ubuntu 22.04's source package of the same name and version (https://packages.ubuntu.com/jammy/,
+`apt-get source <package>`); on request, the project provides the source of any of them as shipped. The
+AppImage may be extracted (`--appimage-extract`) and any of these libraries replaced with a modified one.
+
+- **LGPL-2.0, LGPL-2.1 or LGPL-3.0 (or later)**: WebKitGTK (libwebkit2gtk-4.1, libjavascriptcoregtk-4.1,
+  parts also BSD-2-Clause), GTK 3 (libgtk-3, libgdk-3, its input-method and print-backend modules), GLib
+  (libglib-2.0, libgio-2.0, libgobject-2.0, libgmodule-2.0, the GIO modules), gdk-pixbuf (and its loaders),
+  Pango, ATK, at-spi2 (libatspi, libatk-bridge-2.0), cairo (or MPL-1.1), GStreamer (libgstreamer-1.0 and
+  the base libraries), libsoup 3, librsvg, libsecret, Enchant, libmanette, libgudev, colord, libproxy, Avahi
+  (client and common), GnuTLS, libgcrypt, Nettle and libhogweed (or GPL-2.0-or-later), libidn2 and
+  libunistring (or GPL-2.0-or-later), libtasn1, elfutils (libelf, libdw; or GPL-2.0-or-later), libsystemd,
+  libudev, util-linux's libblkid and libmount, libseccomp, keyutils, dconf, libthai, libdatrie, Graphite
+  (or MPL-2.0 or GPL-2.0-or-later), Hyphen (or MPL-1.1 or GPL-2.0-or-later).
+- **GPL-2.0-or-later**: JBIG-KIT (libjbig), which libtiff loads.
+- **MIT, X11, BSD or ISC style**: HarfBuzz (libharfbuzz-icu), libxml2, libxslt, pixman, libepoxy, libffi,
+  libpsl, nghttp2, libdeflate, Brotli, WOFF2, Little CMS (liblcms2), libunwind, libevdev, libxkbcommon,
+  Wayland (libwayland-cursor, -egl, -server), the X11 libraries (libXau, libXcomposite, libXcursor,
+  libXdamage, libXdmcp, libXext, libXfixes, libXi, libXinerama, libXrandr, libXrender, libxcb-randr,
+  -render, -shm), MIT Kerberos (libkrb5, libk5crypto, libgssapi_krb5, libkrb5support), PCRE and PCRE2,
+  libwebp, libtiff, zstd, LZ4, bzip2, libbsd, libmd, libcap (or GPL-2.0), p11-kit, ORC, D-Bus's libdbus-1
+  (AFL-2.1 or GPL-2.0-or-later).
+- **Other permissive licenses**: ICU (libicuuc, libicui18n, libicudata: the Unicode license), libjpeg-turbo
+  (IJG, BSD-3-Clause, zlib), libpng (the libpng license), CUPS (libcups: Apache-2.0 with its exceptions),
+  libselinux and SQLite (public domain), XZ's liblzma (public domain), libatomic (GPL-3.0 with the GCC
+  Runtime Library Exception).
+
+The copyright notices and full license texts are in each package's `/usr/share/doc/<package>/copyright`
+on Ubuntu 22.04, and the AppImage carries them in its own `usr/share/doc`.
+
 ## Noto Sans Symbols 2 (src/fonts/termpaper-symbols.woff)
 
 From Noto (https://github.com/notofonts/symbols), Debian's `fonts-noto-core` 20201225. Cut with

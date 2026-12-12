@@ -116,9 +116,11 @@ describe("Settings' table of contents", () => {
 
   it('marks the last section pressed though the view cannot scroll its heading to the top', () => {
     const { view, toc, entry } = settings();
-    entry('advanced').click();
+    // The last section shorter than the view, so its heading cannot reach the view's top.
+    layOut(view, (el) => (el.closest('[data-section="about"]') ? 10 : 40));
+    entry('about').click();
     expect(view.scrollTop).toBe(view.scrollHeight - view.clientHeight);
-    expect(current(toc)).toEqual(['advanced']);
+    expect(current(toc)).toEqual(['about']);
     // Scrolled from there: the section at the top again.
     view.scrollTop = contentTop(view, 'panes');
     expect(current(toc)).toEqual(['panes']);
@@ -134,8 +136,8 @@ describe("Settings' table of contents", () => {
     expect(document.activeElement).toBe(entry('keyboard'));
     expect(current(toc)).toEqual(['keyboard']);
     entry('keyboard').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(entry('advanced'));
-    entry('advanced').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(entry('about'));
+    entry('about').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(first);
     expect(view.scrollTop).toBe(0);
     // Enter (a click with no pointer): the section's first control takes the keyboard.

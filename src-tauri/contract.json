@@ -176,7 +176,8 @@
       "update_status",
       "update_check",
       "update_install",
-      "update_restart"
+      "update_restart",
+      "license_text"
     ],
     "selfTest": [
       "selftest_cdp",

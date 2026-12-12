@@ -46,6 +46,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
+      # Every file has a license (REUSE 3.3): a release stops here if one was added without.
+      - name: reuse lint
+        shell: bash
+        run: |
+          python3 -m pip install --user --disable-pip-version-check 'reuse==5.0.2'
+          reuse lint --quiet
       - id: version
         shell: bash
         # The input reaches the script as a variable, never as script text.
@@ -75,6 +81,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # The third-party licenses the packages ship are made in the build (scripts/release/notices.py).
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
       - name: Import the code-signing certificate (when the secrets have one)
         shell: pwsh
         env:
@@ -95,6 +104,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: ./scripts/release/build-windows.ps1 -Version ${{ needs.version.outputs.version }} -OutDir release/windows
+      - name: Check that the installers hold the license files
+        shell: pwsh
+        run: python scripts/release/check-package-licenses.py @(Get-ChildItem release/windows -Recurse -Include *.exe, *.msi | ForEach-Object FullName)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
@@ -125,6 +137,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libssl-dev build-essential file patchelf
       - run: npm ci
+      # The third-party licenses the packages ship are made in the build (scripts/release/notices.py).
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
       - name: Import the GPG key (when the secrets have one)
         shell: bash
         env:
@@ -137,6 +152,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
         run: bash scripts/release/build-linux.sh --version ${{ needs.version.outputs.version }} --out-dir release/linux
+      - name: Check that the packages hold the license files
+        shell: bash
+        run: find release/linux \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 | xargs -0 python3 scripts/release/check-package-licenses.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux
@@ -165,6 +183,9 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: bash scripts/release/build-flatpak.sh --deb linux/Termpaper_${VERSION}_amd64.deb --version "$VERSION" --out-dir release/flatpak --install-deps
+      - name: Check that the Flatpak holds the license files
+        shell: bash
+        run: find release/flatpak -name '*.flatpak' -print0 | xargs -0 python3 scripts/release/check-package-licenses.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: flatpak
@@ -234,6 +255,9 @@ jobs:
           workspaces: src-tauri
           key: ${{ matrix.target }}
       - run: npm ci
+      # The third-party licenses the packages ship are made in the build (scripts/release/notices.py).
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.3 --features cli
       - name: Build the disk image and the updater's files
         shell: bash
         env:
@@ -254,6 +278,9 @@ jobs:
             if [ -z "${!v}" ]; then unset "$v"; fi
           done
           bash scripts/release/build-macos.sh --version "$VERSION" --target "$TARGET" --out-dir release/macos
+      - name: Check that the disk image holds the license files
+        shell: bash
+        run: find release/macos -name '*.dmg' -print0 | xargs -0 python3 scripts/release/check-package-licenses.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.name }}

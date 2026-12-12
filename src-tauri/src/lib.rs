@@ -83,6 +83,7 @@ mod image;
 mod input;
 mod installer;
 mod kwin;
+mod licenses;
 mod link_handlers;
 mod links;
 // Only macOS has a menu bar to watch; elsewhere its reading is the tests' alone (menu_bar.rs).
@@ -1448,6 +1449,7 @@ fn app_commands() -> (
         updates::update_check,
         updates::update_install,
         updates::update_restart,
+        licenses::license_text,
     ]
 }
 

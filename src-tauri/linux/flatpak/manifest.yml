@@ -43,5 +43,10 @@ modules:
           size=$(basename "$(dirname "$(dirname "$png")")")
           install -Dm644 "$png" "/app/share/icons/hicolor/$size/apps/@ID@.png"
         done
+      # The licenses (resources, under /app/lib too, where the About section reads them), where Flatpak keeps them.
+      - |
+        for f in usr/lib/*/licenses/*; do
+          install -Dm644 "$f" "/app/share/licenses/@ID@/$(basename "$f")"
+        done
       - install -Dm644 app.desktop /app/share/applications/@ID@.desktop
       - install -Dm644 app.metainfo.xml /app/share/metainfo/@ID@.metainfo.xml

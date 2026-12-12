@@ -205,7 +205,7 @@ async function wireNewButtons(ctx: WindowContext, lists: NewLists, dropdown: HTM
  * macOS: the bar's lists and controls in the system's menu bar too, there in full screen, where macOS's menu
  * bar comes down at the top edge in place of the bar (app-menu.ts, src-tauri/src/edit_menu.rs).
  */
-async function wireAppMenu({ win, tabBar, tabManager, hooks }: WindowContext, lists: NewLists): Promise<void> {
+async function wireAppMenu({ win, tabBar, tabManager, hooks, settingsPanel }: WindowContext, lists: NewLists): Promise<void> {
   const shellNamed = (name: string) => lists.shells.find((s) => s.name === name);
   hooks.appMenu = new AppMenu(tabBar, {
     shells: () => lists.shells.map((s) => s.name),
@@ -230,6 +230,7 @@ async function wireAppMenu({ win, tabBar, tabManager, hooks }: WindowContext, li
     preset: (name) => { openPresetWindow(name).catch(warnWith('preset', 'Could not open a preset:')); },
     loadSet: (name) => { hooks.session?.loadSet(name, false).catch(warnWith('window-set', 'Could not load a window set:')); },
     selectTab: (id) => { if (tabManager.tabIds().includes(id)) tabManager.switchTab(id); },
+    about: () => settingsPanel.openAbout(),
   });
   await lists.refreshSets();
 }

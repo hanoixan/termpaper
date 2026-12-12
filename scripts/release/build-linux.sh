@@ -142,6 +142,8 @@ for dir in deb rpm appimage; do
   if [ -d "$bundle/$dir" ]; then rm -r -- "${bundle:?}/$dir"; fi
 done
 
+# The licenses of the crates and npm packages built in, made now so they are current (tauri.ship.conf.json).
+python3 "$root/scripts/release/notices.py"
 # The backgrounds the packages ship: backgrounds/ship.json's, as build.rs stages them (tauri.ship.conf.json).
 configs=(--config "$config" --config "$root/src-tauri/tauri.ship.conf.json")
 if [ -n "$extra_config" ]; then

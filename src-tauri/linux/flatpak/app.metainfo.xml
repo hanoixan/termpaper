@@ -4,6 +4,7 @@
   <name>@NAME@</name>
   <summary>A terminal whose panes can show pages, images and canvases</summary>
   <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
   <description>
     <p>Termpaper is a terminal whose panes run your own shells and can show web pages, images and canvases that programs in them draw.</p>
     <p>As a Flatpak, its panes run your shells on the host, outside the sandbox.</p>

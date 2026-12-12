@@ -358,3 +358,12 @@
 .settings-key-reset-all { margin: 6px 0; }
 .settings-key-clash { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; margin: 2px 0 6px; border: 1px solid var(--tp-red); border-radius: 4px; }
 .settings-key-clash-text { flex: 1 1 100%; color: var(--tp-text); font-size: 11px; }
+
+/* Settings' About Termpaper section (settings-sections/about.ts). */
+.settings-about-files { flex-wrap: wrap; gap: 6px; }
+.settings-about-files .settings-button[aria-pressed="true"] { background: var(--tp-surface1); }
+.settings-about-text {
+  margin: 6px 0 0 0; padding: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font: 11px/1.4 monospace; color: var(--tp-subtext0); background: var(--tp-mantle); border-radius: 4px;
+  user-select: text;
+}

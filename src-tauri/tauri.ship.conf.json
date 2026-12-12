@@ -2,7 +2,8 @@
   "bundle": {
     "resources": {
       "../backgrounds/*.html": null,
-      "../target/ship-backgrounds/*": "backgrounds/"
+      "../target/ship-backgrounds/*": "backgrounds/",
+      "../target/notices/THIRD_PARTY_LICENSES.md": "licenses/THIRD_PARTY_LICENSES.md"
     }
   }
 }

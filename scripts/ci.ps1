@@ -91,6 +91,15 @@ try {
   }
 
   Step 'ruff check' { python -m ruff check . }
+  # Every file has a license (REUSE 3.3: REUSE.toml and LICENSES/). reuse, pinned, in a venv of its own.
+  Step 'reuse lint' {
+    $venv = Join-Path $repo 'target\reuse-venv'
+    if (-not (Test-Path (Join-Path $venv 'Scripts\reuse.exe'))) {
+      python -m venv $venv
+      & (Join-Path $venv 'Scripts\python.exe') -m pip install -q --disable-pip-version-check 'reuse==5.0.2'
+    }
+    & (Join-Path $venv 'Scripts\reuse.exe') --root $repo lint --quiet
+  }
   Step 'C client vectors (clients/c/tests)' { cmd /c (Join-Path $repo 'clients\c\tests\build.bat') }
   Step 'C examples: build and parity (examples/c)' { cmd /c (Join-Path $repo 'examples\c\build.bat') }
   # pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.

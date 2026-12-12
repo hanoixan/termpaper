@@ -12,6 +12,7 @@ import { SettingsToc } from './settings-toc';
 import { KeyNav } from './settings-keynav';
 import { fieldMenuShown, hideFieldMenu, inFieldMenu } from './context-menu';
 import { SettingsRows, type PanelPlatform, type SectionContext, type SectionLoader, type SettingChanged } from './settings-rows';
+import { ABOUT_SECTION, buildAboutSection } from './settings-sections/about';
 import { buildAdvancedSection } from './settings-sections/advanced';
 import { buildBackgroundSection, type BackgroundSection } from './settings-sections/background';
 import { buildClipboardSection } from './settings-sections/clipboard';
@@ -137,6 +138,8 @@ export class SettingsPanel {
     buildAdvancedSection(ctx);
     // Where Termpaper updates itself.
     if (platform.updates) buildUpdatesSection(ctx, platform.updates);
+    // Termpaper's version and licenses (the macOS menu bar's About Termpaper opens here: openAbout).
+    buildAboutSection(ctx);
     // The experimental features (experimental.ts), at the very bottom; none declared, no section.
     const experimental = buildExperimentalSection(ctx);
     this.loaders = { experimental, panes, font, colors, window: windowSection, startup };
@@ -408,6 +411,13 @@ export class SettingsPanel {
   toggle(): void {
     if (this.isOpen) this.close();
     else this.open();
+  }
+
+  /** About Termpaper (the macOS menu bar's): the panel opened at its About section, any search cleared. */
+  openAbout(): void {
+    this.open();
+    if (this.searchInput.value) this.clearSearch();
+    this.toc.show(ABOUT_SECTION);
   }
 
   /**
