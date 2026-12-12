@@ -143,12 +143,12 @@ export async function tearOffDuringOutput(ctx: Ctx): Promise<SceneResult> {
 const CONTENT = `import sys, time
 from termpaper import Termpaper
 tp = Termpaper()
-tp.content(0, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s</div>' % sys.argv[1], rows=2)
+tp.content(0, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s</div>' % sys.argv[1], cb=1)
 print("CONTENT-SENT", sys.argv[1], flush=True)
 # With a second argument, a second content that many seconds on, in the same run.
 if len(sys.argv) > 2:
     time.sleep(float(sys.argv[2]))
-    tp.content(1, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s later</div>' % sys.argv[1], rows=2)
+    tp.content(1, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s later</div>' % sys.argv[1], cb=1)
     print("CONTENT-SENT", sys.argv[1], "later", flush=True)
 time.sleep(1)
 `;

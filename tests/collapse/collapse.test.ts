@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
-import { MARK_EXPIRY_MS, RowCollapse } from '../../src/collapse';
+import { DeniedRuns, MARK_EXPIRY_MS, RowCollapse } from '../../src/collapse';
 import type { Clock } from '../../src/protocol/pane-protocol';
 
 const write = (t: Terminal, s: string) => new Promise<void>((r) => t.write(s, r));
@@ -126,3 +126,30 @@ describe('RowCollapse (spec 3)', () => {
     expect(lines(t).slice(0, 3)).toEqual(['top', '', 'end']);
   });
 });
+
+describe('DeniedRuns: the rows of draw runs the user denied', () => {
+  it('marks every row a run went over, and the blank ones go at the prompt mark', async () => {
+    // A banner letter three rows tall, denied: its letter on the first row, colored spaces on the others.
+    const { t, collapse } = await setup('$ banner\r\n');
+    const runs = new DeniedRuns(t, collapse);
+    await write(t, '\r\n\r\n\x1b[2A');
+    runs.edge('start');
+    await write(t, '\x1b[33mH \x1b[1B\x1b[2D\x1b[33m  \x1b[1B\x1b[2D\x1b[33m  ');
+    runs.edge('end');
+    await write(t, '\x1b[0m\r\n$ ');
+    expect(collapse.marked()).toEqual([1, 2, 3]);
+    collapse.promptMark();
+    expect(lines(t).slice(0, 3)).toEqual(['$ banner', 'H ', '$ ']);
+  });
+
+  it('marks nothing for a run with no start, or on the alternate screen', async () => {
+    const { t, collapse } = await setup('x\r\n');
+    const runs = new DeniedRuns(t, collapse);
+    runs.edge('end');
+    await write(t, '\x1b[?1049h');
+    runs.edge('start');
+    runs.edge('end');
+    expect(collapse.marked()).toEqual([]);
+  });
+});
+

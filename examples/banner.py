@@ -251,9 +251,9 @@ def main(argv: list[str]) -> int:
     cut = ""  # while a line is printed: what takes the cursor below it, should it end there (Ctrl+C, a crash)
     try:
         answer = tp.metadata(*FLAGS, "cs")
-        # Content only under consent y, as in _shared.connect: under p the output waits for the user's answer
-        # (RFC 6.7), and content would leave blank rows on Deny.
-        meta = None if answer is None or answer.get("cs") != "y" else answer
+        # Content under consent y or p, as in _shared.connect: under p the output waits for the user's answer
+        # (RFC 6.7); on Deny the letters print as text, and the rows left blank go at the next prompt.
+        meta = None if answer is None or answer.get("cs") not in ("y", "p") else answer
         # Never the last column: a letter's last cell there leaves the cursor waiting to wrap, and the move
         # back to the letter's next row would come up one column short.
         lines = lines_of(text, font, max(1, pane_width(answer) - 1))

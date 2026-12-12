@@ -90,12 +90,13 @@ def test_without_the_protocol_it_prints_the_font_in_block_characters():
     assert r.text.endswith("▀█▀ \x1b[0m\r\n █  \x1b[0m\r\n▀▀▀ \x1b[0m\r\n")
 
 
-def test_while_the_pane_asks_for_consent_it_prints_the_block_characters():
-    # An output-only scope cannot hear the answer (RFC 6.7): drawn under cs=p, the letters would be blank.
-    r = banner_run("I", consent="p")
-    assert r.code == 0, r.err
-    assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "sc;k=KEY1;x"]
-    assert r.text.endswith("▀█▀ \x1b[0m\r\n █  \x1b[0m\r\n▀▀▀ \x1b[0m\r\n")
+def test_while_the_pane_asks_for_consent_it_draws_as_when_allowed():
+    # The pane holds the output until the answer (RFC 6.7): shown on Allow; on Deny the letters print as
+    # text, and the rows left blank go at the next prompt.
+    pending, allowed = banner_run("I", consent="p"), banner_run("I", consent="y")
+    assert pending.code == 0, pending.err
+    assert any(h.startswith("d;k=KEY1;t=") for h in pending.heads)
+    assert (pending.heads, pending.text) == (allowed.heads, allowed.text)
 
 
 def test_the_fallback_wraps_to_the_pane_width_too():

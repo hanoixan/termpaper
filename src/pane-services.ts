@@ -13,7 +13,7 @@ import { attachCanvasMode, CanvasMode } from './canvas/attach';
 import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
 import { cellMetrics } from './cell-metrics';
 import { showConsentBar, showIgnoredNotice } from './consent-prompt';
-import { collapseAllowed, ON_WINDOWS, onPromptMark, RowCollapse, shellKind } from './collapse';
+import { collapseAllowed, DeniedRuns, ON_WINDOWS, onPromptMark, RowCollapse, shellKind } from './collapse';
 import { getSettings } from './settings';
 import { getAudioPages } from './audio/pages';
 import { paneResizer } from './pane-resize';
@@ -68,6 +68,8 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
     };
   };
 
+  // Made with the pane's RowCollapse below; the protocol tells it only once output has been fed.
+  let deniedRuns: DeniedRuns | null = null;
   const protocol = new PaneProtocol(
     {
       writeTerminal: (data) => pane.writeTerminal(data),
@@ -77,6 +79,7 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
       promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
       contentIgnored: () => { showIgnoredNotice(container); },
       atStream: (fn) => terminal.write('', fn),
+      deniedRun: (edge) => terminal.write('', () => deniedRuns?.edge(edge)),
       // A pane in a hidden tab, or a minimized window, shows none of its pages (RFC 3.8).
       viewport: () => terminalViewport(terminal, () => container.isConnected && container.offsetWidth > 0 && !document.hidden),
     },
@@ -126,6 +129,7 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
     allowed: () => collapseAllowed(shellKind(pane.shellPath(), ON_WINDOWS)),
     occupied: (line) => segmentManager.covers(line),
   });
+  deniedRuns = new DeniedRuns(terminal, collapse);
   const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), {
     collapse,
     input: pageInput,

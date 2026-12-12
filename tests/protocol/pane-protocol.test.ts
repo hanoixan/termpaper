@@ -1052,3 +1052,59 @@ describe('PaneProtocol: the x byte rate counts inflated bytes (RFC 3.8)', () => 
     expect(r.seen.length).toBe(2);
   });
 });
+
+describe('PaneProtocol: draw runs the user denied', () => {
+  // An output-only program sends its content while the consent bar waits (RFC 6.7): on Deny its letters print
+  // as text, and the pane is told where each draw run lay, so the rows it leaves blank can go at the prompt.
+  function denied() {
+    const t = pane('p');
+    const runs: string[] = [];
+    t.io.deniedRun = (edge) => runs.push(edge);
+    t.p.addHandler(recorder(['d', 'td']).h);
+    return { ...t, runs };
+  }
+
+  it('tells the pane where each run starts and ends, in stream order, once the user denies', async () => {
+    const t = denied();
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('td;k=AAAAAA;t=33;v=1;rows=3;cols=2'));
+    t.p.feed(enc('\x1b]1533;d;k=AAAAAA;t=33\x07H \x1b]1533;d;k=AAAAAA\x07'));
+    t.p.feed(enc('\x1b]1533;d;k=AAAAAA;t=34\x07i\x1b]1533;d;k=AAAAAA;t=35\x07!\x1b]1533;d;k=AAAAAA\x07'));
+    expect(t.runs).toEqual([]);
+    t.p.setConsent('n');
+    await settle();
+    // A d with t while a run is open ends that run and starts another.
+    expect(t.runs).toEqual(['start', 'end', 'start', 'end', 'start', 'end']);
+    expect(t.text.join('')).toBe('H i!');
+  });
+
+  it('ends a run the program left open at the prompt mark', async () => {
+    const t = denied();
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(enc('\x1b]1533;d;k=AAAAAA;t=33\x07H'));
+    t.p.setConsent('n');
+    await settle();
+    expect(t.runs).toEqual(['start']);
+    t.p.promptMark();
+    expect(t.runs).toEqual(['start', 'end']);
+    t.p.promptMark();
+    expect(t.runs).toEqual(['start', 'end']);
+  });
+
+  it('tells nothing under Allow, or under Ignore', async () => {
+    const allowed = denied();
+    allowed.p.feed(out('sc;k=AAAAAA'));
+    allowed.p.feed(out('d;k=AAAAAA;t=33'));
+    allowed.p.setConsent('y');
+    await settle();
+    allowed.p.feed(out('d;k=AAAAAA'));
+    expect(allowed.runs).toEqual([]);
+    const ignored = denied();
+    ignored.p.setContentMode('ignore');
+    ignored.p.feed(out('sc;k=AAAAAA'));
+    ignored.p.feed(out('d;k=AAAAAA;t=33'));
+    ignored.p.feed(out('d;k=AAAAAA'));
+    await settle();
+    expect(ignored.runs).toEqual([]);
+  });
+});

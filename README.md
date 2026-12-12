@@ -73,7 +73,7 @@ examples\c\build.bat
 examples\c\out\banner.exe --style shadow Termpaper
 ```
 
-`build.bat` builds every C example (the twelve, plus the line feed placement example `footer.c`) into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Ask First) a bar over the pane asks when an example first sends content: click **Allow**. Set it to Always for `banner` and `viewer --mode text`, which print plain text while the bar waits ([examples/README.md](examples/README.md) says why). Outside Termpaper each example prints plain text instead.
+`build.bat` builds every C example (the twelve, plus the line feed placement example `footer.c`) into `examples/c/out/` and then checks that each sends the same bytes as its Python twin. Every example takes `--help`. By default (Settings > *Allow Page Content*: Ask First) a bar over the pane asks when an example first sends content: click **Allow**. `banner` and `viewer --mode text` cannot hear the answer: the pane holds what they send until you give it ([examples/README.md](examples/README.md) says more). Outside Termpaper each example prints plain text instead.
 
 ## Documentation
 

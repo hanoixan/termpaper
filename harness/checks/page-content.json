@@ -2,7 +2,7 @@
   "name": "page-content",
   "title": "Allow Page Content: Ask First, Always, Ignore",
   "description": "Settings' Allow Page Content (it replaced Always allow content from programs): Always shows a program's content without asking; Ask First asks once each time a program runs, its output held until answered; Ignore never asks or shows, and the pane says so once a run, at its top where the consent bar asks. A probe program sends content items and a canvas page; the pane's content, consent bar, notice and consent are read through the page (run with -AutoOnly), and looked at by hand.",
-  "watches": ["src/styles/panes.css", "harness/checks/assets/page_content_probe.py"],
+  "watches": ["src/styles/panes.css", "harness/checks/assets/page_content_probe.py", "harness/checks/assets/banner_probe.py", "examples/banner.py", "src/collapse.ts"],
   "dependsOn": ["pages", "settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -296,6 +296,38 @@
         }
       ],
       "verify": "The bar asked at each run; Allow showed the first run's two items, Deny none of the second's."
+    },
+    {
+      "id": "ask-first-output-only",
+      "title": "Ask First: a program that only prints sends its content anyway",
+      "text": "Allow Page Content stays Ask First. In a new tab the banner example (output-only: it cannot hear the answer) raises the consent bar and its output is held, its letters unshown; Allow: the banner shows, three rows tall. Run again, Deny: its letters show as plain characters, and in WSL and SSH panes, on Linux and on macOS the two rows under them are deleted at the next prompt; in PowerShell, cmd and Git Bash panes they stay.",
+      "kind": "auto",
+      "run": [
+        { "method": "tab.new", "expect": "\"tabs\":\\d+" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\banner_probe.py\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/banner_probe.py\"" }, "platforms": ["linux", "wsl"] },
+        { "method": "pane.run", "params": { "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/banner_probe.py\"" }, "platforms": ["macos"] },
+        { "method": "ui.waitFor", "params": { "selector": ".consent-bar", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.pageContent", "expect": "\"consent\":\"p\",\"consentBar\":true" },
+        { "method": "ui.click", "params": { "selector": ".consent-bar button:first-of-type" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^banner-done", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.pageContent", "expect": "\"consentBar\":false" },
+        { "method": "pane.text", "expect": "(?m)^H +i *\\n *\\n *\\nbanner-done$" },
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\banner_probe.py\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/banner_probe.py\"" }, "platforms": ["linux", "wsl"] },
+        { "method": "pane.run", "params": { "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/banner_probe.py\"" }, "platforms": ["macos"] },
+        { "method": "ui.waitFor", "params": { "selector": ".consent-bar", "timeoutMs": 20000 } },
+        { "method": "ui.click", "params": { "selector": ".consent-bar button:last-of-type" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^banner-done[\\s\\S]*^banner-done", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.text", "expect": "(?m)^banner-done[\\s\\S]*^H +i *\\n *\\n *\\nbanner-done$", "platforms": ["windows"] },
+        { "method": "pane.text", "expect": "(?m)^banner-done[\\s\\S]*^H +i *\\nbanner-done$", "platforms": ["linux", "wsl", "macos"] }
+      ],
+      "verify": "The first run showed nothing until Allow, then the banner; the second, denied, showed the letters as text, with the blank rows under them gone except in PowerShell, cmd and Git Bash panes."
     },
     {
       "id": "ignore",

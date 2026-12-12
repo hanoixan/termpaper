@@ -51,7 +51,7 @@ const tryInvoke = (cmd, args) => new Promise((resolve) => {
 const PROGRAM = `import time
 from termpaper import Termpaper
 tp = Termpaper()
-tp.content(0, ${JSON.stringify(PAGE)}, rows=3)
+tp.content(0, ${JSON.stringify(PAGE)}, cb=2)
 print("FRAME-PROBE-UP", flush=True)
 time.sleep(20)
 `;

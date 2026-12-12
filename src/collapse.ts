@@ -119,14 +119,20 @@ interface CollapseOptions {
   occupied(line: number): boolean;
 }
 
-/** Entirely blank (spec 3.2): not a wrapped continuation; every cell empty or a space, with default attributes. */
+/**
+ * Entirely blank (spec 3.2): not a wrapped continuation; every cell empty or a space that shows nothing: a
+ * foreground color alone (a denied banner's spaces) shows nothing, a background, inverse or a line does.
+ */
 function isBlankLine(line: IBufferLine, cell: IBufferCell): boolean {
   if (line.isWrapped) return false;
   for (let x = 0; x < line.length; x++) {
     const c = line.getCell(x, cell);
     if (!c) return false;
     const chars = c.getChars();
-    if ((chars !== '' && chars !== ' ') || !c.isAttributeDefault()) return false;
+    if (chars !== '' && chars !== ' ') return false;
+    if (!c.isAttributeDefault() && (!c.isBgDefault() || c.isInverse() || c.isUnderline() || c.isStrikethrough() || c.isOverline())) {
+      return false;
+    }
   }
   return true;
 }
@@ -228,5 +234,40 @@ export class RowCollapse {
       for (const m of expired) m.marker.dispose();
       this.schedule();
     }, Math.max(0, first + MARK_EXPIRY_MS - this.clock.now()));
+  }
+}
+
+/**
+ * The rows of draw runs the user denied (PaneIO.deniedRun): an output-only program sent its content while
+ * the consent bar waited, and on Deny its letters print as text over the rows its pictures were to fill.
+ * Every row a run went over, from its start to its end, is marked; the blank ones go at the next prompt mark,
+ * where the pane's shell allows it (RowCollapse). Each edge is told once the terminal has parsed the stream
+ * up to it.
+ */
+export class DeniedRuns {
+  private from: IMarker | null = null;
+
+  constructor(
+    private readonly terminal: Pick<CollapseTerminal, 'buffer' | 'registerMarker'>,
+    private readonly collapse: Pick<RowCollapse, 'mark'>,
+  ) {}
+
+  edge(edge: 'start' | 'end'): void {
+    const from = this.from;
+    this.from = null;
+    const normal = this.terminal.buffer.active.type === 'normal' ? this.terminal.buffer.normal : null;
+    if (edge === 'start') {
+      from?.dispose();
+      this.from = normal ? this.terminal.registerMarker(0) ?? null : null;
+      return;
+    }
+    if (!from) return;
+    const top = from.line;
+    from.dispose();
+    if (!normal || top < 0) return;
+    const cursor = normal.baseY + normal.cursorY;
+    const lines: number[] = [];
+    for (let y = Math.min(top, cursor); y <= Math.max(top, cursor); y++) lines.push(y);
+    this.collapse.mark(lines);
   }
 }

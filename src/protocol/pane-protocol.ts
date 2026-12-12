@@ -41,6 +41,11 @@ export interface PaneIO {
   atStream?(fn: () => void): void;
   /** The buffer shown, for ranking live pages (RFC 3.8); absent, no page is on screen. */
   viewport?(): Viewport | null;
+  /**
+   * Under the user's Deny, where a draw run the pane ignored starts and ends, at its place in the stream:
+   * its letters print as text, and the rows it leaves blank can be deleted at the next prompt (collapse.ts).
+   */
+  deniedRun?(edge: 'start' | 'end'): void;
 }
 
 export type Route = 'reply' | Scope;
@@ -151,6 +156,8 @@ export class PaneProtocol implements HandlerContext {
   private allowedByUser = false;
   /** The pane is n because the user pressed Deny, not because of Ignore. */
   private deniedByUser = false;
+  /** A draw run ignored under the user's Deny is open (deniedRun). */
+  private deniedRunOpen = false;
   /** Settings' Allow Page Content (content-mode.ts). */
   private mode: ContentMode;
   /** Under Ignore, the programs' runs (their scopes' keys) whose ignored content the pane has told of. */
@@ -475,6 +482,7 @@ export class PaneProtocol implements HandlerContext {
 
   private applyConsent(consent: Consent): void {
     this.scopes.consent = consent;
+    if (consent !== 'n') this.endDeniedRun();
     if (consent === 'p') {
       this.prompted = false;
       if (this.scopes.hasOpen()) this.prompt();
@@ -483,6 +491,20 @@ export class PaneProtocol implements HandlerContext {
       this.answered();
     }
     this.resized();
+  }
+
+  /** A d the user denied: with t it starts a run, ending any open one; without, it ends the run. */
+  private deniedDraw(starts: boolean): void {
+    this.endDeniedRun();
+    if (!starts) return;
+    this.deniedRunOpen = true;
+    this.io.deniedRun?.('start');
+  }
+
+  private endDeniedRun(): void {
+    if (!this.deniedRunOpen) return;
+    this.deniedRunOpen = false;
+    this.io.deniedRun?.('end');
   }
 
   /** The stream's hold, for the output stall log (output-flow.ts). */
@@ -557,6 +579,7 @@ export class PaneProtocol implements HandlerContext {
    */
   promptMark(): void {
     if (this.disposed) return;
+    this.endDeniedRun();
     this.scopes.promptMark();
     this.schedule();
   }
@@ -708,6 +731,7 @@ export class PaneProtocol implements HandlerContext {
     if (!KNOWN.has(msg.cmd)) return this.error(scope, msg.cmd, 'ENOTSUP');
     if (msg.cmd === 'ms') return this.subscribe(msg, scope);
     if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') {
+      if (msg.cmd === 'd' && this.deniedByUser && this.scopes.consent === 'n') this.deniedDraw(msg.keys.has('t'));
       this.tellIgnored(scope);
       if (this.scopes.consent === 'n') this.error(scope, msg.cmd, 'EPERM');
       return;
