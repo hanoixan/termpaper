@@ -192,6 +192,12 @@ unsafe fn take(
     };
     let host = duplicate(server)?;
     let program = duplicate(client)?;
+    // As a pane's own console: both end with Termpaper if it crashes (conpty.rs `job`).
+    {
+        use std::os::windows::io::AsRawHandle;
+        crate::conpty::job::assign(host.as_raw_handle(), "handed-off console host");
+        crate::conpty::job::assign(program.as_raw_handle(), "handed-off program");
+    }
     let (host_input, input) = crate::conpty::pipe()?;
     let (output, host_output) = crate::conpty::pipe()?;
     // SAFETY: null or valid for the call (the caller's promise).

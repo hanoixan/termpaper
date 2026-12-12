@@ -2101,6 +2101,10 @@ pub fn run() {
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();
+            // A quit, not a crash: the consoles close as a closed pane's do, and a program started from
+            // a pane with a window of its own runs on (conpty.rs `job`).
+            #[cfg(windows)]
+            conpty::job::release();
         }
     });
 }

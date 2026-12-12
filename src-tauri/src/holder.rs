@@ -4,8 +4,9 @@
 //! (`%LOCALAPPDATA%\<identifier>\holder\<hash>\termpaper.exe`, never the install folder an update
 //! replaces) run as `termpaper --hold`. The old run duplicates into it every handle each session is
 //! (its pseudo console's signal pipe, reference and host, its input and output pipes, its shell's
-//! process) and writes it the hand-over on its standard input (`start`). It never closes a pseudo
-//! console on its way out: the holder's copies keep each console and its host alive. The holder reads
+//! process, and the job objects the consoles are in: conpty.rs `job`) and writes it the hand-over on its
+//! standard input (`start`). It never closes a pseudo console on its way out: the holder's copies keep
+//! each console and its host alive. The holder reads
 //! every output pipe while no app runs (a shell writing more than the pipe holds would block), and
 //! leaves a note in the user's own folder (`restart\hold.json`: its process id).
 //!
@@ -192,6 +193,11 @@ pub fn start(mut hand: HandOver, start_now: bool) -> Result<(), String> {
             }
         }
     }
+    // The consoles' jobs (conpty.rs `job`): while the holder has a copy, this run's going ends nothing.
+    hand.jobs = crate::conpty::job::all()
+        .into_iter()
+        .filter_map(|job| duplicate(me, job as usize as u64, holder))
+        .collect();
     let text = serde_json::to_string(&hand).map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     stdin
@@ -516,6 +522,17 @@ pub fn take() -> Option<HandOver> {
                     moved.id
                 ));
             }
+        }
+    }
+    for job in std::mem::take(&mut hand.jobs) {
+        match duplicate(holder, job, me) {
+            // SAFETY: duplicated into this process just now; owned here alone.
+            Some(copy) => crate::conpty::job::keep(unsafe {
+                OwnedHandle::from_raw_handle(copy as usize as RawHandle)
+            }),
+            None => crate::applog::warn(
+                "restart: a job of the consoles could not be taken from the holder",
+            ),
         }
     }
     unsafe { SetEvent(taken) };

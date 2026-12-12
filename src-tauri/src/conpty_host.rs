@@ -67,11 +67,14 @@ pub fn output_apart(cmd: &mut std::process::Command) -> std::io::Result<std::pro
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = {
-        let _known = KNOWN_HOSTS.lock().unwrap_or_else(crate::applog::recovered);
-        cmd.spawn()?
-    };
-    child.wait_with_output()
+    spawn_apart(cmd)?.wait_with_output()
+}
+
+/// A program started while no pseudo console is being made (see `output_apart`), its stdio as `cmd` set it.
+#[cfg(test)]
+pub fn spawn_apart(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    let _known = KNOWN_HOSTS.lock().unwrap_or_else(crate::applog::recovered);
+    cmd.spawn()
 }
 
 /// Startup line: whether the bundled ConPTY files sit beside the exe (logged on Windows only).

@@ -348,6 +348,15 @@ impl Console {
             .ok_or_else(|| anyhow::anyhow!("the console already runs its shell"))?;
         let process = spawn_in(hpcon, cmd)?;
         take_handles(&mut inner, functions()?);
+        // Both end with this process (`job`). The host's handle is ours once taken out of the HPCON;
+        // with an HPCON of a layout not known, the host is left out (the shell still goes in).
+        match &inner.handles {
+            Some(handles) => job::assign(handles.host.as_raw_handle(), "console host"),
+            None => crate::applog::warn(
+                "ConPTY: the console host is not in the job: its handle stays in the HPCON",
+            ),
+        }
+        job::assign(process.raw_handle(), "shell");
         inner.process = Some(process.clone());
         Ok(process)
     }
@@ -680,6 +689,176 @@ impl Child for Process {
     }
 }
 
+/// The Job Object that ends this process's consoles with it when it crashes or is killed: each
+/// console's host (OpenConsole.exe) and its shell are put in it, and so are the programs the shell
+/// starts (a program may still leave it by asking to). When the last handle to it closes (this process
+/// ends), Windows ends every process in it. Without it a host outlives a killed app whenever another
+/// program holds a copy of one of its console's handles (as one started while ConPTY starts a host can
+/// take: conpty_host.rs `output_apart`), its shell and the shell's programs running on with no window;
+/// and a host ended alone would leave its shell's programs running.
+///
+/// A quit is not a crash: the app's exit (`release`) takes the ending away first, so the consoles
+/// close as closing a pane closes them, and a program started from a pane with a window of its own
+/// (a GUI program) runs on. The handle is not inheritable. A restart that keeps the shells hands a copy
+/// to the holder and from it to the next run (holder.rs), which keeps it (`keep`) while it runs.
+pub mod job {
+    use super::*;
+
+    extern "system" {
+        fn CreateJobObjectW(attrs: *const c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: u32, info: *const c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+    }
+
+    const EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    /// A program may leave the job by asking to (CREATE_BREAKAWAY_FROM_JOB), which without it fails.
+    const LIMIT_BREAKAWAY_OK: u32 = 0x0000_0800;
+    const LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    /// JOBOBJECT_BASIC_LIMIT_INFORMATION.
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct BasicLimits {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        flags: u32,
+        min_working_set: usize,
+        max_working_set: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    /// JOBOBJECT_EXTENDED_LIMIT_INFORMATION (its IO_COUNTERS as six u64s).
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct ExtendedLimits {
+        basic: BasicLimits,
+        io: [u64; 6],
+        process_memory: usize,
+        job_memory: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+
+    /// This process's job, once made (`own`); None inside if Windows would not make it.
+    static JOB: OnceLock<Option<OwnedHandle>> = OnceLock::new();
+
+    /// The jobs earlier runs handed on (`keep`).
+    static KEPT: Mutex<Vec<OwnedHandle>> = Mutex::new(Vec::new());
+
+    /// This process's job, made at its first use; None if Windows would not make it.
+    fn own() -> Option<Handle> {
+        JOB.get_or_init(|| {
+            // SAFETY: null attributes (not inheritable) and no name; the handle is owned at once.
+            let job = owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) });
+            let Some(job) = job else {
+                crate::applog::warn(&format!(
+                    "ConPTY: no job object ({}); a console may outlive the app",
+                    IoError::last_os_error()
+                ));
+                return None;
+            };
+            if let Err(e) = set_ending(job.as_raw_handle() as Handle, true) {
+                crate::applog::warn(&format!(
+                    "ConPTY: the job object's limits were refused ({e}); a console may outlive the app"
+                ));
+                return None;
+            }
+            Some(job)
+        })
+        .as_ref()
+        .map(|j| j.as_raw_handle() as Handle)
+    }
+
+    /// Sets whether `job`'s processes end when its last handle closes.
+    fn set_ending(job: Handle, end: bool) -> IoResult<()> {
+        let mut limits = ExtendedLimits::default();
+        limits.basic.flags = LIMIT_BREAKAWAY_OK | if end { LIMIT_KILL_ON_JOB_CLOSE } else { 0 };
+        // SAFETY: `job` is an open job handle (the caller's); `limits` is the struct the class
+        // names, alive for the call.
+        let ok = unsafe {
+            SetInformationJobObject(
+                job,
+                EXTENDED_LIMIT_INFORMATION,
+                &limits as *const ExtendedLimits as *const c_void,
+                std::mem::size_of::<ExtendedLimits>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(IoError::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Puts `process` (a console's host or its shell; `what` names it for the log) in this process's
+    /// job, so it ends when this process does.
+    pub fn assign(process: RawHandle, what: &str) {
+        let Some(job) = own() else { return };
+        // SAFETY: `job` is open for the process's life; `process` is an open process handle (the
+        // caller's), which the call only reads.
+        if unsafe { AssignProcessToJobObject(job, process as Handle) } != 0 {
+            return;
+        }
+        let mut error = IoError::last_os_error();
+        // A handle given with fewer rights than the job needs (a handoff's, from conhost): the
+        // process opened again by its id, with them.
+        const PROCESS_SET_QUOTA: u32 = 0x0100;
+        // SAFETY: plain FFI on the open handle and on a process id; the handle opened is owned.
+        let again = unsafe {
+            owned(crate::platform::win::OpenProcess(
+                PROCESS_SET_QUOTA | crate::platform::win::PROCESS_TERMINATE,
+                0,
+                GetProcessId(process as Handle),
+            ))
+        };
+        if let Some(again) = again {
+            // SAFETY: as above, on the handle just opened.
+            if unsafe { AssignProcessToJobObject(job, again.as_raw_handle() as Handle) } != 0 {
+                return;
+            }
+            error = IoError::last_os_error();
+        }
+        crate::applog::warn(&format!(
+            "ConPTY: the {what} could not be put in the job ({error}); it may outlive the app"
+        ));
+    }
+
+    /// Every job this process has (its own, if made, and those handed to it), raw, for a hand-over
+    /// (holder.rs).
+    pub fn all() -> Vec<RawHandle> {
+        let kept = KEPT.lock().unwrap_or_else(crate::applog::recovered);
+        JOB.get()
+            .and_then(Option::as_ref)
+            .into_iter()
+            .chain(kept.iter())
+            .map(|j| j.as_raw_handle())
+            .collect()
+    }
+
+    /// A job handed on by an earlier run (holder.rs), kept open while this process runs, so the
+    /// consoles in it end with this process if it crashes (an earlier run's quit had released it).
+    pub fn keep(job: OwnedHandle) {
+        if let Err(e) = set_ending(job.as_raw_handle() as Handle, true) {
+            crate::applog::warn(&format!("ConPTY: a job handed on could not be set ({e})"));
+        }
+        KEPT.lock()
+            .unwrap_or_else(crate::applog::recovered)
+            .push(job);
+    }
+
+    /// At a quit: the consoles are not ended with this process but close as a closed pane's do, and a
+    /// program started from a pane with a window of its own runs on. Every job this process has.
+    pub fn release() {
+        for job in all() {
+            if let Err(e) = set_ending(job as Handle, false) {
+                crate::applog::warn(&format!("ConPTY: a job could not be released ({e})"));
+            }
+        }
+    }
+}
+
 /// portable-pty's Windows command line, environment block and folder for `CommandBuilder` (its
 /// cmdbuilder.rs, which keeps them to itself), on its public getters.
 mod command {
@@ -995,6 +1174,286 @@ mod tests {
             (101, 33),
             "mode con said:\n{text}"
         );
+    }
+
+    /// Set in the process `orphan_owner` runs, to what it does: "alone" (waits to be killed), "kept"
+    /// (as alone, with a helper keeping a copy of every console handle, as a program that inherited
+    /// them at the console's start would) or "quit" (at a line on its input, quits as the app does).
+    const ORPHAN_OWNER: &str = "TP_CONPTY_ORPHAN_OWNER";
+    /// Where the "quit" owner's shell writes the process id of the program it started with a window of
+    /// its own.
+    const DETACHED_FILE: &str = "TP_CONPTY_DETACHED_FILE";
+
+    /// A console's owner, run in a process of its own by the tests below (skipped otherwise): opens a
+    /// console whose shell runs a program that runs on without reading its input, says the host's, the
+    /// shell's and any helper's process ids, and waits to be killed, or to quit.
+    #[test]
+    #[ignore = "run in a process of its own by the console owner tests"]
+    fn orphan_owner() {
+        use std::os::windows::process::CommandExt;
+        let Some(mode) = std::env::var_os(ORPHAN_OWNER) else {
+            return;
+        };
+        let console = Console::open(PtySize {
+            rows: 25,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+        let cmd = if mode == "quit" {
+            // Also a program with a (hidden) window of its own, as a GUI program started from a pane.
+            let mut cmd = CommandBuilder::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "$p = Start-Process ping.exe -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru; \
+                     Set-Content -LiteralPath $env:{DETACHED_FILE} -Value $p.Id; ping.exe -n 600 127.0.0.1"
+                ),
+            ]);
+            cmd
+        } else {
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.args(["/c", "ping -n 600 127.0.0.1"]);
+            cmd
+        };
+        let shell = console.spawn(&cmd).unwrap();
+        let host = console.host_pid().expect("the host's process id");
+        let mut helper_pid = 0;
+        let _helper = (mode == "kept").then(|| {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let helper = std::process::Command::new("ping.exe")
+                .args(["-n", "600", "127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap();
+            helper_pid = helper.id();
+            let parts = console.raw_parts().unwrap();
+            let handles = [
+                Some(parts.signal),
+                parts.reference,
+                Some(parts.output),
+                parts.input,
+            ];
+            for handle in handles.into_iter().flatten() {
+                let mut copy: Handle = 0;
+                // SAFETY: each handle is open while `console` lives; the helper's handle is its
+                // Child's; the copy is left in the helper, which is the point.
+                let ok = unsafe {
+                    crate::platform::win::DuplicateHandle(
+                        crate::platform::win::GetCurrentProcess(),
+                        handle as Handle,
+                        AsRawHandle::as_raw_handle(&helper) as Handle,
+                        &mut copy,
+                        0,
+                        0,
+                        crate::platform::win::DUPLICATE_SAME_ACCESS,
+                    )
+                };
+                assert!(ok != 0, "{}", IoError::last_os_error());
+            }
+            helper
+        });
+        println!(
+            "PIDS {host} {} {helper_pid}",
+            portable_pty::Child::process_id(&shell).unwrap()
+        );
+        std::io::Write::flush(&mut std::io::stdout()).unwrap();
+        if mode == "quit" {
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            // As the app's exit does (lib.rs, RunEvent::Exit), then the process ends.
+            job::release();
+            std::process::exit(0);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+
+    /// The process `pid`, opened to wait on and end; None if it is gone.
+    fn open_process(pid: u32) -> Option<crate::platform::win::Owned> {
+        use crate::platform::win::{OpenProcess, Owned, PROCESS_TERMINATE, SYNCHRONIZE};
+        // SAFETY: plain FFI on a process id; the handle is owned (and closed) by `Owned`.
+        let h = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+        (h != 0).then(|| unsafe { Owned::from_raw(h) })
+    }
+
+    /// Every process descended from `root` now: its id and its image's name.
+    fn descendants(root: u32) -> Vec<(u32, String)> {
+        let all = crate::conpty_host::processes();
+        let mut found: Vec<(u32, String)> = Vec::new();
+        let mut parents = vec![root];
+        while let Some(p) = parents.pop() {
+            for (pid, parent, name) in &all {
+                if *parent == p && *pid != root && !found.iter().any(|f| f.0 == *pid) {
+                    found.push((*pid, name.clone()));
+                    parents.push(*pid);
+                }
+            }
+        }
+        found
+    }
+
+    /// What was left of a console once its owner went.
+    struct Left {
+        /// The host, the shell and the shell's program still running 10 seconds later (ended then).
+        running: Vec<String>,
+        /// "quit": whether the program with a window of its own was still running (ended then).
+        detached: Option<bool>,
+    }
+
+    /// Runs `orphan_owner` in a process of its own (`mode`), kills it (or has it quit), and says what of
+    /// its console was left, ending all of it.
+    fn after_the_owner(mode: &str) -> Left {
+        use std::io::{BufRead, Write as _};
+        let detached_file =
+            std::env::temp_dir().join(format!("tp-orphan-{}-{mode}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&detached_file);
+        let mut owner = crate::conpty_host::spawn_apart(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "conpty::tests::orphan_owner",
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(ORPHAN_OWNER, mode)
+                .env(DETACHED_FILE, &detached_file)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null()),
+        )
+        .unwrap();
+        let stdout = owner.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if let Some(pids) = line.strip_prefix("PIDS ") {
+                    let _ = tx.send(pids.to_string());
+                    return;
+                }
+            }
+        });
+        let Ok(line) = rx.recv_timeout(std::time::Duration::from_secs(30)) else {
+            let _ = owner.kill();
+            panic!("the owner did not say its processes");
+        };
+        let pids: Vec<u32> = line.split(' ').map(|p| p.parse().unwrap()).collect();
+        let [host, shell, helper] = pids[..] else {
+            panic!("{pids:?}")
+        };
+        // The shell's program (and, to quit, the one with a window of its own), once started.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (program, detached) = loop {
+            let detached = if mode == "quit" {
+                std::fs::read_to_string(&detached_file)
+                    .ok()
+                    .and_then(|t| t.trim().parse::<u32>().ok())
+            } else {
+                Some(0)
+            };
+            let program = descendants(shell)
+                .into_iter()
+                .find(|(pid, name)| name.eq_ignore_ascii_case("PING.EXE") && Some(*pid) != detached)
+                .map(|(pid, _)| pid);
+            if let (Some(program), Some(detached)) = (program, detached) {
+                break (program, detached);
+            }
+            if std::time::Instant::now() > deadline {
+                let _ = owner.kill();
+                panic!("the shell's programs did not start");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let watched: Vec<_> = [
+            ("host", host),
+            ("shell", shell),
+            ("shell's program", program),
+        ]
+        .into_iter()
+        .map(|(what, pid)| (what, pid, open_process(pid)))
+        .collect();
+        let detached = (detached != 0).then(|| open_process(detached)).flatten();
+        let helper = (helper != 0).then(|| open_process(helper)).flatten();
+        if mode == "quit" {
+            let mut stdin = owner.stdin.take().unwrap();
+            let _ = writeln!(stdin, "quit");
+        } else {
+            let _ = owner.kill();
+        }
+        let _ = owner.wait();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut running = Vec::new();
+        for (what, pid, process) in &watched {
+            let Some(process) = process else { continue };
+            let ms = deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis() as u32;
+            // SAFETY: the handle is open (owned by `process`).
+            if unsafe { WaitForSingleObject(process.raw(), ms) } != 0 {
+                running.push(format!("{what} {pid}"));
+                // SAFETY: as above; PROCESS_TERMINATE was asked for.
+                unsafe { TerminateProcess(process.raw(), 1) };
+            }
+        }
+        let detached = detached.map(|d| {
+            // SAFETY: open, with SYNCHRONIZE and PROCESS_TERMINATE.
+            let alive = unsafe { WaitForSingleObject(d.raw(), 0) } != 0;
+            unsafe { TerminateProcess(d.raw(), 1) };
+            alive
+        });
+        if let Some(helper) = helper {
+            // SAFETY: open, with PROCESS_TERMINATE.
+            unsafe { TerminateProcess(helper.raw(), 1) };
+        }
+        let _ = std::fs::remove_file(&detached_file);
+        Left { running, detached }
+    }
+
+    /// A console's host, its shell and the shell's programs end with the process that owns the console,
+    /// killed (a crash, a test stopped), even when another program holds a copy of a console handle (as
+    /// one started while ConPTY started the host can): none is left running with no owner.
+    #[test]
+    fn a_killed_owner_leaves_no_host_or_shell() {
+        let alone = after_the_owner("alone").running;
+        let kept = after_the_owner("kept").running;
+        assert!(
+            alone.is_empty() && kept.is_empty(),
+            "still running after the owner was killed: alone {alone:?}, a handle kept {kept:?}"
+        );
+    }
+
+    /// A quit (`job::release`, as the app's exit) ends the console as closing a pane does, and leaves
+    /// a program started from it with a window of its own running.
+    #[test]
+    fn a_quit_leaves_a_program_with_a_window_of_its_own() {
+        let left = after_the_owner("quit");
+        assert!(
+            left.running.is_empty(),
+            "still running after the owner quit: {:?}",
+            left.running
+        );
+        assert_eq!(
+            left.detached,
+            Some(true),
+            "the program with a window of its own ended with the owner"
+        );
+    }
+
+    /// JOBOBJECT_EXTENDED_LIMIT_INFORMATION's size on 64-bit Windows: a struct of another size would
+    /// have its limits refused.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_job_limits_are_windows_layout() {
+        assert_eq!(std::mem::size_of::<job::ExtendedLimits>(), 144);
+        assert_eq!(std::mem::size_of::<job::BasicLimits>(), 64);
     }
 
     #[test]

@@ -35,6 +35,10 @@ pub struct HandOver {
     /// How to start the app again (the holder's, when no app comes to take what it holds).
     #[serde(default)]
     pub relaunch: Option<Relaunch>,
+    /// Windows: the job objects the sessions' consoles are in (conpty.rs `job`), in the numbers of the
+    /// process that has them, so the next run keeps them and its consoles end with it if it crashes.
+    #[serde(default)]
+    pub jobs: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -569,6 +573,7 @@ mod tests {
                 ..MovedSession::default()
             }],
             relaunch: None,
+            jobs: Vec::new(),
         };
         let back: HandOver = serde_json::from_str(&serde_json::to_string(&hand).unwrap()).unwrap();
         assert_eq!(back.sessions[0].handles, hand.sessions[0].handles);
@@ -649,6 +654,7 @@ mod tests {
             }],
             sessions: vec![moved],
             relaunch: None,
+            jobs: Vec::new(),
         };
         #[cfg(windows)]
         let made = rebuild(hand, &new, &offers, crate::holder::make_session);
@@ -704,6 +710,7 @@ mod tests {
                 ..MovedSession::default()
             }],
             relaunch: None,
+            jobs: Vec::new(),
         };
         assert_eq!(rebuild(hand, &sessions, &offers, |_| None), 0);
         let claimed =
