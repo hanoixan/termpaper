@@ -61,10 +61,22 @@ pub fn proxy_registration(dll: &Path) -> Vec<Value> {
     let interface = format!(r"Software\Classes\Interface\{ITERMINAL_HANDOFF3}");
     vec![
         value(&interface, None, "ITerminalHandoff3"),
-        value(format!(r"{interface}\ProxyStubClsid32"), None, HANDOFF_PROXY),
+        value(
+            format!(r"{interface}\ProxyStubClsid32"),
+            None,
+            HANDOFF_PROXY,
+        ),
         value(&class, None, "Termpaper Terminal Handoff Proxy"),
-        value(format!(r"{class}\InprocServer32"), None, dll.display().to_string()),
-        value(format!(r"{class}\InprocServer32"), Some("ThreadingModel"), "Both"),
+        value(
+            format!(r"{class}\InprocServer32"),
+            None,
+            dll.display().to_string(),
+        ),
+        value(
+            format!(r"{class}\InprocServer32"),
+            Some("ThreadingModel"),
+            "Both",
+        ),
     ]
 }
 

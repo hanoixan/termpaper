@@ -13,7 +13,9 @@
 
 use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
 use std::sync::OnceLock;
-use windows::core::{implement, interface, IUnknown, IUnknown_Vtbl, Interface, Ref, BOOL, GUID, HRESULT};
+use windows::core::{
+    implement, interface, IUnknown, IUnknown_Vtbl, Interface, Ref, BOOL, GUID, HRESULT,
+};
 use windows::Win32::Foundation::{
     DuplicateHandle, CLASS_E_NOAGGREGATION, DUPLICATE_SAME_ACCESS, E_INVALIDARG, E_UNEXPECTED,
     HANDLE, S_OK,
@@ -272,7 +274,9 @@ impl IClassFactory_Impl for Factory_Impl {
         // SAFETY: COM's own arguments, passed on as given.
         let made = unsafe { handoff.query(iid, object).ok() };
         // SAFETY: COM's own pointer to the interface asked for.
-        let asked = unsafe { iid.as_ref() }.map(|g| format!("{g:?}")).unwrap_or_default();
+        let asked = unsafe { iid.as_ref() }
+            .map(|g| format!("{g:?}"))
+            .unwrap_or_default();
         crate::applog::info(&format!(
             "default terminal: the handoff class was asked for {asked}: {}",
             match &made {
@@ -303,7 +307,12 @@ pub fn start(open: impl Fn(Handed) + Send + Sync + 'static) {
                     .ok()
                     .and_then(|()| {
                         let factory: IUnknown = Factory.into();
-                        CoRegisterClassObject(&CLASS, &factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE)
+                        CoRegisterClassObject(
+                            &CLASS,
+                            &factory,
+                            CLSCTX_LOCAL_SERVER,
+                            REGCLS_MULTIPLEUSE,
+                        )
                     })
             };
             match registered {
@@ -332,14 +341,20 @@ mod tests {
     fn the_handoff_proxy_dll_serves_its_class() {
         use windows::core::HSTRING;
         use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        let dll = concat!(env!("CARGO_MANIFEST_DIR"), "/handoff/build/termpaper-handoff.dll");
+        let dll = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/handoff/build/termpaper-handoff.dll"
+        );
         let class = GUID::from_u128(0xC129A863_5AD0_461D_BF87_B7AF5B4D5736);
         assert_eq!(format!("{{{class:?}}}"), crate::win_handoff::HANDOFF_PROXY);
         unsafe {
             let module = LoadLibraryW(&HSTRING::from(dll)).unwrap();
             let get = GetProcAddress(module, windows::core::s!("DllGetClassObject")).unwrap();
-            let get: unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut core::ffi::c_void) -> HRESULT =
-                std::mem::transmute(get);
+            let get: unsafe extern "system" fn(
+                *const GUID,
+                *const GUID,
+                *mut *mut core::ffi::c_void,
+            ) -> HRESULT = std::mem::transmute(get);
             let mut factory = std::ptr::null_mut();
             get(&class, &IUnknown::IID, &mut factory).ok().unwrap();
             assert!(!factory.is_null());

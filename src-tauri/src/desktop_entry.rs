@@ -188,8 +188,13 @@ fn icon_path(places: &Places, size: &str) -> PathBuf {
 /// Without it KDE kept showing the icon it had cached before. A failure is no reason to stop.
 fn touch_theme(places: &Places) {
     let theme = places.data_home.join("icons/hicolor");
-    if let Err(e) = std::fs::File::open(&theme).and_then(|d| d.set_modified(std::time::SystemTime::now())) {
-        crate::applog::warn(&format!("desktop entry: {} not touched: {e}", theme.display()));
+    if let Err(e) =
+        std::fs::File::open(&theme).and_then(|d| d.set_modified(std::time::SystemTime::now()))
+    {
+        crate::applog::warn(&format!(
+            "desktop entry: {} not touched: {e}",
+            theme.display()
+        ));
     }
 }
 
@@ -258,7 +263,8 @@ pub fn ensure(exe: &Path, places: &Places) -> std::io::Result<Outcome> {
         wrote |= put(&icon_path(places, size), png)?;
     }
     // Also when the folder is older than the icons in it: written by a run from before it was touched.
-    let theme_time = std::fs::metadata(places.data_home.join("icons/hicolor")).and_then(|m| m.modified());
+    let theme_time =
+        std::fs::metadata(places.data_home.join("icons/hicolor")).and_then(|m| m.modified());
     let stale = ICONS.iter().any(|(size, _)| {
         let icon = std::fs::metadata(icon_path(places, size)).and_then(|m| m.modified());
         matches!((&theme_time, icon), (Ok(theme), Ok(icon)) if icon > *theme)
@@ -310,15 +316,33 @@ mod tests {
         let theme = at.data_home.join("icons/hicolor");
         std::fs::create_dir_all(theme.join("128x128/apps")).unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
-        std::fs::File::open(&theme).unwrap().set_modified(old).unwrap();
+        std::fs::File::open(&theme)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         let when = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
         assert!(when(&theme) <= old + std::time::Duration::from_secs(1));
-        assert_eq!(ensure(Path::new("/opt/termpaper"), &at).unwrap(), Outcome::Written);
-        assert!(when(&theme) > old + std::time::Duration::from_secs(3600), "hicolor/ was not touched");
+        assert_eq!(
+            ensure(Path::new("/opt/termpaper"), &at).unwrap(),
+            Outcome::Written
+        );
+        assert!(
+            when(&theme) > old + std::time::Duration::from_secs(3600),
+            "hicolor/ was not touched"
+        );
         // Icons in place from an earlier run, the folder older than they are: touched, nothing written.
-        std::fs::File::open(&theme).unwrap().set_modified(old).unwrap();
-        assert_eq!(ensure(Path::new("/opt/termpaper"), &at).unwrap(), Outcome::Current);
-        assert!(when(&theme) > old + std::time::Duration::from_secs(3600), "a stale hicolor/ was not touched");
+        std::fs::File::open(&theme)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(
+            ensure(Path::new("/opt/termpaper"), &at).unwrap(),
+            Outcome::Current
+        );
+        assert!(
+            when(&theme) > old + std::time::Duration::from_secs(3600),
+            "a stale hicolor/ was not touched"
+        );
     }
 
     #[test]
@@ -568,11 +592,15 @@ mod package_tests {
     #[test]
     fn the_packages_entries_declare_the_launchers_options() {
         for file in ["linux/termpaper.desktop", "linux/flatpak/app.desktop"] {
-            let text =
-                std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file))
-                    .unwrap();
+            let text = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file),
+            )
+            .unwrap();
             for line in super::TERMINAL_KEYS.lines() {
-                assert!(text.lines().any(|l| l == line), "{line} missing from {file}");
+                assert!(
+                    text.lines().any(|l| l == line),
+                    "{line} missing from {file}"
+                );
             }
         }
     }

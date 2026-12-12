@@ -299,55 +299,57 @@ async fn create_session(
             return Ok((handed.session, handed.reader));
         }
         match request {
-        Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
-        None => {
-            // A shell named (a reference from list_shells, or a path): its shells file's launch. None: the
-            // app's own default, as it always was.
-            let launch = shell.as_deref().map(|r| shell::launch_for(&app_handle, r));
-            let shell_path = launch
-                .as_ref()
-                .map(|l| l.command.clone())
-                .unwrap_or_else(shell::detect_shell);
-            let shell_args = launch.as_ref().map(|l| l.args.clone()).unwrap_or_default();
-            // The pane's folder first (restored, or its split's); else the shell's own.
-            let cwd = cwd.or_else(|| launch.as_ref().and_then(|l| l.cwd.clone()));
-            // The shell's variables, then the pane's, which are Termpaper's and win.
-            let env: Vec<(String, String)> = launch
-                .map(|l| l.env)
-                .unwrap_or_default()
-                .into_iter()
-                .chain(env)
-                .collect();
-            // zsh's folder report comes from Termpaper's startup files (none on Windows).
-            let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
-            let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
-            let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
-            // Its last-command reports' token (pty.rs `HISTORY_TOKEN`), random for each pane: only for
-            // a shell whose hook takes it out of the environment.
-            let token = pty::takes_history_token(&shell_path, zdotdir.is_some())
-                .then(|| uuid::Uuid::new_v4().simple().to_string());
-            let mut env = env;
-            if let Some(token) = &token {
-                env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
+            Some(request) => {
+                spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string())
             }
-            pty::spawn_shell_with(
-                &shell_path,
-                &shell_args,
-                24,
-                80,
-                cwd.as_deref(),
-                &env,
-                zdotdir,
-            )
-            .map(|(mut session, reader)| {
-                session.history_token = token;
-                (session, reader)
-            })
-            .map_err(|e| {
-                applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
-                e.to_string()
-            })
-        }
+            None => {
+                // A shell named (a reference from list_shells, or a path): its shells file's launch. None: the
+                // app's own default, as it always was.
+                let launch = shell.as_deref().map(|r| shell::launch_for(&app_handle, r));
+                let shell_path = launch
+                    .as_ref()
+                    .map(|l| l.command.clone())
+                    .unwrap_or_else(shell::detect_shell);
+                let shell_args = launch.as_ref().map(|l| l.args.clone()).unwrap_or_default();
+                // The pane's folder first (restored, or its split's); else the shell's own.
+                let cwd = cwd.or_else(|| launch.as_ref().and_then(|l| l.cwd.clone()));
+                // The shell's variables, then the pane's, which are Termpaper's and win.
+                let env: Vec<(String, String)> = launch
+                    .map(|l| l.env)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(env)
+                    .collect();
+                // zsh's folder report comes from Termpaper's startup files (none on Windows).
+                let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
+                let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
+                let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
+                // Its last-command reports' token (pty.rs `HISTORY_TOKEN`), random for each pane: only for
+                // a shell whose hook takes it out of the environment.
+                let token = pty::takes_history_token(&shell_path, zdotdir.is_some())
+                    .then(|| uuid::Uuid::new_v4().simple().to_string());
+                let mut env = env;
+                if let Some(token) = &token {
+                    env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
+                }
+                pty::spawn_shell_with(
+                    &shell_path,
+                    &shell_args,
+                    24,
+                    80,
+                    cwd.as_deref(),
+                    &env,
+                    zdotdir,
+                )
+                .map(|(mut session, reader)| {
+                    session.history_token = token;
+                    (session, reader)
+                })
+                .map_err(|e| {
+                    applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
+                    e.to_string()
+                })
+            }
         }
     })
     .await
@@ -1226,7 +1228,9 @@ mod launch_opens {
             let posted = app.run_on_main_thread(move || {
                 DECIDED.store(true, Ordering::SeqCst);
                 if started_for_them() {
-                    crate::applog::info("open: started for an opened script or link: no main window");
+                    crate::applog::info(
+                        "open: started for an opened script or link: no main window",
+                    );
                 } else if let Err(e) = super::open_main_window(&handle) {
                     crate::applog::error(&format!("the main window did not open: {e}"));
                 }
@@ -1571,13 +1575,11 @@ pub fn run() {
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
         // So is a terminal's (`termpaper --nope`, Linux and macOS): a launcher's is not.
         Err(e)
-            if std::env::args_os()
-                .any(|a| {
-                    ["-w", "-W", "-e", "--", "--silent", "--default-terminal"]
-                        .iter()
-                        .any(|m| a == *m)
-                })
-                || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
+            if std::env::args_os().any(|a| {
+                ["-w", "-W", "-e", "--", "--silent", "--default-terminal"]
+                    .iter()
+                    .any(|m| a == *m)
+            }) || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
         {
             // --help and --version are output, not errors: stdout, where a pipe takes them.
             if cfg!(unix) && !e.use_stderr() {

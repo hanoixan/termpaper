@@ -68,7 +68,11 @@ mod ls {
     extern "C" {
         fn LSSetDefaultHandlerForURLScheme(scheme: CFStringRef, bundle: CFStringRef) -> i32;
         fn LSCopyDefaultHandlerForURLScheme(scheme: CFStringRef) -> CFStringRef;
-        fn LSSetDefaultRoleHandlerForContentType(uti: CFStringRef, role: u32, bundle: CFStringRef) -> i32;
+        fn LSSetDefaultRoleHandlerForContentType(
+            uti: CFStringRef,
+            role: u32,
+            bundle: CFStringRef,
+        ) -> i32;
         fn LSCopyDefaultRoleHandlerForContentType(uti: CFStringRef, role: u32) -> CFStringRef;
     }
 
@@ -88,7 +92,11 @@ mod ls {
     pub fn own() -> Option<String> {
         let bundle = NSBundle::mainBundle();
         let id = bundle.bundleIdentifier()?.to_string();
-        bundle.bundlePath().to_string().ends_with(".app").then_some(id)
+        bundle
+            .bundlePath()
+            .to_string()
+            .ends_with(".app")
+            .then_some(id)
     }
 
     pub fn scheme_handler(scheme: &str) -> Option<String> {
@@ -165,7 +173,10 @@ pub fn turn_on() -> Result<(), String> {
     }
     if let Some(file) = before_file(&own) {
         // Kept only if they are not this app's already (a second "on" keeps the first's).
-        let theirs = before.handlers.iter().any(|(_, _, b)| !b.eq_ignore_ascii_case(&own));
+        let theirs = before
+            .handlers
+            .iter()
+            .any(|(_, _, b)| !b.eq_ignore_ascii_case(&own));
         if theirs || !file.exists() {
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -220,13 +231,14 @@ mod tests {
 
     #[test]
     fn the_handlers_are_the_ones_info_plist_declares() {
-        let plist = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/macos/Info.plist"
-        ))
-        .unwrap();
+        let plist =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/macos/Info.plist"))
+                .unwrap();
         for name in SCRIPT_TYPES.iter().chain(SCHEMES.iter()) {
-            assert!(plist.contains(&format!("<string>{name}</string>")), "{name}");
+            assert!(
+                plist.contains(&format!("<string>{name}</string>")),
+                "{name}"
+            );
         }
     }
 
@@ -235,12 +247,23 @@ mod tests {
         let own = "com.termpaper.app";
         let before = Before {
             handlers: vec![
-                ("scheme".into(), "ssh".into(), "com.googlecode.iterm2".into()),
-                ("type".into(), "public.shell-script".into(), "COM.TERMPAPER.APP".into()),
+                (
+                    "scheme".into(),
+                    "ssh".into(),
+                    "com.googlecode.iterm2".into(),
+                ),
+                (
+                    "type".into(),
+                    "public.shell-script".into(),
+                    "COM.TERMPAPER.APP".into(),
+                ),
             ],
         };
         assert_eq!(before.back("scheme", "ssh", own), "com.googlecode.iterm2");
-        assert_eq!(before.back("type", "public.shell-script", own), TERMINAL_APP);
+        assert_eq!(
+            before.back("type", "public.shell-script", own),
+            TERMINAL_APP
+        );
         assert_eq!(before.back("scheme", "x-man-page", own), TERMINAL_APP);
         let json = serde_json::to_string(&before).unwrap();
         assert_eq!(serde_json::from_str::<Before>(&json).unwrap(), before);

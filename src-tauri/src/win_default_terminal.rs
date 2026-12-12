@@ -13,8 +13,8 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
-    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE,
-    REG_SZ, RRF_RT_REG_SZ,
+    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_SZ,
 };
 
 /// Where the user's packages are listed, each by its full name, with its folder (`PackageRootFolder`).
@@ -27,7 +27,10 @@ fn check(e: WIN32_ERROR, what: &str) -> Result<(), String> {
     if e == ERROR_SUCCESS {
         Ok(())
     } else {
-        Err(format!("{what}: {}", windows::core::Error::from(e.to_hresult()).message()))
+        Err(format!(
+            "{what}: {}",
+            windows::core::Error::from(e.to_hresult()).message()
+        ))
     }
 }
 
@@ -39,7 +42,15 @@ fn read(key: &str, name: Option<&str>) -> Option<String> {
     let mut bytes = 0u32;
     // SAFETY: a size query (no buffer); the strings outlive the call.
     let e = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, &key, name_ptr, RRF_RT_REG_SZ, None, None, Some(&mut bytes))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            name_ptr,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut bytes),
+        )
     };
     if e != ERROR_SUCCESS || bytes == 0 {
         return None;
@@ -116,8 +127,15 @@ fn remove(key: &str) -> Result<(), String> {
 fn subkeys(key: &str) -> Vec<String> {
     let mut open = HKEY::default();
     // SAFETY: `open` is a local the call writes; closed below.
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(key), None, KEY_READ, &mut open) }
-        != ERROR_SUCCESS
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            None,
+            KEY_READ,
+            &mut open,
+        )
+    } != ERROR_SUCCESS
     {
         return Vec::new();
     }
@@ -165,7 +183,10 @@ pub fn windows_terminal() -> Option<PathBuf> {
     let names = subkeys(PACKAGES_KEY);
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let name = win_handoff::newest_windows_terminal(&refs, arch())?;
-    let root = PathBuf::from(read(&format!(r"{PACKAGES_KEY}\{name}"), Some("PackageRootFolder"))?);
+    let root = PathBuf::from(read(
+        &format!(r"{PACKAGES_KEY}\{name}"),
+        Some("PackageRootFolder"),
+    )?);
     root.join("OpenConsole.exe").is_file().then_some(root)
 }
 
@@ -207,7 +228,9 @@ pub fn serves_here(exe: &Path) -> bool {
 /// Termpaper's already), the handoff class and its proxy registered, the delegation written.
 pub fn turn_on(exe: &Path) -> Result<(), String> {
     let terminal = windows_terminal().ok_or(NEEDS_WINDOWS_TERMINAL)?;
-    if let Some((console, terminal)) = delegation_now().filter(|(_, t)| !win_handoff::is_termpaper(t)) {
+    if let Some((console, terminal)) =
+        delegation_now().filter(|(_, t)| !win_handoff::is_termpaper(t))
+    {
         write(&[
             Value {
                 key: win_handoff::SAVED_KEY.into(),
@@ -237,9 +260,8 @@ pub fn turn_off() -> Result<(), String> {
     if is_on() {
         let saved = read(win_handoff::SAVED_KEY, Some("DelegationConsole"))
             .zip(read(win_handoff::SAVED_KEY, Some("DelegationTerminal")));
-        let back = win_handoff::delegation_restored(
-            saved.as_ref().map(|(c, t)| (c.as_str(), t.as_str())),
-        );
+        let back =
+            win_handoff::delegation_restored(saved.as_ref().map(|(c, t)| (c.as_str(), t.as_str())));
         write(&back)?;
         crate::applog::info("default terminal: off, the earlier default put back");
     }
@@ -260,7 +282,9 @@ pub fn refresh(exe: &Path) -> bool {
     }
     let here = windows_terminal().is_some();
     if !here {
-        crate::applog::warn(&format!("default terminal: on, but {NEEDS_WINDOWS_TERMINAL}"));
+        crate::applog::warn(&format!(
+            "default terminal: on, but {NEEDS_WINDOWS_TERMINAL}"
+        ));
     }
     here
 }

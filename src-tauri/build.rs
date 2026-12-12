@@ -324,13 +324,26 @@ fn handoff_proxy() {
         .compile_intermediates();
     let out = Path::new("handoff/build");
     std::fs::create_dir_all(out).expect("handoff/build");
-    let machine = if target.starts_with("aarch64") { "ARM64" } else { "X64" };
+    let machine = if target.starts_with("aarch64") {
+        "ARM64"
+    } else {
+        "X64"
+    };
     let mut link = cc::windows_registry::find(&target, "link.exe").expect("MSVC's link.exe");
     link.args(["/NOLOGO", "/DLL", &format!("/MACHINE:{machine}")])
-        .arg(format!("/OUT:{}", out.join("termpaper-handoff.dll").display()))
+        .arg(format!(
+            "/OUT:{}",
+            out.join("termpaper-handoff.dll").display()
+        ))
         .arg("/DEF:handoff/termpaper-handoff.def")
         .args(&objects)
-        .args(["rpcrt4.lib", "ole32.lib", "oleaut32.lib", "kernel32.lib", "uuid.lib"]);
+        .args([
+            "rpcrt4.lib",
+            "ole32.lib",
+            "oleaut32.lib",
+            "kernel32.lib",
+            "uuid.lib",
+        ]);
     let status = link.status().expect("running link.exe");
     assert!(status.success(), "linking termpaper-handoff.dll failed");
 }

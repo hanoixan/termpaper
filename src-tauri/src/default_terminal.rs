@@ -123,7 +123,9 @@ pub fn set(on: bool, app: Option<&tauri::AppHandle>) -> Result<State, String> {
 pub fn at_start(app: &tauri::AppHandle) {
     #[cfg(windows)]
     if let Ok(exe) = exe() {
-        if crate::win_default_terminal::serves_here(&exe) && crate::win_default_terminal::refresh(&exe) {
+        if crate::win_default_terminal::serves_here(&exe)
+            && crate::win_default_terminal::refresh(&exe)
+        {
             serve(app);
         }
     }

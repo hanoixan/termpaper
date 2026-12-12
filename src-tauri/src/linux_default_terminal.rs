@@ -114,17 +114,17 @@ mod io {
     pub fn turn_on() -> Result<(), String> {
         let (path, text) = match read_now() {
             Some(found) => found,
-            None => (
-                all().pop().ok_or("no home folder")?,
-                String::new(),
-            ),
+            None => (all().pop().ok_or("no home folder")?, String::new()),
         };
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         std::fs::write(&path, put_first(&text, &id()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        crate::applog::info(&format!("default terminal: on, first in {}", path.display()));
+        crate::applog::info(&format!(
+            "default terminal: on, first in {}",
+            path.display()
+        ));
         Ok(())
     }
 
@@ -161,7 +161,10 @@ mod tests {
     fn the_entry_is_the_packages_or_the_flatpaks() {
         assert_eq!(entry_id(None), "termpaper.desktop");
         assert_eq!(entry_id(Some("")), "termpaper.desktop");
-        assert_eq!(entry_id(Some("com.termpaper.app")), "com.termpaper.app.desktop");
+        assert_eq!(
+            entry_id(Some("com.termpaper.app")),
+            "com.termpaper.app.desktop"
+        );
     }
 
     #[test]
@@ -183,7 +186,10 @@ mod tests {
         let id = "termpaper.desktop";
         let text = "# mine\nkitty.desktop\n+termpaper.desktop:new-window\n-termpaper.desktop\nfoot.desktop\n";
         let on = put_first(text, id);
-        assert_eq!(on, "termpaper.desktop\n# mine\nkitty.desktop\nfoot.desktop\n");
+        assert_eq!(
+            on,
+            "termpaper.desktop\n# mine\nkitty.desktop\nfoot.desktop\n"
+        );
         assert!(first_is(&on, id));
         assert!(!first_is(text, id));
         assert!(first_is("# c\n\n+termpaper.desktop\n", id));
