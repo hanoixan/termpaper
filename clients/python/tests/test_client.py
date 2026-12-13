@@ -782,6 +782,11 @@ class RawChild:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
+                # The signals at their defaults, as a terminal's shell starts a program: a run under
+                # nohup or started with & ignores SIGHUP, SIGINT and SIGQUIT, and the client rightly
+                # leaves an ignored signal ignored, so the tests that send them would wait forever.
+                for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
+                    signal.signal(sig, signal.SIG_DFL)
                 os.execv(sys.executable, [sys.executable, "-c", script, src, handler])
             finally:
                 os._exit(127)

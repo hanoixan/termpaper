@@ -35,6 +35,15 @@ CLIP = b"\x1aE\xdf\xa3 not a real video"  # the stand-in video (make_media): a W
 # the last line has no line end.
 NOTES = "first line\n\tindented\x1b[31m caf\u00e9\rx\n\n" + "x" * 300 + "\nno line end"
 
+# The programs start with the signals at their defaults, as a terminal's shell starts them: a run under
+# nohup or started with & ignores SIGHUP, SIGINT and SIGQUIT, a child inherits what is ignored, and the
+# client rightly leaves an ignored signal ignored, so a ("signal", "SIGINT") step would go unheard.
+if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+    for _name, _default in (("SIGHUP", signal.SIG_DFL), ("SIGINT", signal.default_int_handler),
+                            ("SIGQUIT", signal.SIG_DFL)):
+        if signal.getsignal(getattr(signal, _name)) == signal.SIG_IGN:
+            signal.signal(getattr(signal, _name), _default)
+
 
 def python_command(program: str) -> list[str]:
     return [sys.executable, "-X", "utf8", str(EXAMPLES / f"{program}.py")]
