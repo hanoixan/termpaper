@@ -1,14 +1,15 @@
-# The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
+# The dev harness on another machine, from Windows over SSH: the Linux test machine (native Linux, KDE) or
+# the Mac test machine.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All] [-AllowFocus]
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Plan [-Check smoke|all] [-All]
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
+#   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All] [-AllowFocus]
+#   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action start -Plan [-Check smoke|all] [-All]
+#   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
 #
 #   push     HEAD's commit to a clone kept for the harness alone (~/termpaper-harness, made on the first
 #            push), checked out there by force (detached; untracked files such as target folders are kept).
 #            Everything the harness writes there stays in that clone: its builds (target-harness) and results.
-#            perfbox has no Node: the pages built here (dist-dev-harness, harness/dist; scripts\harness\build.ps1
+#            The Linux test machine needs no Node: the pages built here (dist-dev-harness, harness/dist; scripts\harness\build.ps1
 #            builds them) are copied with it.
 #   build    scripts/harness/build.sh there. It opens no window.
 #   start    (refused when the harness built there lacks the no-window fix: its --features)
@@ -33,19 +34,19 @@
 #            clone's reflog there (harness-results\<platform>\reflogs\), which gives the regression schedule
 #            the commit of a run whose log does not say it.
 #
-# Settings, as parameters or environment variables (as scripts\ci.ps1 -Mac takes them):
-#   -MacHost  TERMPAPER_MAC_HOST  the Mac, as ssh takes it (user@host)
-#   -MacKey   TERMPAPER_MAC_KEY   the SSH key to use for it
-#   -PerfboxHost                  perfbox, as ssh takes it (perfbox: its entry in ~/.ssh/config)
+# Settings, as parameters, else environment variables or test-machines.local (scripts\test-machines.ps1):
+#   -LinuxHost  TERMPAPER_LINUX_HOST  the Linux test machine, as ssh takes it (user@host, or a Host entry)
+#   -MacHost    TERMPAPER_MAC_HOST    the Mac test machine, as ssh takes it
+#   -MacKey     TERMPAPER_MAC_KEY     the SSH key to use for the Mac
 #   -Dir                          the clone there, in the home folder (termpaper-harness): another keeps a run
 #                                 from one branch clear of another's, as two agents' at once
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('perfbox', 'mac')][string]$Target,
+  [Parameter(Mandatory = $true)][ValidateSet('linux', 'mac')][string]$Target,
   [Parameter(Mandatory = $true)][ValidateSet('push', 'build', 'start', 'stop', 'collect')][string]$Action,
   [string]$Check = 'smoke',
-  [string]$MacHost = $env:TERMPAPER_MAC_HOST,
-  [string]$MacKey = $env:TERMPAPER_MAC_KEY,
-  [string]$PerfboxHost = 'perfbox',
+  [string]$LinuxHost = '',
+  [string]$MacHost = '',
+  [string]$MacKey = '',
   [string]$Dir = 'termpaper-harness',
   [switch]$AutoOnly,
   [string[]]$Manual = @(),
@@ -60,6 +61,10 @@ param(
   [double]$WarmupMinutes = 60
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'test-machines.ps1')
+if (-not $LinuxHost) { $LinuxHost = Get-TestMachine 'TERMPAPER_LINUX_HOST' }
+if (-not $MacHost) { $MacHost = Get-TestMachine 'TERMPAPER_MAC_HOST' }
+if (-not $MacKey) { $MacKey = Get-TestMachine 'TERMPAPER_MAC_KEY' }
 # It goes into a command line run on the other machine: a name, nothing else.
 if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { throw "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 # -Manual a,b arrives as two names, or as one with a comma from powershell -File; ids go into a command
@@ -77,11 +82,12 @@ $gitSsh = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path)))) 'us
 $sshExe = if (Test-Path $gitSsh) { $gitSsh } else { 'ssh' }
 $sshOptions = @('-o', 'BatchMode=yes')
 if ($Target -eq 'mac') {
-  if (-not $MacHost) { throw 'no Mac: give -MacHost user@host, or set TERMPAPER_MAC_HOST' }
+  if (-not $MacHost) { throw 'no Mac: give -MacHost user@host, or set TERMPAPER_MAC_HOST (scripts\test-machines.ps1)' }
   $remote = $MacHost
   if ($MacKey) { $sshOptions = @('-i', ($MacKey -replace '\\', '/'), '-o', 'IdentitiesOnly=yes') + $sshOptions }
 } else {
-  $remote = $PerfboxHost
+  if (-not $LinuxHost) { throw 'no Linux test machine: give -LinuxHost user@host, or set TERMPAPER_LINUX_HOST (scripts\test-machines.ps1)' }
+  $remote = $LinuxHost
 }
 function Remote([string]$command) {
   & $sshExe @sshOptions $remote $command
@@ -101,7 +107,7 @@ switch ($Action) {
       if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
     } finally { if ($null -eq $saved) { Remove-Item Env:GIT_SSH_COMMAND } else { $env:GIT_SSH_COMMAND = $saved } }
     Remote "cd '$dir' && git checkout -f -q --detach $sha && test `"`$(git rev-parse HEAD)`" = $sha"
-    if ($Target -eq 'perfbox') {
+    if ($Target -eq 'linux') {
       foreach ($page in @('dist-dev-harness\index.html', 'harness\dist\index.html')) {
         if (-not (Test-Path (Join-Path $repo $page))) { throw "missing: $page (build with scripts\harness\build.ps1)" }
       }
@@ -112,11 +118,11 @@ switch ($Action) {
   }
   'build' { Remote "bash '$dir/scripts/harness/build.sh'" }
   'stop' {
-    $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    $platform = $Target
     Remote "bash '$dir/scripts/soak.sh' --stop --platform $platform"
   }
   'start' {
-    $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    $platform = $Target
     # The harness built there has the no-window helpers (its --features; run.sh asks again), else refused.
     $features = (& $sshExe @sshOptions $remote "$dir/target-harness/harness/release/termpaper-harness --features 2>/dev/null </dev/null | grep -qx no-window-helpers && echo ok || echo old" | Out-String).Trim()
     if ($features -ne 'ok') {
@@ -146,7 +152,7 @@ switch ($Action) {
     if ($LASTEXITCODE -ne 0) { throw 'copying the results failed' }
     # Each harness clone's HEAD over time (its reflog), so the regression schedule knows the commit of a run
     # whose log does not say it: <results>\<platform>\reflogs\<clone>.txt.
-    $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    $platform = $Target
     $reflogs = Join-Path $repo "harness-results\$platform\reflogs"
     New-Item -ItemType Directory -Force $reflogs | Out-Null
     # No double quotes in it: Windows PowerShell drops them from a native program's arguments.

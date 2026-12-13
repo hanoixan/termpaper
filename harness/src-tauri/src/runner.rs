@@ -931,7 +931,7 @@ mod tests {
         .unwrap();
         assert_eq!(offsets[1]["now"], "termpaper-set-9");
         assert_eq!(offsets[1]["offset"], json!([1.0, 0.0, 0.0, 0.0]));
-        // Two windows at one place: one of them is not where it was (perfbox, hand check 5 and 6).
+        // Two windows at one place: one of them is not where it was (the Linux test machine, hand checks 5 and 6).
         assert!(
             as_remembered(&[w("main", a), w("x", b)], &[w("main", b), w("y", b)], 24.0).is_err()
         );

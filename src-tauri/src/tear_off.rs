@@ -227,7 +227,7 @@ pub fn claim_tab(
 
 /// Where the pointer is over a window a tab was dropped on (`drop_pointer`), where no window knows its
 /// place on the screen: Wayland, where every window reads 0, 0 and a mouse event's screen point is the
-/// dragging window's own (its surface's), so the drop's screen point matches no other window (perfbox:
+/// dragging window's own (its surface's), so the drop's screen point matches no other window (under KWin:
 /// a tab could be torn off but never dropped into another window). There the compositor tells each
 /// window whether the pointer is over it: once the drag's button is let go, the window under the
 /// pointer has it. `over`: this window has it; `x`, `y` in its web view (logical px); `width` the web

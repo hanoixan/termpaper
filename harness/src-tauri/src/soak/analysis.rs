@@ -335,7 +335,7 @@ pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
 /// in half an hour and gave some back, while each page's JS heap after collection stayed at 7 to 10 MB and
 /// its DOM at one document, 600 to 750 nodes and 260 to 350 listeners: Chromium's caches, not a leak).
 /// Both recycle a page past 1024 MB. And WSL (the ruling after run 7: its WebKitGTK pages grew about
-/// 110 MB/h net of the stills with every cycle passing, while perfbox's, native Linux, stayed flat), whose
+/// 110 MB/h net of the stills with every cycle passing, while native Linux's stayed flat), whose
 /// pages are recycled past 768 MB. Native Linux judges its pages as a trend still.
 pub fn pages_bounded(os: &str) -> bool {
     recycle_mb(os).is_some()
@@ -1937,7 +1937,7 @@ mod tests {
             "{:?}",
             w.findings
         );
-        // WSL's the same way, its threshold Linux's 768 MB; native Linux (perfbox) still fails on the trend.
+        // WSL's the same way, its threshold Linux's 768 MB; native Linux still fails on the trend.
         let linux = |os: &str, mb: &dyn Fn(f64) -> f64| {
             let samples = run(4.0, |m, procs, _| {
                 procs.push(Proc {

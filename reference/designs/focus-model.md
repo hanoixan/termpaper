@@ -4,7 +4,7 @@ Design note, 2026-11-17. Branch `focus-nov17`, cut from and merging into `rfc-co
 
 Status: implemented; the RFC now carries it as "Input to pages" (7.4). The tables below are the plan as written. bashtp (section 9) lives outside this repository.
 
-Sources: the prompt in `NEXT.md` ("New focus model"), the owner's sketch (`tmp/new-focus-design.md`), the owner's answers of 2026-11-17, and today's code (`src/protocol/page-runtime.ts`, `src/segment-manager.ts`, `src/canvas/input.ts`, `src/canvas/host.ts`).
+Sources: the owner's request ("New focus model", in the project's private task list), the owner's sketch (`tmp/new-focus-design.md`), the owner's answers of 2026-11-17, and today's code (`src/protocol/page-runtime.ts`, `src/segment-manager.ts`, `src/canvas/input.ts`, `src/canvas/host.ts`).
 
 ## Summary
 

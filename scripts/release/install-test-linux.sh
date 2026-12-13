@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install-test-linux.sh - The Linux install tests, on a KDE or GNOME desktop (perfbox), with the test
+# install-test-linux.sh - The Linux install tests, on a KDE or GNOME desktop (native Linux), with the test
 # identity ("Termpaper Install Test", com.termpaper.installtest, program termpaper-installtest), so a
 # Termpaper you use is never touched (INSTALL.md, "Install tests").
 #

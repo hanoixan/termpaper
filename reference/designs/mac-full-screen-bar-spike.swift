@@ -508,7 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func nativeItem(_ sender: NSMenuItem) { log("[native menu] chose \(sender.title)") }
     func popNativeMenu(at l: NSRect) {
         let m = NSMenu(title: "shells")
-        for t in ["PowerShell", "bash", "zsh", "fish", "Ubuntu (WSL)", "Command Prompt", "nushell", "ssh perfbox"] {
+        for t in ["PowerShell", "bash", "zsh", "fish", "Ubuntu (WSL)", "Command Prompt", "nushell", "ssh devbox"] {
             let it = NSMenuItem(title: t, action: #selector(nativeItem(_:)), keyEquivalent: ""); it.target = self; m.addItem(it)
         }
         // The page is flipped (top-left origin); the list's top-left in page coordinates.

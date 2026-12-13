@@ -8,7 +8,7 @@ import { parseSettings } from '../src/settings';
 import type { Updates } from '../src/updates';
 
 /**
- * The owner's order (settings-order.md, NEXT.md "Reorganize global and pane settings"): each section's name,
+ * The owner's order (settings-order.md): each section's name,
  * as the table of contents and its heading have it, and its settings in order, each as its key and label.
  */
 const GLOBAL: [string, [string, string][]][] = [

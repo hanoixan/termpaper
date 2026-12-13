@@ -5,7 +5,7 @@
 #
 #   bash scripts/harness/build.sh
 #
-# The frontends are built with npm where there is Node; where there is none (WSL, perfbox) they must have
+# The frontends are built with npm where there is Node; where there is none (WSL, the Linux test machine) they must have
 # been built already, on Windows (npm run build:dev-harness and npm run build:harness-ui), and copied here
 # (scripts/harness/remote.ps1 -Action push does it). Cargo builds as tauri build would, through TAURI_CONFIG
 # and tauri's custom-protocol feature, so no Tauri CLI is needed.

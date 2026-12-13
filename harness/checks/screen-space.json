@@ -139,7 +139,7 @@
     {
       "id": "by-hand-side-by-side",
       "title": "By hand: two windows side by side show one unbroken picture",
-      "text": "Two windows side by side with a gap, the grid image in screen space. On the screen itself (not their captures), do the grid's lines, the diagonals and the red circle run on from one window into the other, as if through holes in one sheet? Then switch Background type to Webpage and look again. On KDE Wayland (perfbox) this step is required: only eyes catch a margin between KWin's client area and the page.",
+      "text": "Two windows side by side with a gap, the grid image in screen space. On the screen itself (not their captures), do the grid's lines, the diagonals and the red circle run on from one window into the other, as if through holes in one sheet? Then switch Background type to Webpage and look again. On KDE Wayland this step is required: only eyes catch a margin between KWin's client area and the page.",
       "kind": "manual",
       "run": [
         {
@@ -211,7 +211,7 @@
     {
       "id": "by-hand-drag",
       "title": "By hand: dragging a window keeps the picture still on the screen",
-      "text": "Drag either window slowly, then quickly, around the screen (onto another monitor if there is one), and resize one by an edge, with the image and with the page. Does the picture stay put on the screen, smoothly, without lagging and catching up or jumping at the end? On KDE Wayland (perfbox) this step is required.",
+      "text": "Drag either window slowly, then quickly, around the screen (onto another monitor if there is one), and resize one by an edge, with the image and with the page. Does the picture stay put on the screen, smoothly, without lagging and catching up or jumping at the end? On KDE Wayland this step is required.",
       "kind": "manual",
       "run": [],
       "answer": {

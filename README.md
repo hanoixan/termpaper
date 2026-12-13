@@ -25,7 +25,7 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 
 ### Install a release
 
-Download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) covers each, plus upgrades, updates, uninstalling, and what an unsigned build shows the first time.
+No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) covers each, plus upgrades, updates, uninstalling, and what an unsigned build shows the first time.
 
 ### Build from source
 
@@ -48,7 +48,7 @@ Install the dependencies and build:
 
 ```bash
 git clone --recursive https://github.com/hanoixan/termpaper.git
-cd Termpaper
+cd termpaper
 git submodule update --init   # only for a clone made without --recursive
 npm install
 npm run build          # the frontend: vendored xterm, type check, Vite, into dist/

@@ -13,9 +13,9 @@
 # (made on the first run), never a checkout someone works in. It tests HEAD's commit: what is
 # committed, not the working tree. It force-pushes that commit to the clone's `ci` branch, checks it
 # out there by force (detached; tracked files are overwritten, untracked ones such as node_modules
-# and target are kept), and launches no window there. Settings, as parameters or environment
-# variables:
-#   -MacHost  TERMPAPER_MAC_HOST  the Mac, as ssh takes it (user@host); required
+# and target are kept), and launches no window there. Settings, as parameters, else environment
+# variables or test-machines.local (scripts\test-machines.ps1):
+#   -MacHost  TERMPAPER_MAC_HOST  the Mac test machine, as ssh takes it (user@host); required
 #   -MacKey   TERMPAPER_MAC_KEY   the SSH key to use (by default ssh's own choice)
 #   -MacDir   TERMPAPER_MAC_DIR   the CI clone, relative to the Mac's home folder (termpaper-ci)
 # -TargetDir is CARGO_TARGET_DIR for the Rust steps (by default the one set, else src-tauri\target).
@@ -23,13 +23,16 @@ param(
   [switch]$NpmCi,
   [switch]$Wsl,
   [switch]$Mac,
-  [string]$MacHost = $env:TERMPAPER_MAC_HOST,
-  [string]$MacKey = $env:TERMPAPER_MAC_KEY,
+  [string]$MacHost = '',
+  [string]$MacKey = '',
   [string]$MacDir = $(if ($env:TERMPAPER_MAC_DIR) { $env:TERMPAPER_MAC_DIR } else { 'termpaper-ci' }),
   [string]$TargetDir = $env:CARGO_TARGET_DIR
 )
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-machines.ps1')
+if (-not $MacHost) { $MacHost = Get-TestMachine 'TERMPAPER_MAC_HOST' }
+if (-not $MacKey) { $MacKey = Get-TestMachine 'TERMPAPER_MAC_KEY' }
 $manifest = Join-Path $repo 'src-tauri\Cargo.toml'
 if ($TargetDir) { $env:CARGO_TARGET_DIR = $TargetDir }
 

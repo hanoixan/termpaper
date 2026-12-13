@@ -5,9 +5,10 @@ Write-ups for WebKit bug reports (bugs.webkit.org), from the soak's leak hunt of
 `scripts/repro/iframe-churn.html` in a bare WKWebView (`scripts/repro/iframe-churn.swift`, a window never
 shown or activated), counted with `heap -s` on the WebContent process at 60 s and 300 s of churning
 (an iframe made from `srcdoc`, kept 1.5 s, removed, the next made; about 60 iframes between the counts).
+The `scripts/repro/` probes named here are not published: they were one-off tools of the investigation, kept out of the repository. What each one did is described where it is named.
 
 Seen on macOS 26.2 (WebKit 21623.1.14.11.9); the same page patterns grew WebKitGTK 2.50's and 2.52's web
-processes in Termpaper's soak (WSL, perfbox).
+processes in Termpaper's soak (WSL, the Linux test machine).
 
 ## 1. Script reads a running CSS animation's style: the frame's document is kept
 

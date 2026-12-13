@@ -96,3 +96,6 @@ harness/soak-probe/
 # Maintainer-only tools, kept out of the public repository
 /.question-refiner/
 /scripts/repro/
+
+# Each developer's own test machines' SSH names (scripts/test-machines.ps1).
+test-machines.local

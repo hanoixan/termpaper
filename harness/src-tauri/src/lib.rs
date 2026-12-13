@@ -1713,7 +1713,7 @@ mod tests {
         };
         assert_eq!(platform_label(None, &wsl), "wsl");
         assert_eq!(platform_label(None, &mac), "macos");
-        assert_eq!(platform_label(Some("perfbox"), &wsl), "perfbox");
+        assert_eq!(platform_label(Some("linux"), &wsl), "linux");
         assert_eq!(platform_label(Some("../x"), &mac), "___x");
     }
 
@@ -1728,7 +1728,7 @@ mod tests {
             "--results",
             "out",
             "--platform",
-            "perfbox",
+            "linux",
             "--unfocused",
             "--fake-user",
             "f.json",
@@ -1738,7 +1738,7 @@ mod tests {
         .unwrap();
         assert!(args.auto_only);
         assert_eq!(args.check, Some(PathBuf::from("harness/checks/smoke.json")));
-        assert_eq!(args.platform.as_deref(), Some("perfbox"));
+        assert_eq!(args.platform.as_deref(), Some("linux"));
         assert!(args.unfocused && args.keep_profile);
         let plain = Args::try_parse_from([
             "termpaper-harness",

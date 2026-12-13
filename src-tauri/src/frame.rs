@@ -1994,7 +1994,7 @@ mod linux {
     /// where it is to have the focus (`focus`: a window the user opened; never a self-test's), as its
     /// builder would have focused it. Not presenting it does not keep it from the focus on Wayland: GTK's
     /// focus-on-map and accept-focus are X11 hints, and KWin activates a window as it is shown (seen on
-    /// perfbox). On the main thread.
+    /// the Linux test machine). On the main thread.
     pub fn show_without_tao_header(window: &tauri::Window, focus: bool) {
         let Ok(gtk_window) = window.gtk_window() else {
             let _ = window.show();

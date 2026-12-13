@@ -470,10 +470,10 @@ mod tests {
         assert_eq!(typed_after_prompt("PS C:\\Users\\Sean> ", true), None);
         assert_eq!(typed_after_prompt("soak-program-a exit=0", true), None);
         assert_eq!(
-            typed_after_prompt("sean@perfbox:~$ 1;2c", false).as_deref(),
+            typed_after_prompt("user@host:~$ 1;2c", false).as_deref(),
             Some("1;2c")
         );
-        assert_eq!(typed_after_prompt("sean@perfbox:~$", false), None);
+        assert_eq!(typed_after_prompt("user@host:~$", false), None);
         assert_eq!(typed_after_prompt("bash-3.2$ ", false), None);
     }
 

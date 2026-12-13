@@ -15,7 +15,7 @@ stay down while the mouse is on the bars or any part of an open dropdown**. They
 putting the bar into macOS's own title bar window, as Chromium does, over the "go up together" fallback
 and over undocumented macOS calls.
 
-## What the spikes established (copland, macOS 26)
+## What the spikes established (the Mac test machine, macOS 26)
 
 1. macOS keeps its menu bar and full screen title bar down while the pointer is over the full screen
    toolbar window (`NSToolbarFullScreenWindow`, 68 pt at the top). A view put there as an
@@ -185,7 +185,7 @@ stays shown while the popup is open, and after it closes the usual HIDE_MS rule 
 
 ## Constraints
 
-- macOS 26 SDK (copland). Rust objc2 as the project already uses; no new crates.
+- macOS 26 SDK (the Mac test machine). Rust objc2 as the project already uses; no new crates.
 - Work on a branch, merged into `rfc-consolidation`.
 - Windows and Linux builds and clippy, with and without `dev-harness`, unchanged and green.
 

@@ -1,4 +1,4 @@
-// Stamps a built frontend with the commit its sources came from, so a machine with no Node (WSL, perfbox),
+// Stamps a built frontend with the commit its sources came from, so a machine with no Node (WSL, the Linux test machine),
 // which runs pages built elsewhere, can refuse pages older than its checkout (scripts/harness/build.sh).
 //
 //   node scripts/stamp-pages.mjs <dist folder>

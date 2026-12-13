@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(run_dir(None, exe), None);
     }
 
-    /// The environment a pane of the AppImage had on perfbox (2026-11-20), against what it was before.
+    /// The environment a pane of the AppImage had on the Linux test machine (2026-11-20), against what it was before.
     #[test]
     fn a_pane_gets_the_environment_as_it_was_before_the_appimages_scripts() {
         let m = DIR;

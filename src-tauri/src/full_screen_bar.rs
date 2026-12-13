@@ -1639,7 +1639,7 @@ mod tests {
                 height: 14.0,
             })
         };
-        // Right after entering full screen (copland, macOS 26): the close button wholly above the screen.
+        // Right after entering full screen (the Mac test machine, macOS 26): the close button wholly above the screen.
         assert!(title_row_above_screen(close(2169.0), &screen));
         assert!(title_row_above_screen(close(2160.0), &screen));
         // Revealed (2137), or sliding in with part of the button on the screen.

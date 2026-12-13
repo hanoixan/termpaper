@@ -1,6 +1,6 @@
 # Native window look: a design (research and spikes, 2026-10-31)
 
-The request (NEXT.md, Prompt 4 of the ui-oct31 run): a setting that makes every Termpaper window use the
+The owner's request: a setting that makes every Termpaper window use the
 host's real window manager for its title bar (its own minimize, maximize and close), its frame color and
 thickness and its chrome, with Termpaper's tab strip placed where it belongs in the title bar area. Not
 emulated: an emulated look drifts with OS updates and settings.
@@ -181,7 +181,7 @@ builder (lib.rs:1020), so it is not affected, but a native-frame implementation 
 
 ## macOS
 
-No window was opened on copland. Everything here comes from the source and the docs. The spike to run later
+No window was opened on the Mac test machine. Everything here comes from the source and the docs. The spike to run later
 is listed below.
 
 ### What is real
@@ -240,7 +240,7 @@ there is the page.
   `macOSPrivateApi`) keeps working. The frame's shadow follows the alpha shape, so the spike should check that
   the shadow is still drawn with opacity below 100 %.
 
-### Spike to run on copland (by the user, or with permission to open windows)
+### Spike to run on the Mac test machine (by the user, or with permission to open windows)
 
 A copy of `tmp/spike/native-look` with a macOS mode: tao + wry, `with_titlebar_transparent(true)`,
 `with_fullsize_content_view(true)`, `with_title_hidden(true)`, `with_traffic_light_inset(x, y)` for
@@ -248,7 +248,7 @@ y = 8, 10, 12, 14 (the platform builder methods tauri-runtime-wry calls), and a 
 a `data-tauri-drag-region` spacer. It should show:
 
 1. A screenshot (`screencapture -l <windowid>`) of each y: are the lights centered on a 36 px strip, on the
-   macOS release copland runs?
+   macOS release the Mac test machine runs?
 2. The lights' frames (`standardWindowButton(...).frame` in window coordinates) and the strip's needed left
    padding.
 3. Full screen in and out: are the lights still placed, and does the strip need its padding back?
@@ -265,7 +265,7 @@ appears on the user's desktop, so this needs the user's permission.
 
 ## Linux
 
-No window was opened on perfbox. Everything here comes from the source and the docs. The spike to run later
+No window was opened on the Linux test machine. Everything here comes from the source and the docs. The spike to run later
 is listed below.
 
 ### What is real
@@ -308,7 +308,7 @@ is listed below.
   X11, and nothing on Wayland). With CSD GTK paints the title bar inside the window, so Termpaper's opacity
   (`window_opacity::set`) makes the title bar translucent too. The spike shows which.
 
-### Spike to run on perfbox (KDE), and on a GNOME session if one is available
+### Spike to run on the Linux test machine (KDE), and on a GNOME session if one is available
 
 A copy of the spike with a Linux mode: tao + wry, `with_decorations(true)`, `with_transparent(true)` (as
 Termpaper), and a page with the 36 px strip and no buttons. It should show:
@@ -384,8 +384,8 @@ appears on the user's desktop, so this needs the user's permission.
 | Platform | Work | Estimate |
 |---|---|---|
 | Windows | subclass (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `DwmDefWindowProc`, black paint), extended frame, webview region tracking (size, DPI, maximize), strip layout command, Mica/color option, opacity check, a hit-test scene, hand checks at 100/150/200 % and maximized | 2-3 days |
-| macOS | builder flags per window (Overlay, hidden title, traffic light position or a compact toolbar), strip padding and full-screen change, `AppleActionOnDoubleClick`, `accept_first_mouse` decision, the copland spike first | 1.5 days, plus the spike (2 h) |
-| Linux | `decorations(true)` per window, strip without buttons, inset 0 and no band holding, opacity behavior, the perfbox spike (KDE X11 and Wayland), GNOME if a session exists | 1 day, plus the spike (2 h) |
+| macOS | builder flags per window (Overlay, hidden title, traffic light position or a compact toolbar), strip padding and full-screen change, `AppleActionOnDoubleClick`, `accept_first_mouse` decision, the Mac spike first | 1.5 days, plus the spike (2 h) |
+| Linux | `decorations(true)` per window, strip without buttons, inset 0 and no band holding, opacity behavior, the Linux spike (KDE X11 and Wayland), GNOME if a session exists | 1 day, plus the spike (2 h) |
 | Shared | the setting (Settings UI, config, launch args), new-window or restart behavior, tests in both modes, docs | 1 day |
 
 Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
@@ -426,7 +426,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
      - (a) `accept_first_mouse(true)`: the strip drags from an inactive window, and a first click also reaches
        panes.
      - (b) Leave it off: the first click only activates, and dragging an inactive window fails (tauri#4316).
-   - Recommendation: **(a) in System mode only**, if the copland spike shows panes behave.
+   - Recommendation: **(a) in System mode only**, if the Mac spike shows panes behave.
 6. **macOS: placing the traffic lights.**
    - Options:
      - (a) `trafficLightPosition` tuned per macOS version.
@@ -452,7 +452,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 2. **When the setting applies:** at the next start. Settings says so beside the switch, and no open window is re-decorated in place.
 3. **Windows frame color:** the system's (dark or light by theme, accent if the user turned it on), with Mica as an option.
 4. **The strip's empty space on Windows (System mode):** a real caption (`app-region: drag`), so the system menu shows on a right-click and the system's own double-click and snapping apply. The surface scene's "no menu on empty chrome" check becomes mode-aware.
-5. **macOS first click:** it acts as well as activating (`accept_first_mouse(true)`) in System mode, if the copland spike shows panes behave.
+5. **macOS first click:** it acts as well as activating (`accept_first_mouse(true)`) in System mode, if the Mac spike shows panes behave.
 6. **macOS traffic lights:** AppKit lays them out (an empty `.unifiedCompact` toolbar) if its height fits the 36 px strip; otherwise `trafficLightPosition`.
 7. **Linux:** the tab strip goes directly below the native title bar (KWin's or GTK's).
 8. **The default:** today's look (Termpaper), with System opt-in. Changed later by the user (2026-11-07, after the hand check of look-nov5): **System is the default** on every platform; Termpaper's frame is the opt-in, and settings with no `windowFrame` get the system's frame at their next start. The test suite stays on Termpaper's frame (scripts/self-test.ps1 writes it), with the System frame's own runs. Today's look moves closer to the platform with two additions:
@@ -466,7 +466,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     in System mode. The user's hand check on the Mac confirms the panes behave.
 11. **macOS title bar (2026-11-08, after the user's smoke run):** the empty toolbar is `.unified`, not
     `.unifiedCompact` (decisions 6 and 9). With the compact style the traffic lights looked smaller than real
-    windows' and out of place (the buttons' frames are 14 x 16 pt in every style). AppKit's layouts on copland (macOS 26.2), measured on windows never shown:
+    windows' and out of place (the buttons' frames are 14 x 16 pt in every style). AppKit's layouts on the Mac test machine (macOS 26.2), measured on windows never shown:
 
     | Layout | Title bar | Lights (left, top) |
     |---|---|---|
@@ -702,14 +702,14 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 
 ## Spike results (2026-11-06)
 
-The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
+The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `linux-report.jsonl`. No screenshot came back from either machine:
 
-- copland: `screencapture -l` says "could not create image from window", because an ssh session has no Screen Recording.
-- perfbox: KWin's CaptureScreen gave no reply to a process started over ssh.
+- The Mac test machine: `screencapture -l` says "could not create image from window", because an ssh session has no Screen Recording.
+- The Linux test machine: KWin's CaptureScreen gave no reply to a process started over ssh.
 
 So everything below comes from the windows' own measurements. What they cannot show is a hand check.
 
-### copland (macOS 26.2)
+### The Mac test machine (macOS 26.2)
 
 The app was an Accessory app that never activated, and the window was unfocused.
 
@@ -727,11 +727,11 @@ The app was an Accessory app that never activated, and the window was unfocused.
   - The style mask was untouched.
 - **The keyboard:** `firstResponder` stayed `WryWebView` through `zoom:`, its undo and 70 % alpha. `isKeyWindow` stayed false throughout, so the window never took the focus.
 - **First click:** with wry's `accept_first_mouse(true)`, the web view's `acceptsFirstMouse:` is YES.
-- **`AppleActionOnDoubleClick`** is `Maximize` on copland.
+- **`AppleActionOnDoubleClick`** is `Maximize` on the Mac test machine.
 - **Full screen was not entered.** `toggleFullScreen:` on an Accessory app's window that was never activated did nothing (the full-screen bit stayed 0). Full screen is a hand check.
 - **The shadow at 70 % alpha** could not be seen without a screenshot. It is a hand check.
 
-### perfbox (KDE Plasma 6.4.5, KWin 6.4.5, a Wayland session; GTK 3.24.50)
+### The Linux test machine (KDE Plasma 6.4.5, KWin 6.4.5, a Wayland session; GTK 3.24.50)
 
 | Client | Who drew the title bar | Measured |
 |---|---|---|
@@ -740,10 +740,10 @@ The app was an Accessory app that never activated, and the window was unfocused.
 
 - **Why GTK drew the Wayland title bar:**
   - It was neither GTK's choice nor KWin's. tao gives every Wayland window a GtkHeaderBar of its own as its titlebar (`WlHeader::setup`, platform_impl/linux/window.rs:97-99 and wayland/header.rs), with a fixed layout, "menu:minimize,maximize,close". A titlebar widget forces client-side decorations.
-  - KWin offers both `zxdg_decoration_manager_v1` and `org_kde_kwin_server_decoration_manager` (`wayland-info` on perfbox).
+  - KWin offers both `zxdg_decoration_manager_v1` and `org_kde_kwin_server_decoration_manager` (`wayland-info` on the Linux test machine).
   - GTK 3 asks for server-side decorations through the second one when the window has no titlebar of its own (`gtk_window_should_use_csd`, `gdk_wayland_display_prefers_ssd`).
   - So the CSD seen was tao's header bar, not KDE's look and not GTK's own default.
-- **tao's header bar taken off (the second perfbox run, 2026-11-07, with the user's yes):** on Wayland, the
+- **tao's header bar taken off (the second run on the Linux test machine, 2026-11-07, with the user's yes):** on Wayland, the
   window was built hidden and tao's header bar was set to none before the window was realized
   (`taoHeader` true, `realizedBeforeShow` false). GTK then drew no decorations (no `csd` class), and KWin
   decorated the window: Breeze's title bar, server-side. That is "The designs as built", option (a), seen
@@ -773,7 +773,7 @@ The goal is the platform's own drawing of the title bar, with nothing emulated. 
   - (b) **Keep tao's header bar.** It is drawn by GTK, but in tao's fixed layout, and on KDE it replaces KWin's decoration. That is a stand-in for the platform's title bar, which the goal rules out.
   - (c) **Run under Xwayland in System mode** (`GDK_BACKEND=x11` from the start). KWin draws the title bar (seen in the spike). But the app then loses native Wayland (fractional scaling, input methods), and the spike's X11 window took the focus.
   - (d) **Patch tao so it never makes the header bar for a decorated window.** The effect is (a)'s, but it is a fork of tao for something a call after build can do.
-- **Decided: (a).** perfbox shows it working: KWin decorates the window (see the spike results).
+- **Decided: (a).** The Linux test machine shows it working: KWin decorates the window (see the spike results).
   - If GTK still drew client-side under a compositor, the fallback is what (a) gives anyway: GTK's own default title bar, the toolkit's own drawing, not tao's.
   - A window frame.rs shows later is presented where it takes the focus (a window the user opened), as any app's window is; never in a self-test run, nor when it was opened unfocused. Being shown does not focus it on Wayland, and no Termpaper test opens a window on a Linux desktop.
 - On X11, `decorations(true)` gives the window manager's decoration (KWin's, seen in the spike; Mutter's on GNOME).

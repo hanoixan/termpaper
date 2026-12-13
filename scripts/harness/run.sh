@@ -198,7 +198,7 @@ else
       esac
     done < "/proc/$pid/environ"
   fi
-  # KDE outside WSL (perfbox): the screen on, and kept from blanking while the harness runs. With it off
+  # KDE outside WSL (native Linux): the screen on, and kept from blanking while the harness runs. With it off
   # (DPMS), KWin draws nothing and sends no frame callbacks, so windows never take a new size and the drawing
   # steps fail (the restore run of 2026-11-11). kde-inhibit holds the inhibition until the harness exits.
   keep_on=()

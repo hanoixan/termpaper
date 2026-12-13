@@ -1,6 +1,8 @@
 # Installing Termpaper
 
-Termpaper is installed from its GitHub releases, each with the installers usual on its platform:
+Termpaper is installed from its GitHub releases. No release is published yet: until the first one, build it from source (README.md, "Build from source").
+
+Each release has the installers usual on its platform:
 
 | Platform | Download | Updates |
 |---|---|---|

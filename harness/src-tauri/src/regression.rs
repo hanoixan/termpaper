@@ -9,7 +9,7 @@
 //!
 //! The history is every run's results folder (`<results>/<platform>/<check>/<stamp>/log.jsonl`) in this
 //! checkout's harness-results, the main checkout's and its worktrees' (`.worktrees/*/harness-results`), and
-//! any given with `--history`; perfbox's and the Mac's arrive through `remote.ps1 -Action collect`. A run's
+//! any given with `--history`; the Linux and Mac test machines' arrive through `remote.ps1 -Action collect`. A run's
 //! commit is in its log (`run.start`'s `commit`); for a run from before the harness recorded it, the commit
 //! its checkout's HEAD was at, from git's reflog (a remote clone's comes with collect, in
 //! `<results>/<platform>/reflogs/<clone>.txt`). What was read is kept in `<results>/regression-index.json`.
@@ -1163,7 +1163,7 @@ pub fn platform_of(label: &str) -> Platform {
             os: "macos".into(),
             wsl: false,
         },
-        "perfbox" | "linux" => Platform {
+        "linux" => Platform {
             os: "linux".into(),
             wsl: false,
         },

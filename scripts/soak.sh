@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The load and soak test on Linux (WSL under WSLg included) or macOS (reference/designs/soak-test.md):
 # the dev harness with harness/soak/soak.json, through scripts/harness/run.sh (the graphical session over
-# ssh, perfbox's screen kept on, the Mac's harness started with open). Termpaper starts from a scratch
+# ssh, a KDE screen kept on, the Mac's harness started with open). Termpaper starts from a scratch
 # profile with three windows, none of which takes the focus, each looping as fast as it can; a sample every
 # --sample-minutes; a report at --first-report-minutes, then every --report-minutes, and at the end. Builds
 # first unless --no-build.

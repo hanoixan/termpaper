@@ -12,7 +12,7 @@
 //! Termpaper serves on its own connection, `GEOMETRY_PATH`). A place never read is never sent to KWin.
 //!
 //! The token reaches KWin only once GTK has sent the new title, on its own thread, a moment after
-//! `set_title` returns: a script run before then finds no window and does nothing (perfbox's hand check
+//! `set_title` returns: a script run before then finds no window and does nothing (the Linux test machine's hand check
 //! 5: a restored window left where KWin first put it, the other window's place). So the moving script
 //! reports too, and each script is run again until KWin reports the window (`linux::ask`).
 //!
@@ -1592,7 +1592,7 @@ mod tests {
         };
         assert!(arrived(&place, &place));
         assert!(arrived(&Place { x: 547.0, ..place }, &place));
-        // Where KWin had it before the move applied (perfbox, hand check 6): not there.
+        // Where KWin had it before the move applied (the Linux test machine, hand check 6): not there.
         assert!(!arrived(
             &Place {
                 x: 506.0,
@@ -1748,7 +1748,7 @@ mod tests {
         assert!(s.contains(r#""Report", "ab12r5","#), "{s}");
     }
 
-    /// The script as perfbox's KWin is given it, for a check by hand (`--ignored --nocapture`).
+    /// The script as KWin is given it, for a check by hand (`--ignored --nocapture`).
     #[test]
     #[ignore]
     fn print_a_script() {

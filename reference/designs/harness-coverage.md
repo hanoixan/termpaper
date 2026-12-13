@@ -1,6 +1,6 @@
 # Harness coverage
 
-The owner's request (NEXT.md): harness passes for every feature no check covers yet, starting from the
+The owner's request: harness passes for every feature no check covers yet, starting from the
 feature-flag candidates (feature-flags.md "Recommendations"), run on all four platforms, so their results can
 stand as stability evidence when the owner picks which features to gate as experimental.
 
@@ -84,9 +84,9 @@ minimum width and height.
 
 Automatic steps only (`-AutoOnly` / `--auto-only`), at 9928cfc0 (67e13e53 for the first runs; the checks' own
 fixes between are named). Stamps are UTC; a run's folder is `harness-results/<platform>/<check>/<stamp>`, in this
-worktree for Windows and WSL, in `~/termpaper-harness` on perfbox and the Mac.
+worktree for Windows and WSL, in `~/termpaper-harness` on the Linux test machine and the Mac.
 
-| Check | Windows | WSL | perfbox (KDE Wayland) | macOS (copland) |
+| Check | Windows | WSL | Linux test machine (KDE Wayland) | macOS (the Mac test machine) |
 |---|---|---|---|---|
 | line-feed-placement (7 auto) | 7/7 155829Z, 161913Z, 162231Z | 7/7 160828Z, 162113Z; 6/7 162432Z (`placed`, an existing step: the probe's placed line not yet printed) | 7/7 161000Z, 161624Z, 161743Z | 7/7 161003Z, 161627Z, 161745Z |
 | settings-effects (5 auto) | 5/5 160605Z | 5/5 161016Z | 5/5 161226Z, 162303Z | 5/5 161423Z, 162306Z |
@@ -114,11 +114,11 @@ leave at once, the real pointer being elsewhere), so the bar shown under the mou
 | Candidate | What these runs saw |
 |---|---|
 | `tn` tint | `tint` passed in every run on all four platforms (10 runs): 8 to 28 snapshots taken in the first 4 s, the glyphs hidden, the frame transparent |
-| Row collapse | `collapse` passed everywhere (10 runs): collapsed on WSL, perfbox and the Mac, kept under PowerShell on Windows, the shell in step after |
+| Row collapse | `collapse` passed everywhere (10 runs): collapsed on WSL, the Linux test machine and the Mac, kept under PowerShell on Windows, the shell in step after |
 | Screen capture freeze | `screen-capture` passed everywhere (10 runs): all three stills made by screen capture, none falling back, on every platform |
 | Background sound | `sound-row` passed on all four (5 runs); gpu-backgrounds' history (regression index): Mac 6 of 8 runs pass `quality`, `page-settings` and the rate steps, the sound steps steady |
 | Open With | 6/6 twice on the Mac through the handler; the system's side (Info.plist, Finder) is unrun until the release step |
-| Pane drag, screen space, content under the text, webpage backgrounds | No steps added. From the regression index: pane-drag fails now and then on WSL (`across-windows` 7/8, `nothing` 8/9, `pane-to-new-window` 7/8, `pane-to-other-tab` 7/8, `window-left-empty` 5/8) and perfbox (`across-windows` 5/6, `window-left-empty` 5/6), steady on Windows (4) and the Mac (3); line-feed-placement's own steps failed once each on the Mac (2 runs) and once here on WSL (`placed`); background-page's `settings-page` failed both runs on Windows here |
+| Pane drag, screen space, content under the text, webpage backgrounds | No steps added. From the regression index: pane-drag fails now and then on WSL (`across-windows` 7/8, `nothing` 8/9, `pane-to-new-window` 7/8, `pane-to-other-tab` 7/8, `window-left-empty` 5/8) and the Linux test machine (`across-windows` 5/6, `window-left-empty` 5/6), steady on Windows (4) and the Mac (3); line-feed-placement's own steps failed once each on the Mac (2 runs) and once here on WSL (`placed`); background-page's `settings-page` failed both runs on Windows here |
 
 ## Bugs
 
@@ -126,7 +126,7 @@ No product bug was found by the new steps. Open, for a later look:
 
 - background-page `settings-page` (an existing step) failed both runs on Windows from this worktree: the address
   typed through the system (os.type took 18 s for 107 characters) and Enter did not clear the error under the
-  field. It passes on WSL, perfbox and the Mac.
+  field. It passes on WSL, the Linux test machine and the Mac.
 - line-feed-placement `placed` (an existing step) once on WSL: the probe's `placed#1` line was not in the pane
   when read, 0.5 s after probe-ready.
 - Not reached by any check (above): Administrator mode (needs UAC's prompt), what Mute Window Audio does to a

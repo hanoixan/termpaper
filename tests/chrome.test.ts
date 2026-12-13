@@ -40,7 +40,7 @@ describe('an inactive window\'s chrome', () => {
 
 describe('the chrome\'s palette', () => {
   // Windows 11 dark and light, Windows 10 light, the default accent and a mid gray one, macOS dark and
-  // light, KDE's (perfbox's) and Breeze Light's, GTK Adwaita's, and the extremes a user may pick.
+  // light, KDE's and Breeze Light's, GTK Adwaita's, and the extremes a user may pick.
   const colors = ['#202020', '#f3f3f3', '#ffffff', '#0078d4', '#3a3a3a', '#323232', '#ececec', '#2c2c2c', '#dee0e2',
     '#dddad6', '#000000', '#777777', '#ffff00', '#e64553', '#11111b'];
 

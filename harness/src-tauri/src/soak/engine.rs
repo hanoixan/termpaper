@@ -1535,7 +1535,7 @@ impl Soak {
         })?;
         let _ = std::fs::remove_file(&stacks);
         // The code as the wait saw it: read again later, a pane whose rows collapsed at the prompt (an l=r
-        // item's, Linux and macOS) may no longer show its start line (perfbox's resume and sysmon).
+        // item's, Linux and macOS) may no longer show its start line (the Linux test machine's resume and sysmon).
         let seen_code = waited["groups"][0]
             .as_str()
             .and_then(|c| c.parse::<i32>().ok());
@@ -2324,7 +2324,7 @@ impl Judge {
 
 /// The machine kept awake, and its display on, for the run's life: Windows by the run's thread's
 /// execution state, the Mac by caffeinate, WSL by a Windows PowerShell that holds the same state until
-/// the harness lets go of its input. perfbox's KDE screen is kept on by run.sh (kde-inhibit).
+/// the harness lets go of its input. A KDE desktop's screen is kept on by run.sh (kde-inhibit).
 struct Awake {
     #[cfg(windows)]
     held: bool,
@@ -2484,7 +2484,7 @@ mod tests {
             "Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved."
         ));
         let sh = regex::Regex::new(&format!("(?m){}", prompt_pattern("/bin/bash"))).unwrap();
-        assert!(sh.is_match("sean@perfbox:~$"));
+        assert!(sh.is_match("user@host:~$"));
         assert!(sh.is_match("bash-3.2$ "));
         assert!(!sh.is_match("Last login: Thu Nov 12"));
     }

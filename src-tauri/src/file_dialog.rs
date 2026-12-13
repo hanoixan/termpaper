@@ -3,7 +3,7 @@
 //!
 //! rfd's: the system's own on Windows and macOS. On Linux rfd asks the XDG desktop portal over the
 //! session bus, and, when that fails, runs `zenity`; with neither it shows nothing and says nothing
-//! (it returns no file, as for a cancel). A desktop with a portal (perfbox's KDE, GNOME) keeps the
+//! (it returns no file, as for a cancel). A desktop with a portal (KDE, GNOME) keeps the
 //! portal's dialog. Without one, GTK's own file chooser opens instead, over the window: WSL without
 //! systemd has no session bus (`sessionbus.rs` gives GLib an address that fails at once), and WSLg
 //! with a bus has no portal running.

@@ -1,7 +1,7 @@
 {
   "name": "ui-design",
   "title": "The UI design changes: buttons, tabs, panes, Settings' search and table of contents, cursors",
-  "description": "NEXT.md's UI Design Changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colors, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
+  "description": "The owner's UI design changes, measured where they can be (gaps, fonts, sizes and the strip's height, the corner radius, colors, the ellipses, the view on hover with its timings, Pane Settings' slides, the search's finds and dividers, the settings' order and table of contents, the field menus, the cursors' styles, blink and defaults from the start) through the page's own events, with no window focused (run with -AutoOnly), and looked at by hand for the rest.",
   "watches": ["src/tab-look.ts", "src/tab-fit.ts", "src/tab-hover.ts", "src/tab-drag.ts", "src/strip-wheel.ts", "src/tab-focus-mode.ts", "src/cursor-style.ts", "src/pane-config.ts", "src/settings-toc.ts", "src/settings-panel.ts", "src/context-menu.ts", "src/clipboard.ts", "src/mini-split.ts", "src-tauri/src/frame.rs", "src/styles/*.css", "harness/checks/assets/background_page.html", "src/theme.ts", "src/color-scheme.ts"],
   "dependsOn": ["settings", "keys", "xterm", "background-core", "pane-core", "app-shell", "rust-core"],
   "steps": [
