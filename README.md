@@ -14,7 +14,7 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 - **Close control** on each piece of content; the program is told, not killed
 - **Freeze-to-snapshot** captures a static image of the iframe when the process exits, then removes the live iframe to stop JS execution
 - **Multipart and compressed payloads** for large content (parts of up to 64 KiB, optional gzip)
-- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](spec/termpaper-rfc.md).
+- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](https://github.com/hanoixan/termpaper-rfc/blob/main/termpaper-rfc.md).
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Split from a pane's edge**: hold the mouse near the inside of a pane's edge and a handle appears; pull it to open a new pane on that side, sized by the pull, in the same folder, running the shell you choose (see [the usage guide](docs/termpaper-usage.md#creating-splits))
 - **The launch window, window sets, presets and templates**: at start, a new window in any shell, a window set, or the last state (windows, tabs, splits, folders, pane history and each pane's last command, typed but not run); window sets save groups of windows by name, kept up to date as they change; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [the usage guide](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
@@ -85,13 +85,13 @@ examples\c\out\banner.exe --style shadow Termpaper
 | [docs/command-line.md](docs/command-line.md) | The `termpaper` command: opening a window, or a window running a command (`-w`, `-W`), from any shell |
 | [examples/README.md](examples/README.md) | The twelve example programs, in Python and C, and the line feed content placement examples |
 | [docs/clients.md](docs/clients.md) | The Python client's API and the `termpaper` object every page gets |
-| [spec/termpaper-rfc.md](spec/termpaper-rfc.md) | The protocol specification, from its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) |
+| [spec/termpaper-rfc.md](https://github.com/hanoixan/termpaper-rfc/blob/main/termpaper-rfc.md) | The protocol specification, from its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) |
 | [docs/protocol-implementation.md](docs/protocol-implementation.md) | How Termpaper and its clients implement the protocol |
 | [docs/backgrounds.md](docs/backgrounds.md) | Writing a webpage background |
 | [docs/development.md](docs/development.md) | Building, logs and tracing, tests, CI, self-tests, the dev harness and the soak test |
 | [INSTALL.md](INSTALL.md) | Installing, updating, building the installers, releasing |
 | [docs/architecture-proposals.md](docs/architecture-proposals.md) | Larger changes proposed by the December 2026 review |
-| [spec/vectors/README.md](spec/vectors/README.md) | The shared conformance vectors |
+| [spec/vectors/README.md](https://github.com/hanoixan/termpaper-rfc/blob/main/vectors/README.md) | The shared conformance vectors |
 | [reference/designs/](reference/designs/) | Design documents and their rationale |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: issues, pull requests, protocol changes |
 | [SECURITY.md](SECURITY.md) | Reporting a security problem |
