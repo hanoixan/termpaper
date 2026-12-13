@@ -5,10 +5,10 @@ It places four content items, then prints, then waits for the check to read them
   1  a footer, ct=end(2) cb=end(0), no reserved rows, over the text, removed at the end (l=r);
   2  a badge, cb and cl free (its page's size), no reserved rows, over the text;
   3  a page stating 200 x 50 CSS px, fitted into cb=3 with a=fit j=lc, under the text, nf.
-The first placed event the terminal sends for item 1 is printed as "placed#<n> rows=<r> cols=<c> screen=<cols>".
+The first @placed event the terminal sends for item 1 is printed as "placed#<n> rows=<r> cols=<c> screen=<cols>".
 It prints "probe-ready" once placed and printed, and ends at "probe-done" after `wait` seconds (argv[1], 8); with a
 tag (argv[2]) "probe-done-<tag>", so a later run in the same pane is told from an earlier one.
-A placed event with other screen columns than the first prints "placed-resized from <a> to <b>".
+An @placed event with other screen columns than the first prints "placed-resized from <a> to <b>".
 """
 import os
 import sys
@@ -31,7 +31,7 @@ count = [0]
 first_cols = []
 
 
-@tp.on("placed", item=1)
+@tp.on("@placed", item=1)
 def placed(data):
     # Printed only for the first and for a change of the screen: every line printed grows the footer's span,
     # which sends placed again (RFC B.3), so printing at each would print for ever.
