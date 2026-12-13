@@ -39,10 +39,16 @@ need cargo clippy --version
 need cargo fmt --version
 for pkg in webkit2gtk-4.1 gtk+-3.0 libsoup-3.0; do need pkg-config --exists "$pkg"; done
 need command -v python3
-need python3 -m venv --help
+# A venv with pip in it needs ensurepip, which Debian and Ubuntu package apart (python3-venv).
+need python3 -c 'import ensurepip, venv'
 need command -v "${CC:-cc}"
 if [ ! -f "$repo/spec/vectors/wire.json" ]; then
   echo "missing: $repo/spec, the termpaper-rfc submodule (run git submodule update --init)" >&2
+  missing=1
+fi
+# The frontend's tests need Node 24, as Windows and release.yml have (Node 20 has no global navigator).
+if [ "$frontend" -eq 1 ] && [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
+  echo "missing: Node 24 or later (this is $(node --version))" >&2
   missing=1
 fi
 if [ "$frontend" -eq 0 ]; then
@@ -54,8 +60,15 @@ if [ "$frontend" -eq 0 ]; then
   done
 fi
 if [ "$missing" -ne 0 ]; then
-  echo "install: Node 20 or later, rustup component add clippy rustfmt; sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev python3-venv build-essential" >&2
+  echo "install: Node 24 or later, rustup component add clippy rustfmt; sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev python3-venv build-essential" >&2
   exit 2
+fi
+# Python's tools in a venv of their own: reuse (every file has a license: REUSE 3.3, REUSE.toml and
+# LICENSES/) and ruff, pinned, and pytest.
+venv="$repo/target/py-tools-linux"
+if [ ! -x "$venv/bin/reuse" ] || [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/pytest" ]; then
+  python3 -m venv "$venv" && "$venv/bin/pip" install -q --disable-pip-version-check 'reuse==5.0.2' 'ruff==0.15.4' pytest \
+    || { echo "missing: reuse, ruff and pytest in $venv" >&2; exit 2; }
 fi
 
 passed=()
@@ -98,13 +111,6 @@ if [ "$frontend" -eq 1 ]; then
     if [ -n "$untracked" ]; then echo "not committed: $untracked"; return 1; fi
   }
   step 'src/generated is up to date with src-tauri/contract.json' generated_current
-fi
-# Python's tools in a venv of their own: reuse (every file has a license: REUSE 3.3, REUSE.toml and
-# LICENSES/) and ruff, pinned, and pytest.
-venv="$repo/target/py-tools-linux"
-if [ ! -x "$venv/bin/reuse" ] || [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/pytest" ]; then
-  python3 -m venv "$venv" && "$venv/bin/pip" install -q --disable-pip-version-check 'reuse==5.0.2' 'ruff==0.15.4' pytest \
-    || { echo "missing: reuse, ruff and pytest in $venv" >&2; exit 2; }
 fi
 step 'reuse lint' "$venv/bin/reuse" --root "$repo" lint --quiet
 if [ "$frontend" -eq 1 ]; then
