@@ -1487,7 +1487,7 @@ fn dock_icon() {
     }
 }
 
-/// Linux: the desktop entry and icons a build run in place needs for its windows' icon
+/// Linux: the desktop entry and icons a build run in place or an AppImage needs for its windows' icon
 /// (`desktop_entry`), written before the first window; never by a run with a profile (a self-test).
 #[cfg(target_os = "linux")]
 fn desktop_entry_at_start() {
@@ -1501,6 +1501,7 @@ fn desktop_entry_at_start() {
     ) else {
         return;
     };
+    let exe = desktop_entry::program(exe, var);
     if !desktop_entry::own_identity(IDENTIFIER) {
         return;
     }

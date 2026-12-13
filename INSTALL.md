@@ -79,7 +79,7 @@ It puts the program at `/usr/bin/termpaper` too. When the release's `.rpm` is GP
 
 ### AppImage (any distribution)
 
-`chmod +x Termpaper_<version>_amd64.AppImage`, then run it; nothing is installed. It needs FUSE 2 (`libfuse2`, `libfuse2t64` on Ubuntu 24.04 and later), which most desktops have; without it, run it with `--appimage-extract-and-run`. It updates itself (below): keep it in a folder of your own that you can write to, such as `~/Applications`. For `termpaper` on your `PATH`, link it: `ln -s ~/Applications/Termpaper_<version>_amd64.AppImage ~/.local/bin/termpaper` (the updater replaces the file under the same name). It adds no menu entry of its own; an AppImage manager (AppImageLauncher, Gear Lever) does.
+`chmod +x Termpaper_<version>_amd64.AppImage`, then run it; nothing is installed. It needs FUSE 2 (`libfuse2`, `libfuse2t64` on Ubuntu 24.04 and later), which most desktops have; without it, run it with `--appimage-extract-and-run`. It updates itself (below): keep it in a folder of your own that you can write to, such as `~/Applications`. For `termpaper` on your `PATH`, link it: `ln -s ~/Applications/Termpaper_<version>_amd64.AppImage ~/.local/bin/termpaper` (the updater replaces the file under the same name). At its first start it adds a menu entry for the file, `~/.local/share/applications/termpaper.desktop`, and its icons, which the desktop needs to show Termpaper's icon on its windows (made again if the file moves, and removed once a `.deb` or `.rpm` is installed). Beside an AppImage manager's own entry for the same file (AppImageLauncher, Gear Lever), Termpaper's is kept out of the menu, so Termpaper is listed once.
 
 ### Flatpak (any distribution with Flatpak)
 

@@ -1,4 +1,5 @@
-//! Linux: the app's desktop entry for a build run where it was built or unpacked (no installer).
+//! Linux: the app's desktop entry for a run with no installer's: a build run where it was built or
+//! unpacked, or an AppImage.
 //!
 //! Under Wayland (and WSLg, which shows Linux windows in the Windows taskbar) the desktop takes a
 //! window's icon from the `.desktop` entry named after its app id (`termpaper`), with the icon in
@@ -11,8 +12,15 @@
 //! entry is there (in `$XDG_DATA_DIRS`), the per-user one, which would shadow it (the user's data
 //! folder comes first), is removed with the icons made here, and nothing is written again. An entry
 //! not made here (the user's own, a per-user install) is never touched, and none is written beside it.
-//! Nothing is written from a sandbox's or AppImage's run (their own integration does it), from a debug
-//! build, from a program whose path is not UTF-8, or from a run with a profile (every self-test).
+//!
+//! An AppImage's run writes it too, for the AppImage file (`program`), which its updater replaces in place.
+//! AppImage tools (AppImageLauncher, Gear Lever) add an entry of their own, named for the file
+//! (`appimagekit_<hash>-Termpaper.desktop`), not for the app id, so the desktop never takes the windows'
+//! icon from it: the one made here is still written, hidden from the menu (`NoDisplay=true`) beside an
+//! entry of theirs for the same file, so the menu lists Termpaper once.
+//!
+//! Nothing is written from a sandbox's run (Flatpak's, Snap's: their own entry is the windows'), from a
+//! debug build, from a program whose path is not UTF-8, or from a run with a profile (every self-test).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -86,7 +94,7 @@ impl Places {
 }
 
 /// Whether this run may write the entry: not a run with a profile (a self-test), a debug build, or a
-/// run from a sandbox or an AppImage (`var`: the environment).
+/// run from a sandbox (`var`: the environment).
 pub fn wanted(
     profile_run: bool,
     debug_build: bool,
@@ -94,9 +102,18 @@ pub fn wanted(
 ) -> bool {
     !profile_run
         && !debug_build
-        && ["APPIMAGE", "FLATPAK_ID", "SNAP"]
+        && ["FLATPAK_ID", "SNAP"]
             .iter()
             .all(|v| var(v).filter(|x| !x.is_empty()).is_none())
+}
+
+/// The program the entry runs: an AppImage's file (`APPIMAGE`, absolute), whose program (`current`) runs
+/// from a mount that is gone once it ends; else the program itself.
+pub fn program(current: PathBuf, var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    var("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or(current)
 }
 
 /// Whether a run of an app of `identifier` keeps Termpaper's entry: Termpaper's own identity only.
@@ -119,13 +136,40 @@ pub enum Outcome {
     Written,
 }
 
-/// The entry's text for the program at `exe`; None for a path that is not UTF-8 (no Exec for it).
-fn entry(exe: &Path) -> Option<String> {
+/// The entry's text for the program at `exe`, hidden from the menu when another entry lists it there;
+/// None for a path that is not UTF-8 (no Exec for it).
+fn entry(exe: &Path, hidden: bool) -> Option<String> {
     Some(format!(
         "[Desktop Entry]\nType=Application\nName=Termpaper\nComment=Terminal\nExec={}\nIcon={APP_ID}\n\
-         Terminal=false\nCategories=System;TerminalEmulator;\n{TERMINAL_KEYS}StartupWMClass={APP_ID}\n{MADE_HERE}\n",
-        exec_quoted(exe.to_str()?)
+         Terminal=false\nCategories=System;TerminalEmulator;\n{TERMINAL_KEYS}StartupWMClass={APP_ID}\n{}{MADE_HERE}\n",
+        exec_quoted(exe.to_str()?),
+        if hidden { "NoDisplay=true\n" } else { "" }
     ))
+}
+
+/// Another entry in the user's data folder that runs the program at `exe` (an AppImage tool's, named for
+/// the file): not one of the names the windows' entry takes, nor one made here.
+fn listed_elsewhere(places: &Places, exe: &Path) -> Option<PathBuf> {
+    let exe = exe.to_str()?;
+    let ours = names();
+    std::fs::read_dir(places.data_home.join("applications"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "desktop"))
+        .filter(|p| {
+            !ours
+                .iter()
+                .any(|n| p.file_name().is_some_and(|f| f == n.as_str()))
+        })
+        .find(|p| {
+            std::fs::read_to_string(p).is_ok_and(|text| {
+                !text.lines().any(|l| l == MADE_HERE)
+                    && text
+                        .lines()
+                        .any(|l| l.starts_with("Exec=") && l.contains(exe))
+            })
+        })
 }
 
 /// `exe` as an Exec key's program (desktop entry spec): quoted, with `"`, `` ` ``, `$` and `\`
@@ -252,7 +296,7 @@ pub fn ensure(exe: &Path, places: &Places) -> std::io::Result<Outcome> {
     if let Some(theirs) = user.into_iter().find(|p| p.is_file() && !made_here(p)) {
         return Ok(Outcome::Installed(theirs));
     }
-    let text = entry(exe).ok_or_else(|| {
+    let text = entry(exe, listed_elsewhere(places, exe).is_some()).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "the program's path is not UTF-8",
@@ -572,10 +616,65 @@ mod tests {
             "a run with a profile (every self-test)"
         );
         assert!(!wanted(false, true, env(&[])), "a debug build");
-        for var in ["APPIMAGE", "FLATPAK_ID", "SNAP"] {
+        for var in ["FLATPAK_ID", "SNAP"] {
             assert!(!wanted(false, false, env(&[(var, "x")])), "{var}");
         }
         assert!(wanted(false, false, env(&[("SNAP", "")])));
+        // An AppImage has no entry of its own the windows' app id names: it writes one.
+        assert!(wanted(false, false, env(&[("APPIMAGE", "/a/T.AppImage")])));
+    }
+
+    #[test]
+    fn an_appimage_s_entry_runs_its_file_not_its_mounted_program() {
+        let current = PathBuf::from("/tmp/.mount_TermpaXYZ/usr/bin/termpaper");
+        assert_eq!(
+            program(
+                current.clone(),
+                env(&[("APPIMAGE", "/home/me/Apps/T.AppImage")])
+            ),
+            PathBuf::from("/home/me/Apps/T.AppImage")
+        );
+        assert_eq!(program(current.clone(), env(&[])), current);
+        assert_eq!(
+            program(current.clone(), env(&[("APPIMAGE", "rel.AppImage")])),
+            current
+        );
+        assert_eq!(program(current.clone(), env(&[("APPIMAGE", "")])), current);
+    }
+
+    #[test]
+    fn beside_an_appimage_tool_s_entry_for_the_same_file_it_is_hidden_from_the_menu() {
+        let root = scratch("appimage-tool");
+        let at = places(&root);
+        let image = Path::new("/home/me/Applications/Termpaper_0.1.0_amd64.AppImage");
+        let apps = at.data_home.join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        // A tool's entry for another file: no reason to hide.
+        let other = apps.join("appimagekit_0123-Other.desktop");
+        std::fs::write(
+            &other,
+            "[Desktop Entry]\nExec=/home/me/Applications/Other.AppImage\n",
+        )
+        .unwrap();
+        assert_eq!(ensure(image, &at).unwrap(), Outcome::Written);
+        let own = apps.join("termpaper.desktop");
+        assert!(!std::fs::read_to_string(&own).unwrap().contains("NoDisplay"));
+        // AppImageLauncher's for this one: the windows' entry is still written (the desktop takes their
+        // icon from it), out of the menu.
+        let tool = apps.join("appimagekit_4567-Termpaper.desktop");
+        let theirs = "[Desktop Entry]\nName=Termpaper\nExec=/home/me/Applications/Termpaper_0.1.0_amd64.AppImage %U\n";
+        std::fs::write(&tool, theirs).unwrap();
+        assert_eq!(ensure(image, &at).unwrap(), Outcome::Written);
+        let text = std::fs::read_to_string(&own).unwrap();
+        assert!(text.lines().any(|l| l == "NoDisplay=true"), "{text}");
+        assert!(text.lines().any(|l| l == "Icon=termpaper"), "{text}");
+        assert_eq!(std::fs::read_to_string(&tool).unwrap(), theirs);
+        assert_eq!(ensure(image, &at).unwrap(), Outcome::Current);
+        // The tool's entry gone (the AppImage taken out of it): in the menu again.
+        std::fs::remove_file(&tool).unwrap();
+        assert_eq!(ensure(image, &at).unwrap(), Outcome::Written);
+        assert!(!std::fs::read_to_string(&own).unwrap().contains("NoDisplay"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
