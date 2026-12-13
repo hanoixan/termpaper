@@ -47,10 +47,12 @@ fn the_dialogs_folder_is_plain_and_one_it_can_open() {
 #[test]
 fn a_page_starts_with_its_quality_values_and_seed_and_nothing_else() {
     let b: serde_json::Value = serde_json::from_str(&boot(None)).unwrap();
-    assert_eq!(
-        b,
-        serde_json::json!({ "quality": 0.5, "seed": 413, "values": {} })
-    );
+    // A machine with no GPU (a CI runner's virtual display) tells the page so, as it should.
+    let mut expected = serde_json::json!({ "quality": 0.5, "seed": 413, "values": {} });
+    if super::software_gl() {
+        expected["softwareGl"] = serde_json::json!(true);
+    }
+    assert_eq!(b, expected);
     let given = serde_json::json!({
         "quality": 7, "seed": 5_000_000_000u64,
         "values": { "lat": 51.5, "deg": 180, "on": true, "hue": "#ff0000", "9bad": 1, "obj": { "x": 1 }, "long": "x".repeat(300) },

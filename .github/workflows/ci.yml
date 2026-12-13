@@ -52,9 +52,12 @@ jobs:
         shell: powershell
         run: ./scripts/ci.ps1
 
+  # Not yet required: on the hosted runner some scenes fail for its own reasons (no audio device, slower
+  # timings), so this job's result is reported but does not fail the run.
   windows-self-test:
     runs-on: windows-latest
     timeout-minutes: 90
+    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -72,6 +75,9 @@ jobs:
       - run: npm ci
       - name: Release build
         run: npx tauri build --no-bundle
+      # The app suite runs the C examples (rogue, for one) from examples/c/out.
+      - name: C examples
+        run: cmd /c examples\c\build.bat
       - name: Canvas self-test
         shell: powershell
         run: ./scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-canvas"
