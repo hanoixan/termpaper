@@ -207,12 +207,22 @@ describe('updates', () => {
     const linux = read('src-tauri/tauri.linux.conf.json').bundle;
     expect(linux.targets).toEqual(['deb', 'rpm', 'appimage']);
     expect(linux.linux.deb.desktopTemplate).toBe('linux/termpaper.desktop');
-    expect(linux.linux.rpm.desktopTemplate).toBe('linux/termpaper.desktop');
+    // The .rpm's product-named entry (Tauri's) is hidden; the real one is <program>.desktop.
+    expect(linux.linux.rpm.desktopTemplate).toBe('linux/hidden.desktop');
+    expect(text('src-tauri/linux/hidden.desktop')).toMatch(/^Hidden=true$/m);
     // The menu entry runs the program and is the windows' own (their app id is the program's name).
     const entry = text('src-tauri/linux/termpaper.desktop');
     expect(entry).toMatch(/^Exec=\{\{exec\}\}$/m);
     expect(entry).toMatch(/^StartupWMClass=\{\{exec\}\}$/m);
     expect(entry).toMatch(/^Icon=\{\{icon\}\}$/m);
+    expect(entry).not.toMatch(/^Hidden=/m);
+    // Its file is named after that app id in both packages (Wayland desktops find it, and its icon, by that
+    // name): build-linux.sh adds it to the .rpm, renames the .deb's, and checks both packages after the build.
+    const build = text('scripts/release/build-linux.sh');
+    expect(build).toContain('\\"/usr/share/applications/$binary.desktop\\":\\"$entry\\"');
+    expect(build).toContain('mv -- "$repack/root/$apps/$product.desktop" "$repack/root/$apps/$binary.desktop"');
+    expect(build).toContain('The .deb has no $apps/$binary.desktop');
+    expect(build).toContain('The .rpm has no /$apps/$binary.desktop');
     expect(read('src-tauri/tauri.macos.conf.json').bundle.targets).toEqual(['app', 'dmg']);
     const manifest = text('src-tauri/linux/flatpak/manifest.yml');
     // flatpak-spawn --host needs the Flatpak portal's own bus name; the user's files are the host's.

@@ -218,8 +218,10 @@ case "$stage" in
     say "Install $from (sudo apt-get install)"
     sudo apt-get install -y "$old"
     [ "$(dpkg-query -W -f '${Version}' "$package")" = "$from" ] || fail "not $from"
-    [ -x "$exe" ] && [ -f "/usr/share/applications/$product.desktop" ] || fail 'the program or the menu entry is missing'
-    grep -qx "StartupWMClass=$binary" "/usr/share/applications/$product.desktop" || fail 'StartupWMClass'
+    # The entry is named after the windows' app id, the program's name (build-linux.sh), not the product's.
+    [ -x "$exe" ] && [ -f "/usr/share/applications/$binary.desktop" ] || fail 'the program or the menu entry is missing'
+    [ ! -e "/usr/share/applications/$product.desktop" ] || fail "a second entry, $product.desktop"
+    grep -qx "StartupWMClass=$binary" "/usr/share/applications/$binary.desktop" || fail 'StartupWMClass'
     pass "$package $from installed: $exe, its menu entry and icons"
     settings "$data" false
     start "$exe"

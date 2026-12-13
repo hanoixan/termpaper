@@ -57,7 +57,7 @@ The MSI's uninstall keeps them always. An uninstall that fails after closing Ter
 
 ## Linux
 
-All four are for 64-bit x86 Linux, built on Ubuntu 22.04, so they run on it and on anything newer. The `.deb`, the `.rpm` and the Flatpak install a desktop entry (the packages' `Termpaper.desktop`, with `StartupWMClass=termpaper`) and the hicolor icons, so the app menu and the taskbar show Termpaper's icon. Your settings and window sets are in `~/.local/share/com.termpaper.app` (`$XDG_DATA_HOME`), the Flatpak's in `~/.var/app/io.github.hanoixan.Termpaper/data/com.termpaper.app`.
+All four are for 64-bit x86 Linux, built on Ubuntu 22.04, so they run on it and on anything newer. The `.deb`, the `.rpm` and the Flatpak install a desktop entry (the packages' `termpaper.desktop`, named after the windows' app id, with `StartupWMClass=termpaper`; the Flatpak's is `io.github.hanoixan.Termpaper.desktop`) and the hicolor icons, so the app menu and the taskbar show Termpaper's icon. Your settings and window sets are in `~/.local/share/com.termpaper.app` (`$XDG_DATA_HOME`), the Flatpak's in `~/.var/app/io.github.hanoixan.Termpaper/data/com.termpaper.app`.
 
 ### .deb (Debian, Ubuntu, Mint, Pop!_OS)
 

@@ -138,8 +138,20 @@ if [ "$frontend" = 0 ]; then before=',"build":{"beforeBuildCommand":""}'; fi
 target="${CARGO_TARGET_DIR:-$root/src-tauri/target}"
 mkdir -p "$target"
 config="$target/release-linux.conf.json"
-printf '{"version":"%s","bundle":{"active":true,"createUpdaterArtifacts":true}%s%s}\n' \
-  "$version" "$identity" "$before" > "$config"
+# The menu entry is named after the windows' app id, the program's name (<program>.desktop): Wayland desktops
+# take a window's entry, and its icon, by that name (KWin's frame showed its stand-in "W" icon without it).
+# Tauri names its entry after the product (Termpaper.desktop). The .rpm's is hidden (linux/hidden.desktop)
+# and the real one added from here; the .deb's is renamed after the build (its template is the AppImage's
+# too, which must stay visible).
+entry="$target/linux-entry/$binary.desktop"
+mkdir -p "$(dirname "$entry")"
+comment="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bundle"]["shortDescription"])' "$root/src-tauri/tauri.linux.conf.json")"
+sed -e "s|{{name}}|$product|g" -e "s|{{comment}}|$comment|g" -e "s|{{exec}}|$binary|g" -e "s|{{icon}}|$binary|g" \
+  "$root/src-tauri/linux/termpaper.desktop" > "$entry"
+if grep -q '{{' "$entry"; then echo "$entry: a template field is left" >&2; exit 1; fi
+rpm_files="\"linux\":{\"rpm\":{\"files\":{\"/usr/share/applications/$binary.desktop\":\"$entry\"}}}"
+printf '{"version":"%s","bundle":{"active":true,"createUpdaterArtifacts":true,%s}%s%s}\n' \
+  "$version" "$rpm_files" "$identity" "$before" > "$config"
 
 bundle="$target/release/bundle"
 # This build's packages only: an earlier build's would be taken for them.
@@ -177,6 +189,25 @@ for found in "${#debs[@]}:deb" "${#rpms[@]}:rpm" "${#images[@]}:AppImage"; do
 done
 image="${images[0]}"
 [ -f "$image.sig" ] || { echo "The build made no $image.sig" >&2; exit 1; }
+
+# The .deb's entry renamed to <program>.desktop (above), its checksum line with it. Repacked as root's
+# files, compressed with xz, which every dpkg reads (Ubuntu's own default, zstd, older Debian's does not).
+apps=usr/share/applications
+repack="$(mktemp -d)"
+dpkg-deb -R "${debs[0]}" "$repack/root"
+mv -- "$repack/root/$apps/$product.desktop" "$repack/root/$apps/$binary.desktop"
+sed -i "s|  $apps/$product\.desktop\$|  $apps/$binary.desktop|" "$repack/root/DEBIAN/md5sums"
+dpkg-deb --root-owner-group -Zxz -b "$repack/root" "${debs[0]}" > /dev/null
+rm -r -- "${repack:?}"
+# Each package's visible entry is <program>.desktop, and the .rpm's product-named one is hidden.
+deb_list="$(dpkg-deb -c "${debs[0]}")"
+grep -q " \./$apps/$binary\.desktop\$" <<< "$deb_list" || { echo "The .deb has no $apps/$binary.desktop" >&2; exit 1; }
+if grep -q " \./$apps/$product\.desktop\$" <<< "$deb_list"; then echo "The .deb still has $apps/$product.desktop" >&2; exit 1; fi
+grep -q "  $apps/$binary\.desktop\$" <(dpkg-deb --ctrl-tarfile "${debs[0]}" | tar -xO ./md5sums) ||
+  { echo "The .deb's md5sums do not name $apps/$binary.desktop" >&2; exit 1; }
+if command -v rpm > /dev/null; then
+  rpm -qlp "${rpms[0]}" 2> /dev/null | grep -qx "/$apps/$binary.desktop" || { echo "The .rpm has no /$apps/$binary.desktop" >&2; exit 1; }
+fi
 mkdir -p "$out_dir"
 cp -f "${debs[0]}" "${rpms[0]}" "$image" "$image.sig" "$out_dir/"
 signed=("$(basename "${debs[0]}")" "$(basename "${rpms[0]}")" "$(basename "$image")")

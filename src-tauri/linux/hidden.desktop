@@ -1,0 +1,8 @@
+# The .rpm's <product name>.desktop, the one Tauri's bundler always makes. Hidden: it counts as not there
+# (the Desktop Entry spec). The real entry is <program>.desktop, which scripts/release/build-linux.sh adds,
+# named after the windows' app id (the program's name) so Wayland desktops find their icon by it.
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Exec={{exec}}
+Hidden=true

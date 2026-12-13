@@ -20,7 +20,7 @@
       },
       "rpm": {
         "release": "1",
-        "desktopTemplate": "linux/termpaper.desktop"
+        "desktopTemplate": "linux/hidden.desktop"
       },
       "appimage": {
         "bundleMediaFramework": false
