@@ -1120,7 +1120,7 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
     let path = applog::init(&dir).map_err(|e| e.to_string())?;
     applog::started(&format!(
         "Termpaper {} started; log {}",
-        env!("CARGO_PKG_VERSION"),
+        env!("TERMPAPER_VERSION"),
         path.display()
     ));
     // Settings' detailed log, at once: info lines from the start (its line writes the start line first,
@@ -1898,7 +1898,7 @@ pub fn run() {
                 {
                     Ok(path) => applog::started(&format!(
                         "Termpaper {} started; log {} (not at first: {early})",
-                        env!("CARGO_PKG_VERSION"),
+                        env!("TERMPAPER_VERSION"),
                         path.display()
                     )),
                     Err(e) => eprintln!("cannot open the log: {e}"),

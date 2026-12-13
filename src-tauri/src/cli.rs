@@ -2,7 +2,7 @@ use clap::Parser;
 use std::ffi::OsString;
 
 #[derive(Parser, Debug, Clone, Default)]
-#[command(name = "termpaper", version)]
+#[command(name = "termpaper", version = env!("TERMPAPER_VERSION"))]
 pub struct Args {
     /// Shell executable to launch
     #[arg(short, long)]

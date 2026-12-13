@@ -364,7 +364,7 @@ pub fn start(app: &tauri::AppHandle) {
 /// The app, as hello and app.info tell it.
 fn info() -> Value {
     json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": env!("TERMPAPER_VERSION"),
         "pid": std::process::id(),
         "platform": std::env::consts::OS,
         "exe": std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()),

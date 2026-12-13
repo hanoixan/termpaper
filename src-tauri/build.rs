@@ -271,24 +271,33 @@ fn write_if_changed(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// The app's identifier for the code (lib.rs `IDENTIFIER`, which names the log's and settings' folders
-/// before Tauri runs): tauri.conf.json's, or the one a build's `--config` gives (the Tauri CLI hands it
-/// over as TAURI_CONFIG, JSON), as Tauri's own folders have it.
+/// The app's identifier and version for the code that runs before Tauri does: tauri.conf.json's, or the
+/// ones a build's `--config` gives (the Tauri CLI hands it over as TAURI_CONFIG, JSON), as Tauri's own
+/// have them. The identifier (lib.rs `IDENTIFIER`) names the log's and settings' folders; the version is
+/// `--version`'s and the log's first line's (`TERMPAPER_VERSION`): Cargo.toml's is not the release's, which
+/// the build scripts give with `--version`.
 fn identifier() {
     println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let conf = json(&Path::new(&manifest).join("tauri.conf.json"));
     let given = std::env::var("TAURI_CONFIG")
         .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|v| v["identifier"].as_str().map(str::to_string));
-    let id = given.unwrap_or_else(|| {
-        conf["identifier"]
-            .as_str()
-            .expect("tauri.conf.json: identifier")
-            .to_string()
-    });
-    println!("cargo:rustc-env=TERMPAPER_IDENTIFIER={id}");
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    for (key, var) in [
+        ("identifier", "TERMPAPER_IDENTIFIER"),
+        ("version", "TERMPAPER_VERSION"),
+    ] {
+        let value = given
+            .as_ref()
+            .and_then(|v| v[key].as_str().map(str::to_string))
+            .unwrap_or_else(|| {
+                conf[key]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("tauri.conf.json: {key}"))
+                    .to_string()
+            });
+        println!("cargo:rustc-env={var}={value}");
+    }
 }
 
 /// Windows: the proxy/stub for the default terminal's handoff interfaces (`ITerminalHandoff3`), MIDL's

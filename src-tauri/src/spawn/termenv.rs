@@ -98,7 +98,7 @@ pub fn own() -> Vec<(String, String)> {
     let mut own = vec![
         ("COLORTERM", "truecolor"),
         ("TERM_PROGRAM", "Termpaper"),
-        ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+        ("TERM_PROGRAM_VERSION", env!("TERMPAPER_VERSION")),
     ];
     if !cfg!(windows) {
         own.insert(0, ("TERM", "xterm-256color"));
