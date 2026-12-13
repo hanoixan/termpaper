@@ -51,6 +51,15 @@ jobs:
       - name: scripts/ci.ps1
         shell: powershell
         run: ./scripts/ci.ps1
+      # TEMPORARY (diagnosing the tests' ConPTY): what the tests had beside them, and the copy they made.
+      - name: ConPTY files (diagnostic)
+        if: always()
+        shell: powershell
+        run: |
+          Get-ChildItem src-tauri/target/debug -File | Where-Object Name -match 'conpty|OpenConsole|handoff' | Format-Table Name, Length, LastWriteTime
+          Get-ChildItem "$env:LOCALAPPDATA" -Directory | Format-Table Name
+          if (Test-Path "$env:LOCALAPPDATA\com.termpaper.app\conpty") { Get-ChildItem "$env:LOCALAPPDATA\com.termpaper.app\conpty" -Recurse | Format-Table FullName, Length }
+          whoami /groups | Select-String -Pattern 'Mandatory Label|Administrators'
 
   # Not yet required: on the hosted runner some scenes fail for its own reasons (no audio device, slower
   # timings), so this job's result is reported but does not fail the run.
