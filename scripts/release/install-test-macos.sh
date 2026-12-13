@@ -137,7 +137,7 @@ case "$stage" in
     [ -n "$(pids)" ] || fail "the app is not running at the click (its window closed, or it ended): see $log"
     say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart (it opened without the focus, so it may be behind other windows: its Dock icon is Termpaper Install Test)"
     wait_click "$click_wait" "it restarted as $to" '[ -n "$(pids)" ]' log_has "$at" "install: App $to"
-    wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken, '
     [ "$(version_in_applications)" = "$to" ] || fail "the app in Applications is not $to"
     pass "the app in Applications replaced by $to's"
     kept
@@ -162,7 +162,7 @@ case "$stage" in
     [ -n "$(pids)" ] || fail "the app is not running at the click (its window closed, or it ended): see $log"
     say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart (it opened without the focus, so it may be behind other windows: its Dock icon is Termpaper Install Test)"
     wait_click "$click_wait" "it restarted as $to" '[ -n "$(pids)" ]' log_has "$at" "install: App $to"
-    wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken, '
     kept
     stop
     say 'Uninstall (the app out of Applications)'

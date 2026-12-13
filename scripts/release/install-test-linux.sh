@@ -240,8 +240,12 @@ case "$stage" in
     eval "$alive" || fail "the app is not running at the click (its window closed, or it ended): see $log"
     say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart (it opened without the focus, so it may be behind other windows: its taskbar entry is Termpaper)"
     wait_click "$click_wait" "it restarted as $to" "$alive" log_has "$log" "$at" "install: Deb $to"
-    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
-    ! kill -0 "$pid" 2> /dev/null || fail "the old run ($pid) still runs"
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken, '
+    # A restart runs the new program in place (the same process, its shells kept): none runs the old one.
+    for p in $(pids_of "$exe"); do
+      if readlink "/proc/$p/exe" | grep -q ' (deleted)$'; then fail "the run $p still runs the replaced program"; fi
+    done
+    pass "it runs the new program ($to), none the replaced one"
     kept "$data"
     stop "$exe"
     say 'Uninstall (sudo apt-get remove)'
@@ -277,7 +281,7 @@ case "$stage" in
     eval "$alive" || fail "the app is not running at the click (its window closed, or it ended): see $log"
     say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart (it opened without the focus, so it may be behind other windows: its taskbar entry is Termpaper)"
     wait_click "$click_wait" "it restarted as $to" "$alive" log_has "$log" "$at" "install: AppImage $to"
-    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken, '
     [ -x "$image" ] || fail "$image is gone"
     cmp -s "$image" "$(file_in "$builds/$to" '*.AppImage')" || fail "$image is not $to's AppImage"
     pass "$image replaced by $to's, under the same name"
