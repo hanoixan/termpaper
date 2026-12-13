@@ -1547,17 +1547,18 @@ pub mod mac {
 
     // ----- the dev harness -----
 
+    /// An accessory's parts: the catcher, the window, its web view and the accessory's controller.
+    pub(crate) type Parts = (
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+        Retained<AnyObject>,
+    );
+
     /// The accessory's parts for `label` (main thread): the catcher, the window, its web view and the
     /// accessory's controller (bar_cover.rs).
     #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
-    pub(crate) fn parts(
-        label: &str,
-    ) -> Option<(
-        Retained<AnyObject>,
-        Retained<AnyObject>,
-        Retained<AnyObject>,
-        Retained<AnyObject>,
-    )> {
+    pub(crate) fn parts(label: &str) -> Option<Parts> {
         ATTACHED.with(|all| {
             all.borrow().get(label).map(|a| {
                 (
