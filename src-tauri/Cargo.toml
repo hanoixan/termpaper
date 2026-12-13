@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 # The oldest Rust the checks run on (WSL); the code needs at least 1.88 (slice::as_chunks). No
 # rust-toolchain.toml: pinning one would download that toolchain on every host.
-rust-version = "1.91"
+rust-version = "1.92"
 
 [lib]
 name = "termpaper_lib"
@@ -32,7 +32,7 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 which = "7"
 ctrlc = "3"
-rfd = "0.15"
+rfd = "0.18"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 fontdb = "0.24.0"

@@ -3,10 +3,11 @@
 #
 #   cargo deny --config ../deny.toml check advisories
 #
-# scripts/ci.ps1, scripts/ci-wsl.sh and release.yml's first job run it (cargo-deny 0.21.0, the last that
-# builds on Rust 1.91, Termpaper's rust-version). Every target counts, so a crate only Linux or macOS
-# builds is checked on Windows too. A flaw, an unsound API or a yanked crate fails the check unless it
-# is listed below with why it is accepted; take an entry out when its crate is updated past it.
+# scripts/ci.ps1 and release.yml's first job run it (cargo-deny 0.21.0; 0.22 needs Rust 1.95). It reads
+# Cargo.lock for every target, whatever the machine, so a crate only Linux or macOS builds is checked on
+# Windows too, and a run on another system would find the same. A flaw, an unsound API or a yanked
+# crate fails the check unless it is listed below with why it is accepted; take an entry out when its
+# crate is updated past it.
 
 [graph]
 all-features = true
@@ -19,10 +20,4 @@ ignore = [
     # glib-macros, and tao, wry and muda need GTK 3 on Linux. A procedural macro: it runs at build time
     # only and is not in the program.
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: build time only, via gtk-rs 0.18 (GTK 3), which Tauri needs on Linux" },
-    # Unmaintained, no flaw: zbus 5's crates, replaced by zbus 6's. rfd 0.15 (the file dialogs) reaches
-    # them through ashpd 0.11, the XDG portal on Linux. rfd 0.18 drops ashpd, but needs Rust 1.92 and a
-    # change to file_dialog.rs, and the Linux portal dialog checked by hand.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant 5: via rfd 0.15 -> ashpd 0.11 -> zbus 5 (Linux file dialogs); rfd 0.18 drops it" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names 4: via rfd 0.15 -> ashpd 0.11 -> zbus 5 (Linux file dialogs); rfd 0.18 drops it" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5: via rfd 0.15 -> ashpd 0.11 -> zbus 5 (Linux file dialogs); rfd 0.18 drops it" },
 ]

@@ -153,7 +153,7 @@ fn interrupt_signal() {
     // SAFETY: a zeroed sigaction is a valid starting value, and `nothing` is async-signal-safe.
     ONCE.call_once(|| unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = nothing as usize;
+        action.sa_sigaction = nothing as *const () as usize;
         action.sa_flags = 0;
         libc::sigemptyset(&mut action.sa_mask);
         libc::sigaction(libc::SIGURG, &action, std::ptr::null_mut());

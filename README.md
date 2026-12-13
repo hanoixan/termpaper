@@ -32,7 +32,7 @@ No release is published yet: until the first one, build Termpaper from source (b
 Prerequisites, on every platform:
 
 - **Node.js** 18 or later, with npm
-- **Rust** 1.91 or later ([rustup](https://rustup.rs/))
+- **Rust** 1.92 or later ([rustup](https://rustup.rs/))
 - **Python** 3.10 or later, for the Python client and examples
 - A C compiler, for the C examples: MinGW `gcc` on Windows, `cc` on Linux and macOS
 
