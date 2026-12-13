@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a feature or a larger change, to talk it over before anyone writes it.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A change to the protocol's wire format starts in [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) instead. `docs/architecture-proposals.md` lists larger changes already known to be wanted.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways around it you have tried or thought of.
