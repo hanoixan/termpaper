@@ -218,4 +218,4 @@ else
 fi
 if [ "$detach" -eq 1 ] && [ "$soak" -eq 1 ]; then echo "started: it ends by itself at its time, or early with scripts/soak.sh --stop"
 elif [ "$detach" -eq 1 ] && [ ${#auto_only[@]} -gt 0 ]; then echo "started: it finishes by itself after the last automatic step"
-elif [ "$detach" -eq 1 ]; then echo "started: it runs until the user finishes it"; else echo "the harness quit"; fi
+elif [ "$detach" -eq 1 ]; then echo "started: it finishes by itself once the last manual step is answered"; else echo "the harness quit"; fi

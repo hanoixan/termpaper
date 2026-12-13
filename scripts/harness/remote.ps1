@@ -1,7 +1,7 @@
 # The dev harness on another machine, from Windows over SSH: the Linux test machine (native Linux, KDE) or
 # the Mac test machine.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All] [-AllowFocus]
+#   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly | -Manual <id,id>] [-All] [-AllowFocus] [-Release]
 #   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action start -Plan [-Check smoke|all] [-All]
 #   powershell -File scripts\harness\remote.ps1 -Target linux|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
 #                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
@@ -18,6 +18,7 @@
 #            steps alone, finished by the harness itself, and neither window takes the focus.
 #            -AllowFocus: run.sh --allow-focus, the steps marked takesFocus run too (they take the focus from
 #            that machine's desktop; otherwise they are not run, neither passed nor failed).
+#            -Release: run.sh --release, the steps kept for the release tests run too (restore's dialog-glance).
 #            -Manual a,b: run.sh --manual a,b, only those manual steps asked (every automatic one runs, the
 #            other manual ones are "not rechecked"); run.sh refuses an id the check has no manual step by,
 #            naming them, before anything starts there. run.ps1 -Check <name> -ListManual lists them here.
@@ -52,6 +53,7 @@ param(
   [string[]]$Manual = @(),
   [switch]$All,
   [switch]$AllowFocus,
+  [switch]$Release,
   [switch]$Plan,
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
@@ -140,11 +142,12 @@ switch ($Action) {
     $manualArg = if ($Manual.Count -gt 0) { " --manual '$($Manual -join ',')'" } else { '' }
     $allArg = if ($All) { ' --all' } else { '' }
     $focusArg = if ($AllowFocus) { ' --allow-focus' } else { '' }
+    $releaseArg = if ($Release) { ' --release' } else { '' }
     if ($Plan) {
-      Remote "bash '$dir/scripts/harness/run.sh' --no-build --plan --check '$Check' --platform $platform$allArg$focusArg"
+      Remote "bash '$dir/scripts/harness/run.sh' --no-build --plan --check '$Check' --platform $platform$allArg$focusArg$releaseArg"
       return
     }
-    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg$focusArg"
+    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg$manualArg$allArg$focusArg$releaseArg"
   }
   'collect' {
     New-Item -ItemType Directory -Force (Join-Path $repo 'harness-results') | Out-Null
