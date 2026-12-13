@@ -3,11 +3,10 @@
  * every automatic step by itself, in order, from the start: its verdict is its own checks' (pass when
  * every one passes, fail otherwise, skip when the step does not apply here), and its line ticks. Only a
  * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
- * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
- * scripted user (fake-user.ts) answers the manual steps through the same controls. With --auto-only the
- * manual steps are not run, and the harness finishes by itself once the last automatic step ends, as it
- * does whenever the run asked for no hand (no manual step enabled). With --manual only the manual steps it
- * names are asked: the others are "not rechecked", as the summary says. Without it, a manual step the
+ * end the harness finishes by itself, as Finish would; Finish, pressed sooner, ends the run early. With
+ * --fake-user a scripted user (fake-user.ts) answers the manual steps through the same controls, Finish
+ * too. With --auto-only the manual steps are not run. With --manual only the manual steps it names are
+ * asked: the others are "not rechecked", as the summary says. Without it, a manual step the
  * regression schedule finds stable and not due is not asked ("regression: not due"); each line's tooltip
  * says what the schedule said of it.
  *
@@ -408,9 +407,6 @@ async function start(): Promise<void> {
   const failures = $('failures');
   finish.hidden = true;
 
-  /** Whether the run has asked for a hand: with none asked, no one need be at the window, and it finishes by itself. */
-  let askedAHand = false;
-
   /** The run: every step in order, the automatic ones by themselves, a manual one waiting for its answer. */
   const runAll = async () => {
     for (const row of rows) {
@@ -420,7 +416,6 @@ async function start(): Promise<void> {
       if (row.step.kind === 'auto') {
         await row.runAuto();
       } else {
-        askedAHand = true;
         banner.hidden = false;
         banner.textContent = `Your turn: step ${rows.indexOf(row) + 1}, ${row.step.title}.`;
         // The step the run was cut short at, its commands run already: asked without them.
@@ -431,7 +426,7 @@ async function start(): Promise<void> {
     for (const r of rows) r.li.classList.remove('current');
   };
 
-  /** The end: what failed, each with Retry, and Finish. */
+  /** The end: what failed, each with Retry (a scripted user's), and Finish. */
   const showEnd = () => {
     const failed = autos().filter((r) => r.verdict === 'fail');
     progress.textContent = failed.length
@@ -496,9 +491,9 @@ async function start(): Promise<void> {
     : null;
   await runAll();
   showEnd();
-  // No one need be at a run that asked for no hand (--auto-only, or no manual step enabled): it finishes
-  // as Finish would. A scripted user presses Finish itself.
-  if (init.autoOnly || (!init.fakeUser && !askedAHand)) finishRun();
+  // Every step is done and every manual one answered: the run finishes as Finish would, failures and all
+  // (to try one again, run the check again). A scripted user presses Finish itself.
+  if (!init.fakeUser) finishRun();
   await scripted;
 }
 
