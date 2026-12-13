@@ -222,9 +222,15 @@ describe('updates', () => {
     expect(build).toContain('\\"/usr/share/applications/$binary.desktop\\":\\"$entry\\"');
     expect(build).toContain('mv -- "$repack/root/$apps/$product.desktop" "$repack/root/$apps/$binary.desktop"');
     expect(build).toContain('The .deb has no $apps/$binary.desktop');
+    // Repacked with gzip, as Tauri makes it: build-flatpak.sh reads the .deb's data.tar.gz.
+    expect(build).toContain('dpkg-deb --root-owner-group -Zgzip -b');
+    expect(text('scripts/release/build-flatpak.sh')).toContain('data.tar.gz');
     expect(build).toContain('The .rpm has no /$apps/$binary.desktop');
     expect(read('src-tauri/tauri.macos.conf.json').bundle.targets).toEqual(['app', 'dmg']);
     const manifest = text('src-tauri/linux/flatpak/manifest.yml');
+    // The Flatpak's entry is named after its ID, which is its windows' app id too (backend.rs's app_id).
+    expect(manifest).toContain('install -Dm644 app.desktop /app/share/applications/@ID@.desktop');
+    expect(text('src-tauri/linux/flatpak/app.desktop')).toMatch(/^StartupWMClass=@ID@$/m);
     // flatpak-spawn --host needs the Flatpak portal's own bus name; the user's files are the host's.
     expect(manifest).toContain('--talk-name=org.freedesktop.Flatpak');
     expect(manifest).toContain('--filesystem=host');

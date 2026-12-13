@@ -59,8 +59,9 @@ if [ "$test_identity" = 1 ]; then
 else
   id='io.github.hanoixan.Termpaper'; name='Termpaper'; binary='termpaper'; file='Termpaper'
 fi
-# The .deb's program must be the one this identity names.
-ar p "$deb" data.tar.gz 2>/dev/null | tar -tzf - | grep -qxE "(\./)?usr/bin/$binary" ||
+# The .deb's program must be the one this identity names. The whole listing is read (grep without -q): one
+# cut short would end tar with SIGPIPE, which pipefail takes for a failure.
+ar p "$deb" data.tar.gz 2>/dev/null | tar -tzf - | grep -xE "(\./)?usr/bin/$binary" > /dev/null ||
   { echo "$deb has no usr/bin/$binary: build it with the same identity" >&2; exit 2; }
 
 work="${FLATPAK_WORK_DIR:-$root/src-tauri/target/flatpak}"

@@ -191,13 +191,14 @@ image="${images[0]}"
 [ -f "$image.sig" ] || { echo "The build made no $image.sig" >&2; exit 1; }
 
 # The .deb's entry renamed to <program>.desktop (above), its checksum line with it. Repacked as root's
-# files, compressed with xz, which every dpkg reads (Ubuntu's own default, zstd, older Debian's does not).
+# files, with gzip as Tauri made it (build-flatpak.sh reads its data.tar.gz; Ubuntu's own default, zstd,
+# older Debian's dpkg does not read).
 apps=usr/share/applications
 repack="$(mktemp -d)"
 dpkg-deb -R "${debs[0]}" "$repack/root"
 mv -- "$repack/root/$apps/$product.desktop" "$repack/root/$apps/$binary.desktop"
 sed -i "s|  $apps/$product\.desktop\$|  $apps/$binary.desktop|" "$repack/root/DEBIAN/md5sums"
-dpkg-deb --root-owner-group -Zxz -b "$repack/root" "${debs[0]}" > /dev/null
+dpkg-deb --root-owner-group -Zgzip -b "$repack/root" "${debs[0]}" > /dev/null
 rm -r -- "${repack:?}"
 # Each package's visible entry is <program>.desktop, and the .rpm's product-named one is hidden.
 deb_list="$(dpkg-deb -c "${debs[0]}")"

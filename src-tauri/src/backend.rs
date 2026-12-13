@@ -315,12 +315,26 @@ pub fn set_memory_pressure() {
     }));
 }
 
+/// The windows' app id where it is not the program's name (GTK's default, which the packages' desktop
+/// entry is named after: `termpaper.desktop`): in the Flatpak, its ID, which its entry is named after
+/// (`<ID>.desktop`). Wayland desktops take a window's entry, and its icon, by its app id: KWin matched
+/// the Flatpak's windows to the program's name, found no entry, and drew its stand-in icon. Set as
+/// GTK's program name before GTK starts (the Wayland app id, and X11's WM_CLASS, which the entry's
+/// `StartupWMClass` names).
+#[cfg(any(target_os = "linux", test))]
+pub fn app_id(flatpak_id: Option<&str>) -> Option<&str> {
+    flatpak_id.filter(|id| !id.is_empty())
+}
+
 /// GTK started here, on the main thread, before tao's event loop asks for it (where a failure is a
 /// panic; a GTK started here is the one tao gets). When X11 was chosen (`prepare`) and GTK cannot start
 /// on it, Wayland is tried, and the log says so. Err with why when GTK starts on nothing, for the
 /// caller to say instead of a panic.
 #[cfg(target_os = "linux")]
 pub fn start_gtk() -> Result<(), String> {
+    if let Some(id) = app_id(std::env::var("FLATPAK_ID").ok().as_deref()) {
+        gtk::glib::set_prgname(Some(id));
+    }
     let Err(e) = gtk::init() else {
         return Ok(());
     };
@@ -379,6 +393,17 @@ fn xlib_threads() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_flatpak_s_windows_have_its_id_for_their_app_id() {
+        assert_eq!(
+            super::app_id(Some("io.github.hanoixan.Termpaper")),
+            Some("io.github.hanoixan.Termpaper")
+        );
+        // Elsewhere GTK's own: the program's name.
+        assert_eq!(super::app_id(None), None);
+        assert_eq!(super::app_id(Some("")), None);
+    }
+
     use super::*;
 
     #[test]

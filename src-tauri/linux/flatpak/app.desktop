@@ -13,4 +13,4 @@ X-TerminalArgTitle=--title=
 X-TerminalArgDir=--working-directory=
 X-TerminalArgHold=--hold
 StartupNotify=true
-StartupWMClass=@BINARY@
+StartupWMClass=@ID@
