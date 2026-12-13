@@ -149,9 +149,17 @@ comment="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["bun
 sed -e "s|{{name}}|$product|g" -e "s|{{comment}}|$comment|g" -e "s|{{exec}}|$binary|g" -e "s|{{icon}}|$binary|g" \
   "$root/src-tauri/linux/termpaper.desktop" > "$entry"
 if grep -q '{{' "$entry"; then echo "$entry: a template field is left" >&2; exit 1; fi
-rpm_files="\"linux\":{\"rpm\":{\"files\":{\"/usr/share/applications/$binary.desktop\":\"$entry\"}}}"
+# The .deb's scripts (x-terminal-emulator) name this identity's program: /usr/bin/termpaper is not the test
+# identity's, and update-alternatives refused it, which left its package unconfigured.
+for script in postinst prerm; do
+  sed "s|/usr/bin/termpaper\b|/usr/bin/$binary|g" "$root/src-tauri/linux/deb/$script" > "$target/linux-entry/$script"
+  chmod 755 "$target/linux-entry/$script"
+done
+grep -q "/usr/bin/$binary 30\$" "$target/linux-entry/postinst" || { echo "postinst does not name /usr/bin/$binary" >&2; exit 1; }
+linux="\"linux\":{\"rpm\":{\"files\":{\"/usr/share/applications/$binary.desktop\":\"$entry\"}},"
+linux+="\"deb\":{\"postInstallScript\":\"$target/linux-entry/postinst\",\"preRemoveScript\":\"$target/linux-entry/prerm\"}}"
 printf '{"version":"%s","bundle":{"active":true,"createUpdaterArtifacts":true,%s}%s%s}\n' \
-  "$version" "$rpm_files" "$identity" "$before" > "$config"
+  "$version" "$linux" "$identity" "$before" > "$config"
 
 bundle="$target/release/bundle"
 # This build's packages only: an earlier build's would be taken for them.

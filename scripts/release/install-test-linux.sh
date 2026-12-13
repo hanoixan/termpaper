@@ -323,7 +323,7 @@ case "$stage" in
 
   cleanup)
     for dir in "$data" "$flatpak_data" "$HOME/.cache/$id" "$HOME/.cache/$binary" "$HOME/.local/share/$binary" "$work"; do
-      case "$dir" in *installtest* | "$HOME/termpaper-itest") ;; *) fail "not the test identity's: $dir" ;; esac
+      case "$dir" in *installtest* | "$flatpak_data" | "$HOME/termpaper-itest") ;; *) fail "not the test identity's: $dir" ;; esac
       if [ -d "$dir" ]; then rm -r -- "$dir"; echo "removed $dir"; fi
     done
     say 'Clean (packages and runtimes, if any, are removed with apt-get and flatpak: see the steps)'

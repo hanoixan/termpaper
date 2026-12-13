@@ -226,6 +226,9 @@ describe('updates', () => {
     expect(build).toContain('dpkg-deb --root-owner-group -Zgzip -b');
     expect(text('scripts/release/build-flatpak.sh')).toContain('data.tar.gz');
     expect(build).toContain('The .rpm has no /$apps/$binary.desktop');
+    // The .deb's scripts register and withdraw this identity's own program (the test identity's is not termpaper).
+    expect(build).toContain(String.raw`sed "s|/usr/bin/termpaper\b|/usr/bin/$binary|g" "$root/src-tauri/linux/deb/$script"`);
+    expect(build).toContain('\\"postInstallScript\\":\\"$target/linux-entry/postinst\\"');
     expect(read('src-tauri/tauri.macos.conf.json').bundle.targets).toEqual(['app', 'dmg']);
     const manifest = text('src-tauri/linux/flatpak/manifest.yml');
     // The Flatpak's entry is named after its ID, which is its windows' app id too (backend.rs's app_id).
