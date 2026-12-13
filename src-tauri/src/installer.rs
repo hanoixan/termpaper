@@ -925,6 +925,14 @@ pub(crate) mod win {
         ok != 0 && value != 0
     }
 
+    /// Whether this process runs elevated (tests: an elevated administrator's new files are owned by
+    /// the Administrators group, not the user).
+    #[cfg(test)]
+    pub fn process_elevated() -> bool {
+        // SAFETY: returns a pseudo-handle; no preconditions.
+        token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY).is_some_and(|t| elevated(t.raw()))
+    }
+
     /// This process's user's SID.
     pub fn current_user() -> Option<String> {
         // SAFETY: returns a pseudo-handle; no preconditions.
@@ -1438,7 +1446,10 @@ mod tests {
             std::process::id()
         ));
         std::fs::write(&file, "{}").unwrap();
-        assert!(win::owned_by_user(&file));
+        // Elevated (a CI runner), the new file is the Administrators group's: rightly not the user's.
+        if !win::process_elevated() {
+            assert!(win::owned_by_user(&file));
+        }
         std::fs::remove_file(&file).unwrap();
         // A system file is TrustedInstaller's; a missing one is no one's.
         let system = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
