@@ -326,6 +326,33 @@ zle -N __termpaper_line_init
 if ! { autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init __termpaper_line_init; } 2>/dev/null; then
   zle -N zle-line-init __termpaper_line_init
 fi
+# The stopped command's status as it ends, from the job table: zsh 5.9's `wait` answers 255 for a job
+# that was stopped and went on in the background (bg), whatever its status. With NOTIFY off the ended
+# job is still in the table when TRAPCHLD runs (with it on, zsh reports and drops it first): `done`
+# for 0, else `exit <n>`, which for such a job is the raw wait status (6 is 1536). A TRAPCHLD of the
+# user's runs after.
+__termpaper_status=
+__termpaper_chld() {
+  local j v
+  for j in ${(k)jobstates}; do
+    v=${jobstates[$j]}
+    [[ $v == done:*:$__termpaper_pid=* ]] || continue
+    v=${v##*:$__termpaper_pid=}
+    case $v in
+      done) __termpaper_status=0 ;;
+      exit\ <->) v=${v#exit }; (( v > 255 )) && v=$(( v >> 8 )); __termpaper_status=$v ;;
+    esac
+  done
+}
+__termpaper_watch() {
+  setopt no_notify  # an ended job is reported at the next prompt, where the shell exits
+  (( $+functions[TRAPCHLD] )) && functions[__termpaper_user_chld]=$functions[TRAPCHLD]
+  TRAPCHLD() {
+    __termpaper_chld
+    (( $+functions[__termpaper_user_chld] )) && __termpaper_user_chld "$@"
+    return 0
+  }
+}
 __termpaper_precmd() {
   local s=$? j w
   case $__termpaper_state in
@@ -335,15 +362,19 @@ __termpaper_precmd() {
       done
       [[ -n $__termpaper_pid ]] || exit $s
       __termpaper_state=stopped
+      __termpaper_watch
       ;;
     stopped)
       for j in ${(k)jobstates}; do
         [[ ${jobstates[$j]} == *:$__termpaper_pid=* ]] && return $s
       done
-      # 127: no such job any more, fg having waited for it: its status is fg's.
+      # 127: no such job any more, fg having waited for it: its status is fg's. Else it ended in the
+      # background: its status as TRAPCHLD saw it, or what wait says.
       wait $__termpaper_pid 2>/dev/null
       w=$?
-      (( w == 127 )) || s=$w
+      if (( w != 127 )); then
+        [[ -n $__termpaper_status ]] && s=$__termpaper_status || s=$w
+      fi
       exit $s
       ;;
   esac
