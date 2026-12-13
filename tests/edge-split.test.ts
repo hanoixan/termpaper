@@ -3,7 +3,7 @@
  * the mouse is near, the dwell before the handle shows, the handle's coming
  * and going, and the pull that makes the split, or is canceled.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import {
@@ -177,7 +177,7 @@ describe('a pane\'s edge handle and its pull', () => {
   let pulls: [Edge, number][];
   let minShare: number;
   let page: (x: number, y: number) => boolean;
-  let focus: ReturnType<typeof vi.fn>;
+  let focus: Mock<() => void>;
   /** What is under the handle (document.elementsFromPoint, which jsdom lacks). */
   let under: Element;
   /** The pane's IntersectionObserver's callback: whether the pane is in sight. */

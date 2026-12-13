@@ -100,6 +100,22 @@ try {
     }
     & (Join-Path $venv 'Scripts\reuse.exe') --root $repo lint --quiet
   }
+  # Published advisories (deny.toml lists the accepted ones, with why). cargo-deny, pinned, in target\tools.
+  Step 'cargo deny advisories (src-tauri, harness)' {
+    $tools = Join-Path $repo 'target\tools'
+    $deny = Join-Path $tools 'bin\cargo-deny.exe'
+    if (-not (Test-Path $deny)) { cargo install -q --locked --root $tools cargo-deny --version 0.21.0 }
+    $failed = $false
+    foreach ($dir in 'src-tauri', 'harness') {
+      Push-Location (Join-Path $repo $dir)
+      & $deny deny --config (Join-Path $repo 'deny.toml') check advisories
+      if ($LASTEXITCODE -ne 0) { $failed = $true }
+      Pop-Location
+    }
+    $global:LASTEXITCODE = [int]$failed
+  }
+  # npm's advisories: none accepted, what ships or not.
+  Step 'npm audit' { npm audit --prefix $repo }
   Step 'C client vectors (clients/c/tests)' { cmd /c (Join-Path $repo 'clients\c\tests\build.bat') }
   Step 'C examples: build and parity (examples/c)' { cmd /c (Join-Path $repo 'examples\c\build.bat') }
   # pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.

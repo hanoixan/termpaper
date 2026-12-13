@@ -231,7 +231,7 @@ describe('CanvasHost', () => {
       const t = setup();
       const record = t.host.create('a', 4, 4);
       const page = t.pages[0];
-      page.snapshot = vi.fn(() => Promise.resolve(page.source));
+      page.snapshot = vi.fn(() => Promise.resolve(page.source as TexImageSource));
       t.host.freeze(record, 'scope');
       return { ...t, record, page };
     }

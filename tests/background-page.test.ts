@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -43,8 +43,8 @@ describe('the background page\'s frame', () => {
   let root: HTMLElement;
   let pane: HTMLElement;
   let strip: HTMLElement;
-  let focused: ReturnType<typeof vi.fn>;
-  let reported: ReturnType<typeof vi.fn>;
+  let focused: Mock<() => void>;
+  let reported: Mock<(why: string | null) => void>;
   let bg: BackgroundPage;
   const served = { url: 'http://tpbg.localhost/xt1/index.html', served: true };
   /** The page's runtime saying it has run, as it posts to the window. */

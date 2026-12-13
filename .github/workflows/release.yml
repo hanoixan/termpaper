@@ -52,6 +52,13 @@ jobs:
         run: |
           python3 -m pip install --user --disable-pip-version-check 'reuse==5.0.2'
           reuse lint --quiet
+      # No published advisory in what is built, but those deny.toml accepts, with why; none in npm's.
+      - name: Dependency advisories
+        shell: bash
+        run: |
+          cargo install --locked cargo-deny --version 0.21.0
+          for dir in src-tauri harness; do (cd "$dir" && cargo deny --config ../deny.toml check advisories); done
+          npm audit
       - id: version
         shell: bash
         # The input reaches the script as a variable, never as script text.
