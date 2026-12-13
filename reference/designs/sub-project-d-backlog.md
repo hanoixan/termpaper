@@ -74,7 +74,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - Live checks for the user: sleep/resume and docking with panes and canvas pages open; a GPU reset or driver update; a title-bar minimize (the app suite minimizes without activation only); a 7 MB and an 8 MB file dragged from Explorer onto drop_demo (the app suite drops them at the renderer, as WebView2 does now that Tauri's drop handler is off; the real drag is untested).
 
 ## Release blockers carried
-- Build the C header under MSVC (only MinGW was compiled; `clients/c/tests/build.sh` runs on Linux in `scripts/ci-wsl.sh`).
+- Build the C header under MSVC (only MinGW was compiled; `clients/c/tests/build.sh` runs on Linux in `scripts/ci-linux.sh`).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch). Not an alpha blocker: the alpha ships vendored; the beta needs the fork.
 - macOS capture uses private WebKit selectors (`macos-private-api`): the Mac App Store is excluded.
 
@@ -103,7 +103,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **Pane menu Copy with a selection of blank cells** copies nothing, where Ctrl+C copies an empty string and clears the selection (kept as it was; `clipboard.ts`).
 
 ## From the release-hygiene audit (branch `release-hygiene`)
-- **CI on GitHub.** Not hooked up (queued for the public release): `scripts/ci.ps1` runs every check a workflow would, on Windows; `-Wsl` adds the Linux ones in WSL (`scripts/ci-wsl.sh`) and `-Mac` the macOS ones on a Mac over SSH (`scripts/ci-mac.sh`). A workflow is a matrix over those three scripts.
+- **CI on GitHub.** Not hooked up (queued for the public release): `scripts/ci.ps1` runs every check a workflow would, on Windows; `-Wsl` adds the Linux ones in WSL (`scripts/ci-linux.sh`) and `-Mac` the macOS ones on a Mac over SSH (`scripts/ci-mac.sh`). A workflow is a matrix over those three scripts.
 - **macOS: the app itself has not run in these checks.** `scripts/ci-mac.sh` builds, lints and tests everything on a Mac but opens no window: no self-test suite runs there yet (it would take the Mac's focus until the window-activation guard is ported; `self_test.rs`'s guard is Windows-only).
 - ~~**Floating promises, the baseline.**~~ Closed on branch `frontend-log`: no-floating-promises and no-misused-promises are errors everywhere, and `void` does not count as handling in `src` (see below).
 - **ESLint's wider rules.** Only the promise rules are on (and two rules for the Rust contract). typescript-eslint's `recommendedTypeChecked` finds about 1,400 things in this tree (mostly `no-unsafe-*` around `any` in tests and the self-test, `require-await`, `no-explicit-any`, `unbound-method`); worth a pass of its own.

@@ -7,7 +7,7 @@
 #   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-Mac] [-TargetDir <dir>]
 #
 # -NpmCi reinstalls node_modules first (npm ci). -Wsl also runs the Linux checks in WSL
-# (scripts/ci-wsl.sh), after building the frontend here for it: WSL has no Node.
+# (scripts/ci-linux.sh), after building the frontend here for it: WSL has no Node.
 #
 # -Mac runs the macOS checks (scripts/ci-mac.sh) on a Mac over SSH, in a clone kept for CI alone
 # (made on the first run), never a checkout someone works in. It tests HEAD's commit: what is
@@ -138,9 +138,9 @@ try {
   if ($Wsl) {
     # WSL has no Node: the frontends it embeds (tauri::generate_context!: ../dist, and the harness's) are built here.
     Step 'frontend build for WSL (npm run build, build:harness-ui)' { npm run build; if ($LASTEXITCODE -eq 0) { npm run build:harness-ui } }
-    Step 'Linux checks in WSL (scripts/ci-wsl.sh)' {
+    Step 'Linux checks in WSL (scripts/ci-linux.sh)' {
       $wslRepo = (wsl -- wslpath -a ($repo -replace '\\', '/')).Trim()
-      wsl -- bash "$wslRepo/scripts/ci-wsl.sh"
+      wsl -- bash "$wslRepo/scripts/ci-linux.sh"
     }
   }
 

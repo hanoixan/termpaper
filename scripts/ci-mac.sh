@@ -2,8 +2,8 @@
 # The macOS checks, run on a Mac in a checkout of the repo: the frontend (types, tests, lint), the
 # Rust crate's macOS build (format, clippy, tests, which compile capture.rs's macOS module and
 # pty.rs's foreground watch), with the dev-harness feature too, the dev harness's own crates
-# (harness/), a release frontend with none of the harness, the Python client's tests, the C client's
-# vectors and the C examples' builds and parity. It launches no window. Each step runs even when one before it failed, with a
+# (harness/), a release frontend with none of the harness, the published advisories (cargo-deny, npm
+# audit), the Python client's tests, the C client's vectors and the C examples' builds and parity. It launches no window. Each step runs even when one before it failed, with a
 # time limit past which it is killed with everything it started (ci-step-limit.pl); the exit status
 # is 1 if any failed, 2 if something it needs is missing.
 #
@@ -71,6 +71,9 @@ step 'cargo clippy --features dev-harness -D warnings (macOS)' cargo clippy --ma
 step 'harness: page build (npm run build:harness-ui)' npm run build:harness-ui
 step 'harness: cargo clippy -D warnings (macOS)' cargo clippy --manifest-path "$repo/harness/Cargo.toml" --workspace --all-targets -- -D warnings
 step 'harness: cargo test (macOS)' cargo test --manifest-path "$repo/harness/Cargo.toml" --workspace
+# Published advisories: deny.toml lists the accepted ones, with why; npm's: none accepted.
+step 'cargo deny advisories (src-tauri, harness)' bash scripts/cargo-deny.sh
+step 'npm audit' npm audit
 step 'C client vectors (clients/c/tests)' sh clients/c/tests/build.sh
 step 'C examples: build and parity (examples/c)' sh examples/c/build.sh
 # pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.

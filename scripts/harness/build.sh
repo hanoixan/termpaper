@@ -35,7 +35,7 @@ if native npm; then
   npm run build:harness-ui
 fi
 for page in dist-dev-harness/index.html harness/dist/index.html; do
-  [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/remote.ps1 -Action push)" >&2; exit 2; }
+  [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: install Node, or build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/remote.ps1 -Action push)" >&2; exit 2; }
 done
 # Pages built elsewhere are this checkout's: their stamp's commit (scripts/stamp-pages.mjs) has the same
 # page sources as HEAD. Older pages would run this checkout's check lists against old harness code, which

@@ -6,7 +6,7 @@
 //! asking for the portal says no at once.
 //!
 //! It needs a display for GTK (WSLg in WSL); with none it says SKIPPED and passes, unless
-//! TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh sets it), when it fails. Its own main
+//! TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-linux.sh sets it), when it fails. Its own main
 //! (`harness = false`): GTK is used from the thread that started it.
 
 #[cfg(not(target_os = "linux"))]

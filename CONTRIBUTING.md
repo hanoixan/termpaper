@@ -17,7 +17,7 @@ Thanks for helping. Bug reports, fixes, examples and protocol clients in other l
 powershell -File scripts/ci.ps1          # Windows (add -Wsl for the Linux checks in WSL)
 ```
 
-or, on Linux and macOS, the steps `scripts/ci-wsl.sh` runs. A change to the protocol code must keep the TypeScript, Python and C implementations agreeing: the shared vectors in `spec/vectors/` and the examples' parity check (`examples/c/parity.py`) test that.
+or, on Linux, `bash scripts/ci-linux.sh` (with Node installed), and on macOS `bash scripts/ci-mac.sh`. A change to the protocol code must keep the TypeScript, Python and C implementations agreeing: the shared vectors in `spec/vectors/` and the examples' parity check (`examples/c/parity.py`) test that.
 
 ## Style
 

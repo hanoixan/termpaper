@@ -26,7 +26,9 @@ To find a stall, start the app with `TERMPAPER_TRACE_FRAMES=1` in its environmen
 
 ## Running tests
 
-`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node). Neither opens a window.
+`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-linux.sh`, given the frontend built on Windows: WSL has no Node). Neither opens a window.
+
+On Linux, `bash scripts/ci-linux.sh` runs every one of those checks there, the frontend's included, when Node is installed (as it does in WSL with Node of its own); on a Mac, `bash scripts/ci-mac.sh` does. Neither needs a Windows machine, and building or packaging for your own platform needs no other one (INSTALL.md, "Building the installers"). The published advisories are checked on every platform: `cargo deny` (`scripts/cargo-deny.sh`; `deny.toml`) and `npm audit`.
 
 `-Mac` runs the same on a Mac over SSH (`scripts/ci-mac.sh`), in a clone kept for CI alone, made on the first run (`~/termpaper-ci` by default): never point it at a checkout you work in. It tests the commit at HEAD, not your working tree: it force-pushes that commit to the clone's `ci` branch, then checks it out there by force (detached), overwriting tracked files; untracked ones (node_modules, the cargo target) are kept between runs, and `npm ci` reinstalls node_modules. pytest runs from a virtual environment of its own under `/tmp`. Settings, as parameters, else environment variables, else lines `NAME=value` in `test-machines.local` at the repository's top (git-ignored: your own; `scripts/test-machines.ps1` reads it, for `remote.ps1` below too):
 

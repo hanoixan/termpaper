@@ -25,6 +25,8 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 
 ### Install a release
 
+Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
+
 No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) covers each, plus upgrades, updates, uninstalling, and what an unsigned build shows the first time.
 
 ### Build from source

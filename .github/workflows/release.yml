@@ -233,18 +233,11 @@ jobs:
           path: signed/
           if-no-files-found: ignore
 
-  # The disk image and the updater's app for each architecture, with the macOS 26 SDK (Xcode 26), which
-  # gives the controls their current look.
+  # The disk image and the updater's app for Apple silicon (Termpaper does not support Intel Macs), with
+  # the macOS 26 SDK (Xcode 26), which gives the controls their current look.
   macos:
     needs: version
     runs-on: macos-26
-    strategy:
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            name: macos-aarch64
-          - target: x86_64-apple-darwin
-            name: macos-x64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -256,11 +249,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: aarch64-apple-darwin
       - run: npm ci
       # The third-party licenses the packages ship are made in the build (scripts/release/notices.py).
       - name: Install cargo-about
@@ -278,19 +271,18 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           VERSION: ${{ needs.version.outputs.version }}
-          TARGET: ${{ matrix.target }}
         # An empty secret is no secret: Tauri would take the empty variable for a value.
         run: |
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ -z "${!v}" ]; then unset "$v"; fi
           done
-          bash scripts/release/build-macos.sh --version "$VERSION" --target "$TARGET" --out-dir release/macos
+          bash scripts/release/build-macos.sh --version "$VERSION" --out-dir release/macos
       - name: Check that the disk image holds the license files
         shell: bash
         run: find release/macos -name '*.dmg' -print0 | xargs -0 python3 scripts/release/check-package-licenses.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ matrix.name }}
+          name: macos-aarch64
           path: release/macos/
           if-no-files-found: error
 

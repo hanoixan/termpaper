@@ -2,6 +2,8 @@
 
 Termpaper is installed from its GitHub releases. No release is published yet: until the first one, build it from source (README.md, "Build from source").
 
+Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
+
 Each release has the installers usual on its platform:
 
 | Platform | Download | Updates |
@@ -11,7 +13,7 @@ Each release has the installers usual on its platform:
 | Linux, Fedora, openSUSE and the like | `Termpaper-<version>-1.x86_64.rpm` | dnf, zypper or rpm, with the next `.rpm` |
 | Linux, any | `Termpaper_<version>_amd64.AppImage` | itself |
 | Linux, any with Flatpak | `Termpaper_<version>_x86_64.flatpak` | flatpak, with the next `.flatpak` |
-| macOS | `Termpaper_<version>_aarch64.dmg` (Apple silicon), `Termpaper_<version>_x64.dmg` (Intel) | itself, once in Applications |
+| macOS | `Termpaper_<version>_aarch64.dmg` (Apple silicon) | itself, once in Applications |
 
 Every one keeps your settings and window sets through an upgrade and an uninstall: they are in your own folders, never the install's.
 
@@ -154,14 +156,13 @@ What the packages hold beyond Tauri's own: `src-tauri/tauri.linux.conf.json` (th
 
 ### macOS
 
-On a Mac with Xcode 26 (the macOS 26 SDK: an older SDK gives the controls an old look) and `npm ci` done:
+On an Apple silicon Mac with Xcode 26 (the macOS 26 SDK: an older SDK gives the controls an old look) and `npm ci` done:
 
 ```bash
-bash scripts/release/build-macos.sh                                  # this Mac's architecture
-bash scripts/release/build-macos.sh --target x86_64-apple-darwin     # Intel, after rustup target add x86_64-apple-darwin
+bash scripts/release/build-macos.sh
 ```
 
-It puts in `release/macos/<version>/` the disk image `Termpaper_<version>_<arch>.dmg`, the app as the updater installs it (`Termpaper_<version>_<arch>.app.tar.gz`) and its signature, and `latest.json`, adding its platform (`darwin-aarch64`, `darwin-x86_64`) to one there of the same version, so both architectures' builds fill one file. The disk image's window is not laid out by Finder (that would ask for Automation permission on the Mac it is built on): it shows the app and the Applications link. `src-tauri/tauri.macos.conf.json` has the formats.
+It puts in `release/macos/<version>/` the disk image `Termpaper_<version>_<arch>.dmg`, the app as the updater installs it (`Termpaper_<version>_<arch>.app.tar.gz`) and its signature, and `latest.json`, adding its platform (`darwin-aarch64`) to one there of the same version. The disk image's window is not laid out by Finder (that would ask for Automation permission on the Mac it is built on): it shows the app and the Applications link. `src-tauri/tauri.macos.conf.json` has the formats.
 
 ### Updater key
 
@@ -179,7 +180,7 @@ On macOS, without a Developer ID the app is signed ad hoc. To sign it, set `APPL
 
 `.github/workflows/release.yml` builds the installers on GitHub's runners and makes a draft release `v<version>` with them, their signatures and `latest.json`. It runs only when started by hand: Actions > Release > Run workflow, with the version (empty for `tauri.conf.json`'s). Publish the draft to make it the latest release, which the updater reads. It needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets (the key file's text, and its password) and, to sign, the certificates' and keys' (Code signing, above). Its jobs: `windows`; `linux` (Ubuntu 22.04: the `.deb`, the `.rpm`, the AppImage); `flatpak` (from `linux`'s `.deb`, in Flathub's `flatpak-github-actions:gnome-50` image, pinned by its digest); `flatpak-sign` (the Flatpak's `.asc`); `macos`, once for each architecture (`macos-26`, Xcode 26); `publish`, which merges their `latest.json` (`windows-x86_64`, `linux-x86_64`, `darwin-aarch64`, `darwin-x86_64`) into one.
 
-Every package ships Termpaper's licenses in its `licenses` folder (Settings > About Termpaper shows them): `LICENSES/MIT.txt`, `LICENSES/Apache-2.0.txt`, `THIRD_PARTY_NOTICES.md`, and `THIRD_PARTY_LICENSES.md`, which each build script makes first with `scripts/release/notices.py` (cargo-about 0.9.3 for the Rust crates, from `scripts/release/notices/about.toml`, and the npm packages from `node_modules`), so it is current. A build machine needs cargo-about: `cargo install cargo-about --locked --version 0.9.3 --features cli` (each job of `release.yml` installs it). `scripts/release/check-package-licenses.py <package>...` checks that built packages hold the four files; `release.yml` runs it on each platform's packages. Its first step, `reuse lint`, stops a release with a file that has no license (`scripts/ci.ps1` and `scripts/ci-wsl.sh` run it too).
+Every package ships Termpaper's licenses in its `licenses` folder (Settings > About Termpaper shows them): `LICENSES/MIT.txt`, `LICENSES/Apache-2.0.txt`, `THIRD_PARTY_NOTICES.md`, and `THIRD_PARTY_LICENSES.md`, which each build script makes first with `scripts/release/notices.py` (cargo-about 0.9.3 for the Rust crates, from `scripts/release/notices/about.toml`, and the npm packages from `node_modules`), so it is current. A build machine needs cargo-about: `cargo install cargo-about --locked --version 0.9.3 --features cli` (each job of `release.yml` installs it). `scripts/release/check-package-licenses.py <package>...` checks that built packages hold the four files; `release.yml` runs it on each platform's packages. Its first step, `reuse lint`, stops a release with a file that has no license (`scripts/ci.ps1` and `scripts/ci-linux.sh` run it too).
 
 Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Cargo.toml`) for each release; the updater offers only a later version.
 

@@ -2,14 +2,15 @@
 # build-macos.sh - Builds Termpaper's macOS disk image and the updater's files (INSTALL.md).
 #
 #   bash scripts/release/build-macos.sh [--version 0.2.0] [--out-dir release/macos/<version>]
-#        [--target aarch64-apple-darwin|x86_64-apple-darwin] [--key-file <updater private key>]
+#        [--key-file <updater private key>]
 #        [--test-identity] [--extra-config <json>] [--asset-base-url <url>]
 #
 # Makes, in --out-dir: the disk image (Termpaper_<v>_<arch>.dmg, the download: Termpaper.app and a link to
 # Applications), the app as the updater installs it (Termpaper_<v>_<arch>.app.tar.gz) and its updater
 # signature (.sig), and latest.json for the release (scripts/release/latest-json.mjs), adding its platform
-# (darwin-aarch64 or darwin-x86_64) to a latest.json already in --out-dir for the same version. <arch> is
-# aarch64 or x64. The release's tag is v<version>. Needs Xcode with the macOS 26 SDK, Node and npm ci done.
+# (darwin-aarch64) to a latest.json already in --out-dir for the same version. Apple silicon only: Termpaper
+# does not support Intel Macs. The release's tag is v<version>. Needs Xcode with the macOS 26 SDK, Node and
+# npm ci done.
 #
 # The updater's private key: as scripts/release/build-linux.sh takes it.
 #
@@ -31,7 +32,7 @@ set -euo pipefail
 
 version=''
 out_dir=''
-triple=''
+triple=aarch64-apple-darwin
 key_file=''
 test_identity=0
 extra_config=''
@@ -40,7 +41,6 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) version="$2"; shift 2 ;;
     --out-dir) out_dir="$2"; shift 2 ;;
-    --target) triple="$2"; shift 2 ;;
     --key-file) key_file="$2"; shift 2 ;;
     --test-identity) test_identity=1; shift ;;
     --extra-config) extra_config="$2"; shift 2 ;;
@@ -60,14 +60,9 @@ command -v node >/dev/null || { echo "missing: node" >&2; exit 2; }
 [ -n "$version" ] || version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $version" >&2; exit 2; }
 [ -n "$out_dir" ] || out_dir="$root/release/macos/$version"
-if [ -z "$triple" ]; then
-  case "$(uname -m)" in arm64) triple=aarch64-apple-darwin ;; *) triple=x86_64-apple-darwin ;; esac
-fi
-case "$triple" in
-  aarch64-apple-darwin) arch=aarch64; platform=darwin-aarch64 ;;
-  x86_64-apple-darwin) arch=x64; platform=darwin-x86_64 ;;
-  *) echo "Not a macOS target: $triple" >&2; exit 2 ;;
-esac
+[ "$(uname -m)" = arm64 ] || { echo "Termpaper builds for Apple silicon Macs only (this Mac is $(uname -m))" >&2; exit 2; }
+arch=aarch64
+platform=darwin-aarch64
 
 # The SDK the app is built with sets how its controls look: macOS 26's, or they look old and small.
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
@@ -145,7 +140,7 @@ tarball="$bundle/macos/$product.app.tar.gz"
 for file in "$dmg" "$tarball" "$tarball.sig"; do
   [ -f "$file" ] || { echo "The build made no $file" >&2; exit 1; }
 done
-# The updater's bundle named for its version and architecture: both architectures go in one release.
+# The updater's bundle named for its version and architecture, as the other platforms' are.
 named="${product}_${version}_${arch}.app.tar.gz"
 mkdir -p "$out_dir"
 cp -f "$dmg" "$out_dir/"

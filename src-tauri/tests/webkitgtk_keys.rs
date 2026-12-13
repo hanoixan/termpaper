@@ -11,7 +11,7 @@
 //!
 //! The view is in a GtkOffscreenWindow: nothing is shown on the desktop and nothing takes the focus.
 //! It needs a display for GTK (WSLg in WSL); with none it says SKIPPED and passes, unless
-//! TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh sets it), when it fails. `--control` leaves the
+//! TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-linux.sh sets it), when it fails. `--control` leaves the
 //! guard out, to show the checks see the engine's surface when it is there (they fail then).
 //! Its own main (`harness = false`): GTK is used from the thread that started it.
 
