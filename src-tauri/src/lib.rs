@@ -1502,6 +1502,7 @@ fn desktop_entry_at_start() {
         return;
     };
     let exe = desktop_entry::program(exe, var);
+    let places = places.without(appimage::this_run_dir().as_deref());
     if !desktop_entry::own_identity(IDENTIFIER) {
         return;
     }

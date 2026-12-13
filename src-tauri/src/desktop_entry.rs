@@ -91,6 +91,16 @@ impl Places {
             data_dirs,
         })
     }
+
+    /// Without the data folders inside `mount`, an AppImage run's own (`appimage::this_run_dir`): its
+    /// launcher puts the mount's `usr/share` first in `XDG_DATA_DIRS`, and the AppImage's own
+    /// `Termpaper.desktop` there was taken for an installer's, so nothing was written.
+    pub fn without(mut self, mount: Option<&Path>) -> Places {
+        if let Some(mount) = mount {
+            self.data_dirs.retain(|d| !d.starts_with(mount));
+        }
+        self
+    }
 }
 
 /// Whether this run may write the entry: not a run with a profile (a self-test), a debug build, or a
@@ -622,6 +632,36 @@ mod tests {
         assert!(wanted(false, false, env(&[("SNAP", "")])));
         // An AppImage has no entry of its own the windows' app id names: it writes one.
         assert!(wanted(false, false, env(&[("APPIMAGE", "/a/T.AppImage")])));
+    }
+
+    #[test]
+    fn an_appimage_s_own_entry_in_its_mount_is_not_an_installers() {
+        let root = scratch("appimage-mount");
+        let mount = root.join("tmp/.mount_TermpaXYZ");
+        let bundled = mount.join("usr/share/applications/Termpaper.desktop");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(
+            &bundled,
+            "[Desktop Entry]
+Exec=termpaper
+",
+        )
+        .unwrap();
+        // As the AppImage's launcher has it: its mount's usr/share first (twice, with and without a slash).
+        let dirs = [
+            mount.join("usr/share/"),
+            mount.join("usr/share"),
+            root.join("usr/share"),
+        ];
+        let mut at = places(&root);
+        at.data_dirs = dirs.to_vec();
+        let at = at.without(Some(&mount));
+        assert_eq!(at.data_dirs, vec![root.join("usr/share")]);
+        let image = Path::new("/home/me/Applications/Termpaper.AppImage");
+        assert_eq!(ensure(image, &at).unwrap(), Outcome::Written);
+        // Not an AppImage run: as they are.
+        assert_eq!(places(&root).without(None), places(&root));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
