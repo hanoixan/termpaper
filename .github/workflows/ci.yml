@@ -1,0 +1,154 @@
+# CI: on every push and pull request, the checks scripts/ci.ps1 runs locally, on each platform's own
+# runner: scripts/ci.ps1 on Windows, scripts/ci-linux.sh on Linux, scripts/ci-mac.sh on macOS
+# (docs/development.md, "Building and testing"). Then, on Windows, a release build's canvas and app
+# self-tests (scripts/self-test.ps1), which open real windows without taking the focus.
+#
+# Every action is pinned to a commit (its tag in a comment), as in release.yml. Nothing here may write
+# to the repository or reach a secret.
+name: CI
+
+on:
+  push:
+    branches: [develop, main, 'feature/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            src-tauri
+            harness
+      # The scripts install cargo-deny (pinned) under target/tools on first use.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-cargo-deny-0.21.0
+      - name: Python's tools (ruff, pinned as in ci-linux.sh, and pytest)
+        run: python -m pip install --disable-pip-version-check -q ruff==0.15.4 pytest
+      - run: npm ci
+      - name: scripts/ci.ps1
+        shell: powershell
+        run: ./scripts/ci.ps1
+
+  windows-self-test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Release build
+        run: npx tauri build --no-bundle
+      - name: Canvas self-test
+        shell: powershell
+        run: ./scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-canvas"
+      - name: App self-test
+        if: success() || failure()
+        shell: powershell
+        run: ./scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-app"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: self-test-reports
+          path: |
+            ${{ runner.temp }}/self-test-canvas/
+            ${{ runner.temp }}/self-test-app/
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # The GTK tests run on a virtual display (xvfb-run): fail them without one, never skip.
+      TERMPAPER_REQUIRE_DISPLAY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev \
+            libxdo-dev libssl-dev python3-venv build-essential xvfb
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            src-tauri -> ../target
+            harness -> ../target
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/tools-linux
+          key: tools-${{ runner.os }}-cargo-deny-0.21.0
+      - run: npm ci
+      - name: scripts/ci-linux.sh
+        run: xvfb-run -a bash scripts/ci-linux.sh
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            src-tauri
+            harness
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/tools-darwin
+          key: tools-${{ runner.os }}-cargo-deny-0.21.0
+      - run: npm ci
+      - name: scripts/ci-mac.sh
+        run: bash scripts/ci-mac.sh
