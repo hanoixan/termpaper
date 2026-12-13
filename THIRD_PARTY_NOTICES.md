@@ -53,10 +53,12 @@ Programme in the Commons Conservancy.
 
 The AppImage carries the system libraries Termpaper runs on, taken unmodified from Ubuntu 22.04's packages
 (the build machine's), so it runs where they are missing. The `.deb`, the `.rpm` and the Flatpak carry none
-of them: they use the system's or the Flatpak runtime's. Each library keeps its own license, and its source
-is Ubuntu 22.04's source package of the same name and version (https://packages.ubuntu.com/jammy/,
-`apt-get source <package>`); on request, the project provides the source of any of them as shipped. The
-AppImage may be extracted (`--appimage-extract`) and any of these libraries replaced with a modified one.
+of them: they use the system's or the Flatpak runtime's. Each library keeps its own license. Their source
+is attached to each release beside the AppImage, as `Termpaper_<version>_AppImage-sources.tar`
+(https://github.com/hanoixan/termpaper/releases): `MANIFEST.tsv` names each bundled library, the Ubuntu
+package it came from, and that package's source package and version, and `sources/` holds each source
+package as Ubuntu published it. The AppImage may be extracted (`--appimage-extract`) and any of these
+libraries replaced with a modified one.
 
 - **LGPL-2.0, LGPL-2.1 or LGPL-3.0 (or later)**: WebKitGTK (libwebkit2gtk-4.1, libjavascriptcoregtk-4.1,
   parts also BSD-2-Clause), GTK 3 (libgtk-3, libgdk-3, its input-method and print-backend modules), GLib

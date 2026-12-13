@@ -158,7 +158,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
-        run: bash scripts/release/build-linux.sh --version ${{ needs.version.outputs.version }} --out-dir release/linux
+        run: bash scripts/release/build-linux.sh --version ${{ needs.version.outputs.version }} --out-dir release/linux --appimage-sources
       - name: Check that the packages hold the license files
         shell: bash
         run: find release/linux \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 | xargs -0 python3 scripts/release/check-package-licenses.py

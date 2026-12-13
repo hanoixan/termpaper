@@ -3,7 +3,7 @@
 #
 #   bash scripts/release/build-linux.sh [--version 0.2.0] [--out-dir release/linux/<version>]
 #        [--key-file <updater private key>] [--test-identity] [--extra-config <json>]
-#        [--asset-base-url <url>] [--no-frontend]
+#        [--asset-base-url <url>] [--no-frontend] [--appimage-sources]
 #
 # Makes, in --out-dir: the .deb (Termpaper_<v>_amd64.deb), the .rpm (Termpaper-<v>-1.x86_64.rpm), the
 # AppImage (Termpaper_<v>_amd64.AppImage, which the updater installs) and its updater signature (.sig),
@@ -24,6 +24,9 @@
 # signature, which rpm and dnf check: Tauri's TAURI_SIGNING_RPM_KEY), and every file gets a detached
 # ASCII signature (<file>.asc), with SHA256SUMS and SHA256SUMS.asc for the folder.
 #
+# --appimage-sources also makes Termpaper_<v>_AppImage-sources.tar, the source of every library the AppImage
+# bundles (scripts/release/appimage-sources.sh; the release has it, THIRD_PARTY_NOTICES.md), signed with the rest.
+#
 # --test-identity builds the packages as "Termpaper Install Test" (identifier com.termpaper.installtest,
 # program termpaper-installtest, package termpaper-install-test): installed, it keeps its settings, window
 # sets and log apart from Termpaper's, and its program is not `termpaper`, for the install tests (INSTALL.md).
@@ -42,6 +45,7 @@ test_identity=0
 extra_config=''
 asset_base_url=''
 frontend=1
+appimage_sources=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) version="$2"; shift 2 ;;
@@ -51,6 +55,7 @@ while [ $# -gt 0 ]; do
     --extra-config) extra_config="$2"; shift 2 ;;
     --asset-base-url) asset_base_url="$2"; shift 2 ;;
     --no-frontend) frontend=0; shift ;;
+    --appimage-sources) appimage_sources=1; shift ;;
     *) echo "build-linux: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -174,15 +179,20 @@ image="${images[0]}"
 [ -f "$image.sig" ] || { echo "The build made no $image.sig" >&2; exit 1; }
 mkdir -p "$out_dir"
 cp -f "${debs[0]}" "${rpms[0]}" "$image" "$image.sig" "$out_dir/"
+signed=("$(basename "${debs[0]}")" "$(basename "${rpms[0]}")" "$(basename "$image")")
+if [ "$appimage_sources" = 1 ]; then
+  bash scripts/release/appimage-sources.sh --appimage "$out_dir/$(basename "$image")" --version "$version" --out-dir "$out_dir"
+  signed+=("Termpaper_${version}_AppImage-sources.tar")
+fi
 
 if [ -n "$gpg_key" ]; then
   (
     cd "$out_dir"
-    for file in "$(basename "${debs[0]}")" "$(basename "${rpms[0]}")" "$(basename "$image")"; do
+    for file in "${signed[@]}"; do
       gpg_pass --yes \
         --local-user "$gpg_key" --armor --detach-sign --output "$file.asc" "$file"
     done
-    sha256sum ./*.deb ./*.rpm ./*.AppImage > SHA256SUMS
+    sha256sum "${signed[@]/#/./}" > SHA256SUMS
     gpg_pass --yes \
       --local-user "$gpg_key" --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
   )
