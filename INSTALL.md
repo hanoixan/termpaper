@@ -55,7 +55,7 @@ The MSI's uninstall keeps them always. An uninstall that fails after closing Ter
 
 ## Linux
 
-All four are for 64-bit x86 Linux, built on Ubuntu 22.04, so they run on it and on anything newer. The `.deb`, the `.rpm` and the Flatpak install a desktop entry (the packages' `Termpaper.desktop`, with `StartupWMClass=termpaper`) and the hicolor icons, so the app menu and the taskbar show Termpaper's icon. Your settings and window sets are in `~/.local/share/com.termpaper.app` (`$XDG_DATA_HOME`), the Flatpak's in `~/.var/app/com.termpaper.app/data/com.termpaper.app`.
+All four are for 64-bit x86 Linux, built on Ubuntu 22.04, so they run on it and on anything newer. The `.deb`, the `.rpm` and the Flatpak install a desktop entry (the packages' `Termpaper.desktop`, with `StartupWMClass=termpaper`) and the hicolor icons, so the app menu and the taskbar show Termpaper's icon. Your settings and window sets are in `~/.local/share/com.termpaper.app` (`$XDG_DATA_HOME`), the Flatpak's in `~/.var/app/io.github.hanoixan.Termpaper/data/com.termpaper.app`.
 
 ### .deb (Debian, Ubuntu, Mint, Pop!_OS)
 
@@ -85,8 +85,8 @@ It puts the program at `/usr/bin/termpaper` too. When the release's `.rpm` is GP
 |---|---|
 | `flatpak install --user ./Termpaper_<version>_x86_64.flatpak` | install; Flatpak fetches the GNOME runtime it needs from Flathub (once) |
 | `flatpak install --user --reinstall ./Termpaper_<newer>_x86_64.flatpak` | upgrade (your settings and window sets are kept) |
-| `flatpak run com.termpaper.app` | start it from a shell (the app menu has it too) |
-| `flatpak uninstall --user com.termpaper.app` | uninstall, keeping your settings and window sets; with `--delete-data`, deleting them |
+| `flatpak run io.github.hanoixan.Termpaper` | start it from a shell (the app menu has it too) |
+| `flatpak uninstall --user io.github.hanoixan.Termpaper` | uninstall, keeping your settings and window sets; with `--delete-data`, deleting them |
 
 Its panes run your own shells on the host, outside the sandbox (`flatpak-spawn --host`), in your folders and with your session's environment, so they see your system as any terminal's do. The sandbox gives it that, Wayland and X11, the GPU, sound and your files (Flatpak shows these permissions as it installs). Running programs on the host is the point of a terminal, so this sandbox is no security boundary: anything in a pane runs as you, outside it. The sandbox cannot see the host's processes itself, so a small shell of Termpaper's on the host reports each pane's shell, its foreground program and its children: closing a window with a program still running in a pane warns as elsewhere. It sees a new program too late for the handshake scopes, though: in the Flatpak a pane's handshake scopes do not lapse on a new foreground program (RFC 6.6), only when their heartbeats stop, so a scope a program left open stays open for 6 seconds after it ends. `termpaper -w` and `-W` are not available from its panes: the host has no `termpaper` program for them (install the `.deb` or the `.rpm` for those).
 

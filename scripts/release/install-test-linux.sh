@@ -37,12 +37,14 @@ done
 from='0.1.1'
 to='0.1.2'
 id='com.termpaper.installtest'
+# The Flatpak's own ID (build-flatpak.sh --test-identity); inside it the app keeps its identifier, $id.
+flatpak_id='io.github.hanoixan.TermpaperInstallTest'
 binary='termpaper-installtest'
 package='termpaper-install-test'
 product='Termpaper Install Test'
 work="$HOME/termpaper-itest"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/$id"
-flatpak_data="$HOME/.var/app/$id"
+flatpak_data="$HOME/.var/app/$flatpak_id"
 port=17633
 
 say() { printf '\n== %s\n' "$*"; }
@@ -127,7 +129,7 @@ host_shell_runs() {
 flatpak_pane_seen() {
   local want state pid fg
   want="$(readlink -f "$(getent passwd "$(id -un)" | cut -d: -f7)")"
-  for state in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/$id/termpaper/panes/"*.state; do
+  for state in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/$flatpak_id/termpaper/panes/"*.state; do
     [ -f "$state" ] || continue
     read -r pid fg < "$state" || continue
     if [ "$(readlink -f "/proc/$pid/exe" 2> /dev/null)" = "$want" ] && [ "$fg" = "$pid" ]; then return 0; fi
@@ -289,30 +291,30 @@ case "$stage" in
     old="$(file_in "$builds/$from" '*.flatpak')"
     new="$(file_in "$builds/$to" '*.flatpak')"
     command -v flatpak > /dev/null || fail 'no flatpak'
-    ! flatpak info --user "$id" > /dev/null 2>&1 || fail "$id is installed already (flatpak uninstall --user $id)"
+    ! flatpak info --user "$flatpak_id" > /dev/null 2>&1 || fail "$flatpak_id is installed already (flatpak uninstall --user $flatpak_id)"
     [ ! -e "$flatpak_data" ] || fail "$flatpak_data exists (run the cleanup stage)"
     gui_env
     log="$flatpak_data/data/$id/logs/termpaper.log"
     say "Install $from (flatpak install --user)"
     flatpak install --user --noninteractive "$old"
     settings "$flatpak_data/data/$id" false
-    start flatpak run "$id"
+    start flatpak run "$flatpak_id"
     wait_for 90 "it runs as a Flatpak ($from)" log_has "$log" 0 "install: Flatpak $from"
     # Its pane's shell is the host's: a child of the host's flatpak-session-helper, outside the sandbox.
     wait_for 30 "its pane runs your login shell on the host ($(getent passwd "$(id -un)" | cut -d: -f7))" host_shell_runs
     wait_for 15 "Termpaper sees the pane's host shell and its foreground (flatpak.rs's watcher)" flatpak_pane_seen
     say "Upgrade to $to"
     flatpak install --user --noninteractive --reinstall "$new"
-    flatpak kill "$id" 2> /dev/null || true
-    wait_for 20 'the old run ended' bash -c "! flatpak ps --columns=application | grep -qx '$id'"
+    flatpak kill "$flatpak_id" 2> /dev/null || true
+    wait_for 20 'the old run ended' bash -c "! flatpak ps --columns=application | grep -qx '$flatpak_id'"
     at="$(lines_of "$log")"
-    start flatpak run "$id"
+    start flatpak run "$flatpak_id"
     wait_for 90 "it runs as $to" log_has "$log" "$at" "install: Flatpak $to"
     kept "$flatpak_data/data/$id"
-    flatpak kill "$id" 2> /dev/null || true
-    wait_for 20 'it ended' bash -c "! flatpak ps --columns=application | grep -qx '$id'"
+    flatpak kill "$flatpak_id" 2> /dev/null || true
+    wait_for 20 'it ended' bash -c "! flatpak ps --columns=application | grep -qx '$flatpak_id'"
     say 'Uninstall (flatpak uninstall --user)'
-    flatpak uninstall --user --noninteractive "$id"
+    flatpak uninstall --user --noninteractive "$flatpak_id"
     kept "$flatpak_data/data/$id"
     say 'PASS: flatpak'
     ;;

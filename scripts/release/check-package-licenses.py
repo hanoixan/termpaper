@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 FILES = ("MIT.txt", "Apache-2.0.txt", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.md")
-FLATPAK_ID = "com.termpaper.app"
+FLATPAK_ID = "io.github.hanoixan.Termpaper"
 
 
 def run(*args: str, cwd: str | None = None) -> str:

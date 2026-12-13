@@ -4,7 +4,8 @@
 #   bash scripts/release/build-flatpak.sh --deb <Termpaper_<v>_amd64.deb> [--version 0.2.0]
 #        [--out-dir release/linux/<version>] [--test-identity] [--runtime 50] [--install-deps]
 #
-# Makes, in --out-dir, Termpaper_<v>_x86_64.flatpak: a single-file bundle of the app com.termpaper.app
+# Makes, in --out-dir, Termpaper_<v>_x86_64.flatpak: a single-file bundle of the app io.github.hanoixan.Termpaper
+# (Flathub's ID rule: a domain or code host the project controls; the app's own identifier stays com.termpaper.app)
 # (src-tauri/linux/flatpak: its manifest, desktop entry and metainfo), which names Flathub as where its
 # runtime comes from, so `flatpak install` fetches the runtime with it. The program is the .deb's
 # (scripts/release/build-linux.sh), repackaged: nothing is compiled in the sandbox.
@@ -16,7 +17,7 @@
 # GPG (off unless set): LINUX_GPG_KEY_ID signs the bundle (flatpak build-bundle --gpg-sign), and gets a
 # detached <bundle>.asc, as build-linux.sh does for the packages.
 #
-# --test-identity: "Termpaper Install Test", com.termpaper.installtest, from a .deb built with
+# --test-identity: "Termpaper Install Test", io.github.hanoixan.TermpaperInstallTest, from a .deb built with
 # build-linux.sh --test-identity (program termpaper-installtest).
 set -euo pipefail
 # gpg with the passphrase on its standard input (never on a command line, which others can read).
@@ -54,9 +55,9 @@ for tool in flatpak flatpak-builder ar; do
 done
 
 if [ "$test_identity" = 1 ]; then
-  id='com.termpaper.installtest'; name='Termpaper Install Test'; binary='termpaper-installtest'; file='Termpaper Install Test'
+  id='io.github.hanoixan.TermpaperInstallTest'; name='Termpaper Install Test'; binary='termpaper-installtest'; file='Termpaper Install Test'
 else
-  id='com.termpaper.app'; name='Termpaper'; binary='termpaper'; file='Termpaper'
+  id='io.github.hanoixan.Termpaper'; name='Termpaper'; binary='termpaper'; file='Termpaper'
 fi
 # The .deb's program must be the one this identity names.
 ar p "$deb" data.tar.gz 2>/dev/null | tar -tzf - | grep -qxE "(\./)?usr/bin/$binary" ||
