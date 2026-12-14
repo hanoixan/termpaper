@@ -913,8 +913,13 @@ fn launch_url(shell: Option<&str>) -> String {
 fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
     let _one_at_a_time = session::lock(&LAUNCHES);
     let parsed = Args::parse_line(&args).unwrap_or_default();
-    // An app -w/-W started as this one started: its request comes over the channel.
+    // An app -w/-W started as this one started: its request comes over the channel. COM's start
+    // for the default terminal's handoff: this run serves it, if it is the copy the switch names
+    // (turned on from the command line after this run started, it did not yet).
     if parsed.spawn_server {
+        if cli::is_com_start(&args) {
+            default_terminal::at_start(app);
+        }
         return;
     }
     // The first ordinary launch of a run -w/-W started: the run becomes an ordinary one.
@@ -1022,7 +1027,13 @@ fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
         match instance::claim(&channel, instance::PATIENCE) {
             Claim::Listen(listener) => return Ok(listener),
             Claim::Neither(e) => return Err(format!("{}: {e}", channel.address.display())),
-            Claim::Running(_) if args.spawn_server => std::process::exit(0),
+            // COM's start (the default terminal's handoff) is handed over: the app then serves it.
+            Claim::Running(_)
+                if args.spawn_server
+                    && !cli::is_com_start(&std::env::args_os().collect::<Vec<_>>()) =>
+            {
+                std::process::exit(0)
+            }
             Claim::Running(conn) => {
                 hand_over(conn);
                 if std::time::Instant::now() >= deadline {
