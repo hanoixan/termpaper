@@ -40,6 +40,8 @@ On Linux, `bash scripts/ci-linux.sh` runs every one of those checks there, the f
 
 The Mac needs Node, Rust with clippy and rustfmt, Python 3 and Xcode's command line tools. A Mac release must be built with the macOS 26 SDK (Xcode 26): macOS 26 gives its own larger window controls only to an app built with its SDK, and an older SDK's build has the smaller ones. Termpaper's log says at start which SDK it was built with (`macOS SDK: built with ...`). Each step there has a time limit (`TERMPAPER_CI_STEP_LIMIT`, 900 s), past which the step and everything it started are killed.
 
+On GitHub, `.github/workflows/ci.yml` runs the same scripts on every push and pull request, each on its own platform's runner: `scripts/ci.ps1` on Windows, `scripts/ci-linux.sh` on Ubuntu (the GTK tests on a virtual X display, `xvfb-run`) and `scripts/ci-mac.sh` on macOS. These three jobs must pass before a pull request merges into `develop` or `main`. A fourth job builds a Windows release and runs the canvas and app self-tests there, with their reports kept as the run's artifacts; some scenes fail on the hosted runner for its own reasons (no audio device, slower timings), so its result is shown but does not yet block a merge.
+
 | Suite | Command |
 |---|---|
 | TypeScript (Vitest, jsdom; fails on console output a test does not expect) | `npm test` |
