@@ -384,8 +384,11 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
             "no Termpaper is running, and {NO_START} says to start none"
         ));
     }
-    let exe = start::own_exe().map_err(|e| e.to_string())?;
-    let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
+    let exe = start::app_program().map_err(|e| e.to_string())?;
+    let env = start::app_environment(
+        start::without_appimage(std::env::vars_os().collect()),
+        start::session_environment(),
+    );
     let app = start::app_launch(&exe, profile, start::home(), env);
     let mut started = start::start_app(&app).map_err(|e| format!("cannot start Termpaper: {e}"))?;
     let deadline = Instant::now() + START_WAIT;
