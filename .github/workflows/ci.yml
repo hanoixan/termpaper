@@ -19,6 +19,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The examples' parity runs (clients/python/tests/pipe_terminal.py) wait three times as long before
+  # calling a run hung: a hosted runner is a loaded machine.
+  TERMPAPER_TEST_TIMEOUT_SCALE: '3'
+
 jobs:
   windows:
     runs-on: windows-latest
