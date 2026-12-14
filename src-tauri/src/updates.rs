@@ -139,7 +139,7 @@ pub fn program_of(exe: &Path, appimage: Option<&Path>) -> PathBuf {
 }
 
 /// The AppImage this run is from (Linux): `APPIMAGE`, a file.
-fn appimage() -> Option<PathBuf> {
+pub(crate) fn appimage() -> Option<PathBuf> {
     // Only this run's own AppImage: APPIMAGE alone is passed on by an AppImage's panes (appimage.rs).
     crate::appimage::this_run_dir()?;
     std::env::var_os("APPIMAGE")
