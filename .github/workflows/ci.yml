@@ -135,6 +135,10 @@ jobs:
         run: xvfb-run -a bash scripts/ci-linux.sh
 
   macos:
+    # Off for now: GitHub's macOS runners were too scarce to get one for most runs. Set the repository
+    # variable CI_MACOS to "on" to turn it back on. Skipped, the job still reports the macos check (as
+    # skipped), which main's ruleset accepts.
+    if: vars.CI_MACOS == 'on'
     runs-on: macos-26
     timeout-minutes: 90
     steps:
