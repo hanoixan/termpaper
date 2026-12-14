@@ -34,6 +34,7 @@ import {
 import { foregroundWatch, runScenes, SCENE_TIMEOUT_MS, unexpectedViolations, watchCspViolations } from '../../harness/runner';
 import type { Scene } from '../../harness/runner';
 import { log } from '../../log';
+import { selectScenes } from '../../app-test/select';
 
 /**
  * Suites by the name given to --self-test.
@@ -106,7 +107,7 @@ export async function runSelfTest(suite: string): Promise<void> {
   let report: string;
   const violations = watchCspViolations(document);
   try {
-    const scenes = SUITES[suite] ?? [];
+    const scenes = selectScenes(SUITES[suite] ?? [], await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_SCENES' }));
     // Before any input: the page counts as focused, so no frame's focus call can activate the window.
     if (scenes.length) await emulateFocus(null).catch((e) => log.warn('self-test', 'Could not end the focus emulation:', e));
     const watch = foregroundWatch();

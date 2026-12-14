@@ -16,5 +16,15 @@ describe('selectScenes', () => {
 
   it('refuses a name no scene has', () => {
     expect(() => selectScenes(scenes, 'a,zz')).toThrow(/zz/);
+    expect(() => selectScenes(scenes, '-zz')).toThrow(/zz/);
+  });
+
+  it('leaves out the scenes named with a minus, running the rest', () => {
+    expect(selectScenes(scenes, '-b').map((s) => s.name)).toEqual(['a', 'c']);
+    expect(selectScenes(scenes, ' -a , -c ').map((s) => s.name)).toEqual(['b']);
+  });
+
+  it('leaves out a minus-named scene from the named ones too', () => {
+    expect(selectScenes(scenes, 'a,b,-b').map((s) => s.name)).toEqual(['a']);
   });
 });
