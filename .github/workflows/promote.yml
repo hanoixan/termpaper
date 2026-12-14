@@ -70,9 +70,16 @@ jobs:
             echo "main already has $COMMIT"; exit 0
           fi
           branch="release/v$VERSION"
+          # A run stopped at the merge (a required check not passed yet) left the branch and its pull
+          # request: the push is then a no-op (and fails if the branch has moved), and the request is reused.
           git push origin "$COMMIT:refs/heads/$branch"
-          gh pr create --base main --head "$branch" --title "Release Termpaper $VERSION" \
-            --body "Promotes $CANDIDATE ($COMMIT) to the release v$VERSION."
+          pr=$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then
+            gh pr create --base main --head "$branch" --title "Release Termpaper $VERSION" \
+              --body "Promotes $CANDIDATE ($COMMIT) to the release v$VERSION."
+          else
+            echo "reusing pull request #$pr"
+          fi
           gh pr merge "$branch" --merge --delete-branch --subject "Release Termpaper $VERSION"
       - name: Tag the release on the candidate's commit
         shell: bash
