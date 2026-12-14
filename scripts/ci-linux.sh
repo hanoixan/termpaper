@@ -46,7 +46,7 @@ if [ ! -f "$repo/spec/vectors/wire.json" ]; then
   echo "missing: $repo/spec, the termpaper-rfc submodule (run git submodule update --init)" >&2
   missing=1
 fi
-# The frontend's tests need Node 24, as Windows and release.yml have (Node 20 has no global navigator).
+# The frontend's tests need Node 24, as Windows and the release workflows have (Node 20 has no global navigator).
 if [ "$frontend" -eq 1 ] && [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 24 ]; then
   echo "missing: Node 24 or later (this is $(node --version))" >&2
   missing=1
@@ -113,6 +113,7 @@ if [ "$frontend" -eq 1 ]; then
   step 'src/generated is up to date with src-tauri/contract.json' generated_current
 fi
 step 'reuse lint' "$venv/bin/reuse" --root "$repo" lint --quiet
+step 'release.sh (scripts/release/release-test.sh)' bash "$repo/scripts/release/release-test.sh"
 if [ "$frontend" -eq 1 ]; then
   step 'ruff check' "$venv/bin/ruff" check .
 fi
