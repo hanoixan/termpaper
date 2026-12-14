@@ -17,6 +17,14 @@ Each release has the installers usual on its platform:
 
 Every one keeps your settings and window sets through an upgrade and an uninstall: they are in your own folders, never the install's.
 
+What was decided for the installers:
+
+- **Updates:** Tauri's updater, for the copies that can replace themselves (the per-user Windows installer's, the AppImage, the macOS app in Applications); the packages are updated by their package managers. Every update is checked against Termpaper's updater key.
+- **Uninstalling** keeps settings and window sets. Only the per-user Windows uninstaller offers to delete them, unticked by default.
+- **Windows install scope:** per user by default (the `-setup.exe`, no administrator rights); the MSI is per machine, for deployment.
+- **`termpaper` on `PATH`:** the Windows installers, the `.deb` and the `.rpm` put it there, and their uninstallers take it away. The AppImage and the macOS app, which no installer runs, are linked by hand (one command each, below); the Flatpak cannot put a program on the host's `PATH`.
+- **Signing** is staged, and every stage ships: unsigned first (README.md, "Unsigned builds"), then macOS Developer ID signing and notarization, then Windows code signing. The release automation signs only when the signing secrets exist.
+
 ## Windows
 
 ### Install
@@ -33,7 +41,11 @@ From a script, the same installer runs without a window:
 
 A silent or passive install also puts a shortcut on the desktop (the installer's window asks on its last page instead).
 
-An MSI is published too, `Termpaper_<version>_x64_en-US.msi`, for machine-wide installs and software deployment (`msiexec /i Termpaper_<version>_x64_en-US.msi /qn`). It installs in `C:\Program Files\Termpaper` and needs administrator rights. Its upgrade code is fixed, so each newer MSI is a major upgrade that replaces the one installed. Install one or the other, not both: an MSI installed after the per-user installer goes into the per-user installer's folder (`%LOCALAPPDATA%\Termpaper`, which it finds recorded), over that copy, and Termpaper's own updates (below) come only to the per-user installer's copy; the MSI's is updated with the next MSI.
+The installer adds its folder to your own `PATH` (the user's `Path` in the registry, every other entry kept as it was), so `termpaper -w` and `termpaper -W` work from any shell started after the install; a shell open during it does not see the change until it is started again. The uninstaller takes the folder off (an upgrade leaves it).
+
+Termpaper is not code signed yet. SmartScreen says "Windows protected your PC" at the installer's first run: click **More info**, then **Run anyway**. Smart App Control, where it is on, blocks unsigned programs outright, with no exception for one app: Termpaper cannot run until it is turned off (Windows Security > App & browser control > Smart App Control).
+
+An MSI is published too, `Termpaper_<version>_x64_en-US.msi`, for machine-wide installs and software deployment (`msiexec /i Termpaper_<version>_x64_en-US.msi /qn`). It installs in `C:\Program Files\Termpaper` and needs administrator rights, and adds that folder to the system `PATH` for as long as it is installed. Its upgrade code is fixed, so each newer MSI is a major upgrade that replaces the one installed. Install one or the other, not both: an MSI installed after the per-user installer goes into the per-user installer's folder (`%LOCALAPPDATA%\Termpaper`, which it finds recorded), over that copy, and Termpaper's own updates (below) come only to the per-user installer's copy; the MSI's is updated with the next MSI.
 
 ### Upgrade
 
@@ -54,6 +66,8 @@ The updates are the releases' installers, signed with Termpaper's updater key (m
 Uninstall Termpaper from Settings > Apps (or run `uninstall.exe` in the install folder). It closes the Termpaper that runs from the install folder, as an upgrade does, and keeps your settings and window sets unless you tick "Also delete settings and window sets" (unticked by default). A silent uninstall (`uninstall.exe /S`) keeps them. Ticked, it deletes `%APPDATA%\com.termpaper.app` (settings, window sets, saved windows, presets and templates) and `%LOCALAPPDATA%\com.termpaper.app` (the log and WebView2's data). A Termpaper you build and run yourself uses the same two folders.
 
 The MSI's uninstall keeps them always. An uninstall that fails after closing Termpaper starts it again (the MSI's leaves it closed).
+
+Both uninstallers take the install folder off `PATH`, and, if Termpaper is the default terminal (Settings, or `termpaper --default-terminal on`), put back the default terminal from before it, so Windows does not hand console programs to a program that is gone. The MSI does that for the user who uninstalls it; another user who made it their default terminal gets Windows' own console back once Termpaper is gone.
 
 ## Linux
 
@@ -131,7 +145,7 @@ It builds the release program and both installers, signs the updater's bundles, 
 
 Every cargo build of the app stages those files, and nothing else, into `target/ship-backgrounds/` at the repository's root (`src-tauri/src/ship_backgrounds.rs`, from `build.rs`), and the release scripts bundle that folder instead of the whole one (`src-tauri/tauri.ship.conf.json`, which `scripts/release/build-*` add). A file listed but not in the folder fails the build, naming it; a background in the folder but not listed is left out, and the build says so (a cargo warning). Development and dev-harness builds keep every page of the folder. Settings' **Browse...** and the background's arrows read the folder the app has, so an installed Termpaper offers the shipped ones alone.
 
-What the installers do beyond Tauri's own is in `src-tauri/windows/`: `hooks.nsh` (the NSIS installer's and uninstaller's steps), `English.nsh` (their text) and `fragments.wxs` (the MSI's steps). The steps themselves are `termpaper.exe --installer list|close|kill|relaunch|forget <install folder>` (`src-tauri/src/installer.rs`), which touch only the processes whose program is exactly `termpaper.exe` in that folder (not its uninstaller, nor any other file there); the app's side (saving and quitting when asked, the restore at the next start, the updater) is `src-tauri/src/updates.rs` and `src/updates.ts`.
+What the installers do beyond Tauri's own is in `src-tauri/windows/`: `hooks.nsh` (the NSIS installer's and uninstaller's steps), `English.nsh` (their text) and `fragments.wxs` (the MSI's steps). The steps themselves are `termpaper.exe --installer list|close|kill|relaunch|forget|path-add|path-remove <install folder>` (`src-tauri/src/installer.rs`; the `PATH` steps are `src-tauri/src/user_path.rs`, the NSIS installer's alone: the MSI uses Windows Installer's `Environment` table), which touch only the processes whose program is exactly `termpaper.exe` in that folder (not its uninstaller, nor any other file there); the app's side (saving and quitting when asked, the restore at the next start, the updater) is `src-tauri/src/updates.rs` and `src/updates.ts`.
 
 ### Linux
 
@@ -170,7 +184,7 @@ The updater's key pair was made with `npx tauri signer generate`. Its public key
 
 ### Code signing
 
-The installers are not code signed yet, so Windows SmartScreen warns on the first runs. To sign them, set `WINDOWS_CERTIFICATE_THUMBPRINT` to a code-signing certificate's thumbprint in your certificate store (and `WINDOWS_TIMESTAMP_URL`, default DigiCert's) before running the build script: the program, the installers and the uninstaller are then signed (Tauri's `certificateThumbprint`, SHA-256, timestamped). In GitHub Actions, the `WINDOWS_CERTIFICATE` (a base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` secrets do it.
+The installers are not code signed yet, so Windows SmartScreen warns on the first runs and Smart App Control blocks them (README.md, "Unsigned builds"). To sign them, set `WINDOWS_CERTIFICATE_THUMBPRINT` to a code-signing certificate's thumbprint in your certificate store (and `WINDOWS_TIMESTAMP_URL`, default DigiCert's) before running the build script: the program, the installers and the uninstaller are then signed (Tauri's `certificateThumbprint`, SHA-256, timestamped). In GitHub Actions, the `WINDOWS_CERTIFICATE` (a base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` secrets do it.
 
 On Linux, the files can be GPG signed (off unless a key is given): set `LINUX_GPG_KEY_ID` to a secret key in your GPG keyring (and `LINUX_GPG_PASSPHRASE`) before `build-linux.sh` and `build-flatpak.sh`. The `.rpm` then carries its own signature (which rpm and dnf check once the public key is imported), the Flatpak bundle is signed (by `build-flatpak.sh`; in CI it gets its `.asc` alone, below), and each file gets a detached `<file>.asc`; `build-linux.sh` also writes `SHA256SUMS` and `SHA256SUMS.asc` for the `.deb`, the `.rpm`, the AppImage and the AppImage's sources tar (not the Flatpak, the updater's `.sig` files or the other platforms' installers). A `.deb` downloaded on its own is not signed in itself (apt checks signatures of repositories, not of files): its `.asc` is the check. Publish the public key with the release. In GitHub Actions, the `LINUX_GPG_PRIVATE_KEY` (the key, ASCII armored) and `LINUX_GPG_PASSPHRASE` secrets do it (`scripts/release/import-gpg.sh`). The passphrase reaches gpg on its standard input, never on a command line. The `flatpak` job's privileged container (pinned by its digest) gets no secret: its bundle is signed with a detached `.asc` by the `flatpak-sign` job, on the runner itself.
 
@@ -202,7 +216,9 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
    In each, check where `records_dir()` looks: the OnExit actions of a quiet install run in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
 3. Run the Linux and macOS install tests (below) on the release candidate, and the `.rpm`'s on Fedora.
 4. Check the build images, or move them to the current ones: GitHub's `ubuntu-22.04` runner (the `linux` job's: the oldest glibc the packages run on; when GitHub retires it, build in an Ubuntu 22.04 container instead) and `macos-26` (the `macos` job's; Xcode 26 for the macOS 26 SDK); Flathub's `flatpak-github-actions:gnome-50` image (the `flatpak` job's, pinned by its digest in `release-candidate.yml`: look up the tag's current digest and review the change before moving it); and that the GNOME runtime of `build-flatpak.sh --runtime` (50) is still supported.
-5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (see what an unsigned build shows, above).
+5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (README.md, "Unsigned builds", says what users see).
+6. Test the default-terminal switch from an installed copy, with the per-user installer and with the MSI, on a Windows 11 with Windows Terminal: `termpaper-handoff.dll` is in the install folder; turning the switch on (Settings, or `termpaper --default-terminal on`) makes a console program started from Explorer (`cmd.exe` from Win+R) open in Termpaper; an upgrade to the next build keeps the switch on and working; uninstalling puts back the default terminal from before (Settings > Privacy & security > For developers > Terminal shows it), and a console program opens there again.
+7. Test `termpaper` on `PATH` from each Windows installer: after the install, a new shell runs `termpaper -W`; an upgrade leaves one entry; uninstalling takes it off, every other entry kept as it was.
 
 ## Install tests
 

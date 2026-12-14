@@ -22,6 +22,9 @@
 //!   ended the app, so it is not left closed.
 //! - `forget DIR`: removes the note and the folder's records without starting anything (an uninstall, or the
 //!   installer's finish page starts it).
+//! - `path-add DIR`, `path-remove DIR`: DIR put on, or taken off, the user's PATH (`user_path`), so
+//!   `termpaper` runs from any shell: the NSIS installer's, which installs for the user alone (the MSI has
+//!   Windows Installer's `Environment` table). Exit 0 when done or nothing was to do, 1 if it failed.
 //!
 //! The records and the note are kept in the user's own folder (`records_dir`:
 //! `%LOCALAPPDATA%\<identifier>\update-quit`), never a shared one, and a record is taken only when the
@@ -55,6 +58,8 @@ pub enum Action {
     Kill,
     Relaunch,
     Forget,
+    PathAdd,
+    PathRemove,
 }
 
 /// The installer's call, if this is one (`--installer` first): its action and folder, or why it is wrong.
@@ -68,6 +73,8 @@ pub fn parse(args: &[OsString]) -> Option<Result<(Action, PathBuf), String>> {
         Some("kill") => Action::Kill,
         Some("relaunch") => Action::Relaunch,
         Some("forget") => Action::Forget,
+        Some("path-add") => Action::PathAdd,
+        Some("path-remove") => Action::PathRemove,
         other => return Some(Err(format!("unknown installer action {other:?}"))),
     };
     let Some(dir) = args.get(3).filter(|d| !d.is_empty()) else {
@@ -442,6 +449,28 @@ pub fn run(args: &[OsString]) -> Option<i32> {
 fn act(action: Action, dir: &Path) -> i32 {
     use crate::applog;
     match action {
+        Action::PathAdd | Action::PathRemove => {
+            let (change, did) = if action == Action::PathAdd {
+                (crate::user_path::add(dir), "added to")
+            } else {
+                (crate::user_path::remove(dir), "taken off")
+            };
+            match change {
+                Ok(changed) => {
+                    applog::info(&format!(
+                        "installer: {} {} the user's PATH{}",
+                        crate::user_path::entry(dir),
+                        did,
+                        if changed { "" } else { " (nothing to do)" }
+                    ));
+                    0
+                }
+                Err(e) => {
+                    applog::error(&format!("installer: PATH: {e}"));
+                    1
+                }
+            }
+        }
         Action::List => i32::from(!win::scan(dir).apps.is_empty()),
         Action::Close => {
             let scan = win::scan(dir);
@@ -1275,6 +1304,8 @@ mod tests {
             ("kill", Action::Kill),
             ("relaunch", Action::Relaunch),
             ("forget", Action::Forget),
+            ("path-add", Action::PathAdd),
+            ("path-remove", Action::PathRemove),
         ] {
             assert_eq!(
                 parse(&os(&["t", "--installer", word, A_DIR])),
