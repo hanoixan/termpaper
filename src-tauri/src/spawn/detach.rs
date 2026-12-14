@@ -319,8 +319,11 @@ pub fn start_detached(
         reason_in_log(&String::from_utf8_lossy(tail), pid)
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let exe = start::own_exe().map_err(|e| fail(&e.to_string()))?;
-    let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
+    let exe = start::app_program().map_err(|e| fail(&e.to_string()))?;
+    let env = start::app_environment(
+        start::without_appimage(std::env::vars_os().collect()),
+        start::session_environment(),
+    );
     let app = app_launch(&exe, args, start::home(), env, &id);
     let mut started = start::start_app(&app).map_err(|e| fail(&e.to_string()))?;
     let failed = |started: &mut start::Started| {

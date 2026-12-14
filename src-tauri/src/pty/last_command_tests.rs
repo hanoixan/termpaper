@@ -326,6 +326,10 @@ fn wsl_bash_reports_its_last_command() {
         eprintln!("skipped: WSL is not installed");
         return;
     };
+    if super::cwd_report_tests::wsl_home().is_none() {
+        eprintln!("skipped: no WSL distribution");
+        return;
+    }
     let _serial = crate::session::SPAWN_SERIAL
         .lock()
         .unwrap_or_else(|e| e.into_inner());

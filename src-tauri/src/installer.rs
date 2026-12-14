@@ -22,6 +22,9 @@
 //!   ended the app, so it is not left closed.
 //! - `forget DIR`: removes the note and the folder's records without starting anything (an uninstall, or the
 //!   installer's finish page starts it).
+//! - `path-add DIR`, `path-remove DIR`: DIR put on, or taken off, the user's PATH (`user_path`), so
+//!   `termpaper` runs from any shell: the NSIS installer's, which installs for the user alone (the MSI has
+//!   Windows Installer's `Environment` table). Exit 0 when done or nothing was to do, 1 if it failed.
 //!
 //! The records and the note are kept in the user's own folder (`records_dir`:
 //! `%LOCALAPPDATA%\<identifier>\update-quit`), never a shared one, and a record is taken only when the
@@ -55,6 +58,8 @@ pub enum Action {
     Kill,
     Relaunch,
     Forget,
+    PathAdd,
+    PathRemove,
 }
 
 /// The installer's call, if this is one (`--installer` first): its action and folder, or why it is wrong.
@@ -68,6 +73,8 @@ pub fn parse(args: &[OsString]) -> Option<Result<(Action, PathBuf), String>> {
         Some("kill") => Action::Kill,
         Some("relaunch") => Action::Relaunch,
         Some("forget") => Action::Forget,
+        Some("path-add") => Action::PathAdd,
+        Some("path-remove") => Action::PathRemove,
         other => return Some(Err(format!("unknown installer action {other:?}"))),
     };
     let Some(dir) = args.get(3).filter(|d| !d.is_empty()) else {
@@ -442,6 +449,28 @@ pub fn run(args: &[OsString]) -> Option<i32> {
 fn act(action: Action, dir: &Path) -> i32 {
     use crate::applog;
     match action {
+        Action::PathAdd | Action::PathRemove => {
+            let (change, did) = if action == Action::PathAdd {
+                (crate::user_path::add(dir), "added to")
+            } else {
+                (crate::user_path::remove(dir), "taken off")
+            };
+            match change {
+                Ok(changed) => {
+                    applog::info(&format!(
+                        "installer: {} {} the user's PATH{}",
+                        crate::user_path::entry(dir),
+                        did,
+                        if changed { "" } else { " (nothing to do)" }
+                    ));
+                    0
+                }
+                Err(e) => {
+                    applog::error(&format!("installer: PATH: {e}"));
+                    1
+                }
+            }
+        }
         Action::List => i32::from(!win::scan(dir).apps.is_empty()),
         Action::Close => {
             let scan = win::scan(dir);
@@ -688,6 +717,14 @@ pub(crate) mod win {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+    /// CreateProcessWithTokenW's flags: only those it documents (no DETACHED_PROCESS, which it refuses with
+    /// ERROR_INVALID_PARAMETER). termpaper.exe is a GUI program in a release build: no console to detach from.
+    pub(super) const TOKEN_START_FLAGS: u32 = CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+    /// The creation flags CreateProcessWithTokenW documents: CREATE_DEFAULT_ERROR_MODE, CREATE_NEW_CONSOLE,
+    /// CREATE_NEW_PROCESS_GROUP, CREATE_SEPARATE_WOW_VDM, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT.
+    #[cfg(test)]
+    pub(super) const TOKEN_ACCEPTED_FLAGS: u32 =
+        0x0400_0000 | 0x0000_0010 | 0x0000_0200 | 0x0000_0800 | 0x0000_0004 | 0x0000_0400;
     const SYSTEM_SID: &str = "S-1-5-18";
 
     /// A process found in the install folder, held open (its id cannot be reused while it is).
@@ -925,6 +962,14 @@ pub(crate) mod win {
         ok != 0 && value != 0
     }
 
+    /// Whether this process runs elevated (tests: an elevated administrator's new files are owned by
+    /// the Administrators group, not the user).
+    #[cfg(test)]
+    pub fn process_elevated() -> bool {
+        // SAFETY: returns a pseudo-handle; no preconditions.
+        token_of(unsafe { GetCurrentProcess() }, TOKEN_QUERY).is_some_and(|t| elevated(t.raw()))
+    }
+
     /// This process's user's SID.
     pub fn current_user() -> Option<String> {
         // SAFETY: returns a pseudo-handle; no preconditions.
@@ -1107,7 +1152,7 @@ pub(crate) mod win {
                 0,
                 app.as_ptr(),
                 line.as_mut_ptr(),
-                DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+                TOKEN_START_FLAGS,
                 std::ptr::null(),
                 home.as_ref().map_or(std::ptr::null(), |h| h.as_ptr()),
                 &startup,
@@ -1129,6 +1174,14 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An elevated installer starts Termpaper again with the desktop shell's token: with a flag
+    /// CreateProcessWithTokenW does not take, every relaunch failed (os error 87).
+    #[cfg(windows)]
+    #[test]
+    fn a_relaunch_as_the_user_uses_only_flags_create_process_with_token_takes() {
+        assert_eq!(win::TOKEN_START_FLAGS & !win::TOKEN_ACCEPTED_FLAGS, 0);
+    }
 
     /// Absolute folders in this host's own form (a Windows path is relative elsewhere).
     const APPS: &str = if cfg!(windows) {
@@ -1267,6 +1320,8 @@ mod tests {
             ("kill", Action::Kill),
             ("relaunch", Action::Relaunch),
             ("forget", Action::Forget),
+            ("path-add", Action::PathAdd),
+            ("path-remove", Action::PathRemove),
         ] {
             assert_eq!(
                 parse(&os(&["t", "--installer", word, A_DIR])),
@@ -1438,7 +1493,10 @@ mod tests {
             std::process::id()
         ));
         std::fs::write(&file, "{}").unwrap();
-        assert!(win::owned_by_user(&file));
+        // Elevated (a CI runner), the new file is the Administrators group's: rightly not the user's.
+        if !win::process_elevated() {
+            assert!(win::owned_by_user(&file));
+        }
         std::fs::remove_file(&file).unwrap();
         // A system file is TrustedInstaller's; a missing one is no one's.
         let system = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())

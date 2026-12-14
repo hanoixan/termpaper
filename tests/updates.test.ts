@@ -238,8 +238,8 @@ describe('updates', () => {
     expect(manifest).toContain('--talk-name=org.freedesktop.Flatpak');
     expect(manifest).toContain('--filesystem=host');
     expect(manifest).toMatch(/^runtime: org\.gnome\.Platform$/m);
-    // The workflow builds every format, each platform's latest.json merged by publish.
-    const workflow = text('.github/workflows/release.yml');
+    // The candidate workflow builds every format, each platform's latest.json merged by publish.
+    const workflow = text('.github/workflows/release-candidate.yml');
     for (const job of ['windows:', 'linux:', 'flatpak:', 'macos:', 'publish:']) expect(workflow).toContain(`\n  ${job}`);
     expect(workflow).toContain('needs: [version, windows, linux, flatpak, flatpak-sign, macos]');
     // The privileged container is pinned by its digest and gets no secret.
@@ -247,6 +247,22 @@ describe('updates', () => {
     expect(flatpakJob).toMatch(/image: \S+@sha256:[0-9a-f]{64}/);
     expect(flatpakJob).not.toContain('secrets.');
     for (const script of ['build-linux.sh', 'build-flatpak.sh', 'build-macos.sh']) expect(workflow).toContain(`scripts/release/${script}`);
+    // A candidate is made from develop and published as a prerelease, never the latest release the updater reads.
+    expect(workflow).toContain('refs/heads/develop');
+    expect(workflow).toContain('--prerelease');
+    expect(workflow).not.toContain('--latest');
+    // Promote builds nothing: it waits for the owner's approval and publishes the candidate's files as they are.
+    const promote = text('.github/workflows/promote.yml');
+    expect(promote).toContain('environment: release');
+    expect(promote).toContain('gh release download "$CANDIDATE"');
+    expect(promote).toContain('--latest');
+    expect(promote).not.toMatch(/build-(windows|linux|macos|flatpak)/);
+    // The inputs reach scripts as variables only: each use of one is an env entry, never script text.
+    for (const file of [workflow, promote]) {
+      for (const line of file.split('\n').filter((l) => l.includes('${{ inputs.'))) {
+        expect(line).toMatch(/^\s+[A-Z_]+: \$\{\{ inputs\.\w+ \}\}\s*$/);
+      }
+    }
   });
 
   it('the NSIS hooks close only the folder\'s Termpaper, and start it again on every way out after a close', () => {

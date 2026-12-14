@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in Termpaper doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A security problem goes through private vulnerability reporting instead (see SECURITY.md), never a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Termpaper version
+      description: Settings > About, or `termpaper --version` in a terminal. For a build from source, the commit.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows 11
+        - macOS (Apple silicon)
+        - Linux (X11)
+        - Linux (Wayland)
+    validations:
+      required: true
+  - type: input
+    id: platform-details
+    attributes:
+      label: Platform details
+      description: OS version; on Linux, the distribution, desktop and how Termpaper was installed (.deb, .rpm, AppImage, Flatpak).
+      placeholder: Windows 11 24H2 / macOS 26.2 / Fedora 43, KDE Plasma 6, Flatpak
+  - type: input
+    id: shell
+    attributes:
+      label: Shell
+      placeholder: PowerShell 7.5, bash, zsh, WSL Ubuntu ...
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps that show the problem, from a fresh start if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The part of `termpaper.log` around the problem, with Settings > **Detailed log (for bug reports)** turned on. The README says where the log is. Check it for anything private before you paste it.
+      render: text

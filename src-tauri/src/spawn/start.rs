@@ -125,6 +125,28 @@ pub fn own_exe() -> io::Result<PathBuf> {
     Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
 }
 
+/// The program that starts the app when none runs: this one, or in an AppImage's run the AppImage file
+/// (`updates::program_of`). Its own program is in a mount made for this run alone, which goes when this
+/// process ends, and runs only with the environment the AppImage's start scripts give it.
+pub fn app_program() -> io::Result<PathBuf> {
+    Ok(crate::updates::program_of(
+        &own_exe()?,
+        crate::updates::appimage().as_deref(),
+    ))
+}
+
+/// The caller's `env` without what an AppImage's run put in it (`appimage::changes`: the mount's folders
+/// in the lists, its own variables), as a launcher would start the app; unchanged outside an AppImage's run.
+pub fn without_appimage(mut env: Env) -> Env {
+    for (name, value) in crate::appimage::changes() {
+        env.retain(|(k, _)| k != name.as_str());
+        if let Some(value) = value {
+            env.push((OsString::from(name), OsString::from(value)));
+        }
+    }
+    env
+}
+
 /// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), if any.
 pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;

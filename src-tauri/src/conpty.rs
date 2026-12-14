@@ -998,12 +998,16 @@ pub mod files {
     }
 
     /// Where the shipped files are: beside the exe (or, for a test binary in `deps`, its parent).
+    /// A test binary of Cargo's newer layout (Rust 1.100: `target/<profile>/build/<crate>/<hash>/out`)
+    /// is four folders below them; only a test build looks that far up, never the app, which must not
+    /// load a conpty.dll from above its own folder.
     fn shipped() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
         let dir = exe.parent()?;
-        let found = [Some(dir), dir.parent()]
-            .into_iter()
-            .flatten()
+        let levels = if cfg!(test) { 5 } else { 2 };
+        let found = dir
+            .ancestors()
+            .take(levels)
             .find(|d| NAMES.iter().all(|n| d.join(n).is_file()))
             .map(Path::to_path_buf);
         found

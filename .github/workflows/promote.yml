@@ -1,0 +1,99 @@
+# Promote a release candidate (INSTALL.md, "Releasing"): Actions > Promote release > Run workflow, with the
+# candidate's tag and its version typed again to confirm. It waits for the owner's approval (the `release`
+# environment). Nothing is built: the candidate's commit is merged into main (by a pull request, as main's
+# ruleset asks, its checks already passed on develop), tagged v<version>, and the candidate's files are
+# published unchanged as the latest release, which the updater then offers.
+#
+# Every action is pinned to a commit (its tag in a comment).
+name: Promote release
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: The release candidate's tag, such as v1.2.0-rc.2
+        required: true
+        type: string
+      confirm:
+        description: Type the version to release (such as 1.2.0) to confirm
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# One release run at a time (with release-candidate.yml).
+concurrency:
+  group: release
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      # The inputs reach the scripts as variables, never as script text.
+      CANDIDATE: ${{ inputs.candidate }}
+      CONFIRM: ${{ inputs.confirm }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Check the candidate and the confirmation
+        shell: bash
+        run: |
+          version=$(scripts/release/release.sh rc-of "$CANDIDATE")
+          if [[ "$CONFIRM" != "$version" ]]; then
+            echo "::error::Type the version, $version, to confirm (got '$CONFIRM')"; exit 1
+          fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::v$version is already released"; exit 1
+          fi
+          if [[ "$(gh release view "$CANDIDATE" --json isPrerelease -q .isPrerelease)" != true ]]; then
+            echo "::error::$CANDIDATE is not a published release candidate"; exit 1
+          fi
+          commit=$(git rev-parse "$CANDIDATE^{commit}")
+          if ! git merge-base --is-ancestor "$commit" origin/develop; then
+            echo "::error::$CANDIDATE's commit is not on develop"; exit 1
+          fi
+          {
+            echo "VERSION=$version"
+            echo "COMMIT=$commit"
+            echo "PREVIOUS=$(scripts/release/release.sh previous-release)"  # the notes span every candidate since
+          } >> "$GITHUB_ENV"
+      # A run that stopped after the merge finds the commit on main already, and goes on.
+      - name: Merge the candidate's commit into main
+        shell: bash
+        run: |
+          if git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "main already has $COMMIT"; exit 0
+          fi
+          branch="release/v$VERSION"
+          git push origin "$COMMIT:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Release Termpaper $VERSION" \
+            --body "Promotes $CANDIDATE ($COMMIT) to the release v$VERSION."
+          gh pr merge "$branch" --merge --delete-branch --subject "Release Termpaper $VERSION"
+      - name: Tag the release on the candidate's commit
+        shell: bash
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            if [[ "$(git rev-parse "v$VERSION^{commit}")" != "$COMMIT" ]]; then
+              echo "::error::v$VERSION is tagged on another commit"; exit 1
+            fi
+            echo "v$VERSION is tagged already"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" -m "Termpaper $VERSION" "$COMMIT"
+          git push origin "v$VERSION"
+      - name: The candidate's files, unchanged
+        shell: bash
+        run: gh release download "$CANDIDATE" --dir dist
+      - name: Publish the release
+        shell: bash
+        run: |
+          notes=()
+          if [[ -n "$PREVIOUS" ]]; then notes=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "v$VERSION" dist/* --title "Termpaper $VERSION" --generate-notes "${notes[@]}" \
+            --verify-tag --latest

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/hanoixan/termpaper/security/advisories/new
+    about: Report it privately, as SECURITY.md describes. Never in a public issue.
+  - name: Protocol changes
+    url: https://github.com/hanoixan/termpaper-rfc/issues
+    about: Changes to the wire format start in termpaper-rfc, the protocol's own repository.

@@ -1,6 +1,6 @@
 # Client libraries and the page runtime
 
-How a program uses the Python client (`clients/python`) and what a page can call. The C client (`clients/c/termpaper.h`, a single header) has the same calls under `termpaper_*` names; its header documents each. The wire protocol is [spec/termpaper-rfc.md](../spec/termpaper-rfc.md), and how Termpaper and both clients implement it is [protocol-implementation.md](protocol-implementation.md).
+How a program uses the Python client (`clients/python`) and what a page can call. The C client (`clients/c/termpaper.h`, a single header) has the same calls under `termpaper_*` names; its header documents each. The wire protocol is [spec/termpaper-rfc.md](https://github.com/hanoixan/termpaper-rfc/blob/main/termpaper-rfc.md), and how Termpaper and both clients implement it is [protocol-implementation.md](protocol-implementation.md).
 
 ## Python client API
 

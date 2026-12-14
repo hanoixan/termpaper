@@ -14,7 +14,7 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 - **Close control** on each piece of content; the program is told, not killed
 - **Freeze-to-snapshot** captures a static image of the iframe when the process exits, then removes the live iframe to stop JS execution
 - **Multipart and compressed payloads** for large content (parts of up to 64 KiB, optional gzip)
-- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](spec/termpaper-rfc.md).
+- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](https://github.com/hanoixan/termpaper-rfc/blob/main/termpaper-rfc.md).
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Split from a pane's edge**: hold the mouse near the inside of a pane's edge and a handle appears; pull it to open a new pane on that side, sized by the pull, in the same folder, running the shell you choose (see [the usage guide](docs/termpaper-usage.md#creating-splits))
 - **The launch window, window sets, presets and templates**: at start, a new window in any shell, a window set, or the last state (windows, tabs, splits, folders, pane history and each pane's last command, typed but not run); window sets save groups of windows by name, kept up to date as they change; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [the usage guide](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
@@ -27,7 +27,23 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 
 Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
 
-No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) covers each, plus upgrades, updates, uninstalling, and what an unsigned build shows the first time.
+No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest):
+
+- **Windows:** `Termpaper_<version>_x64-setup.exe` installs for you alone, with no administrator rights; `Termpaper_<version>_x64_en-US.msi` installs for every user of the machine. Both put `termpaper` on your `PATH`, and their uninstallers take it off.
+- **Linux:** `sudo apt install ./Termpaper_<version>_amd64.deb` (Debian, Ubuntu) or `sudo dnf install ./Termpaper-<version>-1.x86_64.rpm` (Fedora, openSUSE), which put `termpaper` at `/usr/bin/termpaper`; or the AppImage or the Flatpak, on any distribution.
+- **macOS (Apple silicon):** open `Termpaper_<version>_aarch64.dmg` and drag Termpaper to Applications. A disk image runs no installer, so for `termpaper` on your `PATH`, link it once: `sudo ln -s /Applications/Termpaper.app/Contents/MacOS/termpaper /usr/local/bin/termpaper`.
+
+[INSTALL.md](INSTALL.md) covers each, plus upgrades, updates and uninstalling.
+
+#### Unsigned builds
+
+The first releases are not code signed yet, so Windows and macOS warn before the first start:
+
+- **Windows SmartScreen** says "Windows protected your PC": click **More info**, then **Run anyway**.
+- **Windows Smart App Control**, when it is on (Windows Security > App & browser control > Smart App Control), blocks unsigned apps outright, with no way past it for one app: Termpaper does not run until Smart App Control is turned off. It is on only on some new installs of Windows 11; most PCs have it off or in evaluation mode.
+- **macOS Gatekeeper** says Apple could not verify Termpaper: open System Settings > Privacy & Security and click **Open Anyway** beside Termpaper's name, or run `xattr -d com.apple.quarantine /Applications/Termpaper.app`. The app is signed ad hoc, which Apple silicon needs to run it.
+
+Signing comes in stages: macOS Developer ID signing and notarization next, then Windows code signing. Every release's installers are signed with Termpaper's updater key all the same, and its updates are checked against it.
 
 ### Build from source
 
@@ -85,13 +101,13 @@ examples\c\out\banner.exe --style shadow Termpaper
 | [docs/command-line.md](docs/command-line.md) | The `termpaper` command: opening a window, or a window running a command (`-w`, `-W`), from any shell |
 | [examples/README.md](examples/README.md) | The twelve example programs, in Python and C, and the line feed content placement examples |
 | [docs/clients.md](docs/clients.md) | The Python client's API and the `termpaper` object every page gets |
-| [spec/termpaper-rfc.md](spec/termpaper-rfc.md) | The protocol specification, from its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) |
+| [spec/termpaper-rfc.md](https://github.com/hanoixan/termpaper-rfc/blob/main/termpaper-rfc.md) | The protocol specification, from its own repository, [termpaper-rfc](https://github.com/hanoixan/termpaper-rfc) |
 | [docs/protocol-implementation.md](docs/protocol-implementation.md) | How Termpaper and its clients implement the protocol |
 | [docs/backgrounds.md](docs/backgrounds.md) | Writing a webpage background |
 | [docs/development.md](docs/development.md) | Building, logs and tracing, tests, CI, self-tests, the dev harness and the soak test |
 | [INSTALL.md](INSTALL.md) | Installing, updating, building the installers, releasing |
 | [docs/architecture-proposals.md](docs/architecture-proposals.md) | Larger changes proposed by the December 2026 review |
-| [spec/vectors/README.md](spec/vectors/README.md) | The shared conformance vectors |
+| [spec/vectors/README.md](https://github.com/hanoixan/termpaper-rfc/blob/main/vectors/README.md) | The shared conformance vectors |
 | [reference/designs/](reference/designs/) | Design documents and their rationale |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute: issues, pull requests, protocol changes |
 | [SECURITY.md](SECURITY.md) | Reporting a security problem |
