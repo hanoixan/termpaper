@@ -69,6 +69,19 @@ fn is_embedding(arg: &OsString) -> bool {
     a.eq_ignore_ascii_case("-Embedding") || a.eq_ignore_ascii_case("/Embedding")
 }
 
+/// Whether the line is COM's start (`-Embedding` before any command marker), for the default
+/// terminal's handoff: one that finds Termpaper running hands itself to it, which then serves the
+/// handoff (the switch may have been turned on since it started, from the command line).
+pub fn is_com_start<T: AsRef<std::ffi::OsStr>>(line: &[T]) -> bool {
+    let line: Vec<OsString> = line.iter().map(|a| a.as_ref().to_owned()).collect();
+    let marker = line
+        .iter()
+        .skip(1)
+        .position(|a| COMMAND_MARKERS.iter().any(|m| a == m))
+        .map_or(line.len(), |i| i + 1);
+    line[1.min(line.len())..marker].iter().any(is_embedding)
+}
+
 /// The flags after which the rest of the line is the command, word for word.
 const COMMAND_MARKERS: [&str; 4] = ["-w", "-W", "-e", "--"];
 
@@ -314,6 +327,11 @@ mod tests {
         assert_eq!(args.exec, Some(vec!["app".into(), "-Embedding".into()]));
         let args = Args::parse_line(["termpaper"]).unwrap();
         assert!(!args.spawn_server);
+        assert!(is_com_start(&["termpaper", "-Embedding"]));
+        assert!(is_com_start(&["termpaper", "--profile", "p", "/embedding"]));
+        assert!(!is_com_start(&["termpaper", "-e", "app", "-Embedding"]));
+        assert!(!is_com_start(&["termpaper", "--spawn-server"]));
+        assert!(!is_com_start::<&str>(&[]));
     }
 
     #[test]
