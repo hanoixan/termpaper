@@ -26,6 +26,9 @@ import { WindowSession } from './window-session';
 import type { TabManager } from './tab-manager';
 import { log } from './log';
 import { withoutControls } from './plain-text';
+import { listen } from '@tauri-apps/api/event';
+import { invoke } from './invoke';
+import { destroyWindow } from './window-options';
 
 /**
  * The window sets' rows in a column: a ninth set starts the next column.
@@ -346,6 +349,21 @@ export async function runLaunchWindow(session: WindowSession, tabs: TabManager, 
   }
   if (choice.kind === 'last') return session.restoreLastState(saved.windows);
   return session.loadSet(choice.name, true);
+}
+
+/**
+ * While the launch window waits for a choice, an install over Termpaper (src-tauri/src/updates.rs) is
+ * answered at once: this window has nothing to save yet, and it closes if asked. The window's session
+ * answers once it starts (window-session.ts `saveForUpdate`); until then the app would wait for an answer
+ * that never came, and the installer give up on closing Termpaper. Returns the call that stops answering.
+ */
+export async function answerUpdatesWhileChoosing(): Promise<() => void> {
+  return listen<{ close: boolean }>('update-quit', (event) => {
+    invoke('update_saved', { windowId: null }).catch((e) => log.warn('update', 'update_saved failed:', e))
+      .finally(() => {
+        if (event.payload.close) destroyWindow().catch((e) => log.warn('update', 'Could not close the launch window:', e));
+      });
+  });
 }
 
 /**

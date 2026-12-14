@@ -7,7 +7,7 @@
  */
 import { emit, listen } from '@tauri-apps/api/event';
 import { invoke } from '../invoke';
-import { restoreAfterUpdate, runLaunchWindow } from '../launch-popup';
+import { answerUpdatesWhileChoosing, restoreAfterUpdate, runLaunchWindow } from '../launch-popup';
 import { log, warnWith } from '../log';
 import { watchRecycle } from '../recycle';
 import { getSettings } from '../settings';
@@ -64,13 +64,22 @@ export async function openWindowSession(ctx: WindowContext): Promise<boolean> {
   hooks.session = session;
   /** The launch window, in this window: other windows hold their saves until its choice (`launch-chosen`). */
   const showLaunchWindow = async (): Promise<boolean> => {
+    // An install meanwhile is answered here, until the session below answers for this window.
+    const stopAnswering = await answerUpdatesWhileChoosing().catch((e: unknown) => {
+      log.warn('update', 'Could not listen for an update:', e);
+      return () => {};
+    });
     await invoke('launch_pending', { pending: true }).catch(warnWith('startup', 'launch_pending failed:'));
     const shown = runLaunchWindow(session, tabManager, () => {
       invoke('launch_pending', { pending: false }).catch(warnWith('startup', 'launch_pending failed:'));
       emit('launch-chosen', {}).catch(warnWith('startup', 'Could not say the launch window\'s choice:'));
     });
     hooks.launching = shown;
-    return shown;
+    try {
+      return await shown;
+    } finally {
+      stopAnswering();
+    }
   };
 
   // This page's window session, kept across a reload of the page (a renderer crash): a reload comes back

@@ -4,7 +4,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), emitTo: vi.fn(async () => {}), listen: vi.fn(async () => () => {}) }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: class {}, getCurrentWebviewWindow: () => ({ label: 'main' }), getAllWebviewWindows: async () => [] }));
 
-import { chooseLaunch, confirmForeignSet, SET_ROWS } from '../src/launch-popup';
+import { answerUpdatesWhileChoosing, chooseLaunch, confirmForeignSet, SET_ROWS } from '../src/launch-popup';
 import { parseWindowSet } from '../src/window-sets';
 import type { LaunchOptions } from '../src/launch-popup';
 import { log } from '../src/log';
@@ -216,5 +216,27 @@ describe('a window set from another folder', () => {
     expect(document.querySelector('.launch-confirm')!.contains(document.activeElement)).toBe(true);
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(await asked).toBe(false);
+  });
+});
+
+describe('an install while the launch window waits for a choice', () => {
+  it('is told at once that the window has nothing to save, and the window closes when asked', async () => {
+    const events = await import('@tauri-apps/api/event');
+    const core = await import('@tauri-apps/api/core');
+    const options = await import('../src/window-options');
+    const destroy = vi.spyOn(options, 'destroyWindow').mockResolvedValue(undefined);
+    let heard: ((e: { payload: { close: boolean } }) => void) | undefined;
+    const unlisten = vi.fn();
+    vi.mocked(events.listen).mockImplementationOnce(async (_name, handler) => {
+      heard = handler as typeof heard;
+      return unlisten;
+    });
+    const stop = await answerUpdatesWhileChoosing();
+    expect(vi.mocked(events.listen).mock.lastCall?.[0]).toBe('update-quit');
+    heard!({ payload: { close: true } });
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalled());
+    expect(vi.mocked(core.invoke)).toHaveBeenCalledWith('update_saved', { windowId: null });
+    stop();
+    expect(unlisten).toHaveBeenCalled();
   });
 });
