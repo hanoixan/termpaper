@@ -16,11 +16,24 @@
   An uninstall forgets what its close left for a start again, at once: its files are gone by its end. An
   uninstall that then fails leaves the app closed.
 
+  An uninstall that is not an upgrade's also stops Termpaper being the default terminal for the user who
+  removes it, putting back the one before (default_terminal.rs), before its files go: Windows would otherwise
+  hand console programs to a program that is gone. Other users who turned it on keep a delegation to a removed
+  program until they turn it off; Windows then falls back to its own console.
+
+  The install folder is on the system PATH while the product is installed (the Environment table: added on
+  install, taken away on uninstall), so `termpaper` runs from any shell started after.
+
   INSTALLDIR ends in a backslash: "\." keeps it from escaping the closing quote.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
-    <ComponentGroup Id="TermpaperInstallerActions" />
+    <ComponentGroup Id="TermpaperInstallerActions">
+      <Component Id="TermpaperPath" Directory="INSTALLDIR" Guid="5d0a3c52-7d1e-4f3a-9b8e-2c6a1f4e8b17" KeyPath="yes">
+        <Environment Id="TermpaperPathEntry" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last"
+                     System="yes" Permanent="no" />
+      </Component>
+    </ComponentGroup>
 
     <CustomAction Id="TermpaperClose" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer close "[INSTALLDIR]."' />
@@ -40,6 +53,9 @@
          right after InstallInitialize, where an action that writes the script (as a rollback action does)
          may not come before it (error 2613 on every upgrade), and after it a rollback would start the app
          before the old product is back. An installer killed partway leaves the app closed. -->
+    <CustomAction Id="TermpaperDefaultTerminalOff" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --default-terminal off' />
+
     <CustomAction Id="TermpaperRelaunchOnCancel" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
     <CustomAction Id="TermpaperRelaunchOnError" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
@@ -48,6 +64,7 @@
     <InstallExecuteSequence>
       <Custom Action="TermpaperClose" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="TermpaperForgetOnRemove" After="TermpaperClose"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
+      <Custom Action="TermpaperDefaultTerminalOff" After="TermpaperForgetOnRemove"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
       <Custom Action="TermpaperRelaunch" After="InstallFinalize"><![CDATA[NOT (REMOVE~="ALL") AND UILevel < 5 AND NOT AUTOLAUNCHAPP]]></Custom>
       <Custom Action="TermpaperForget" After="TermpaperRelaunch"><![CDATA[NOT (REMOVE~="ALL") AND (UILevel >= 5 OR AUTOLAUNCHAPP)]]></Custom>
       <Custom Action="TermpaperRelaunchOnCancel" OnExit="cancel"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>

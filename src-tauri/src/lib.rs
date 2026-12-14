@@ -127,6 +127,7 @@ mod tear_off;
 mod teardown;
 mod theme;
 mod updates;
+mod user_path;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;

@@ -27,7 +27,23 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 
 Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
 
-No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) covers each, plus upgrades, updates, uninstalling, and what an unsigned build shows the first time.
+No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest):
+
+- **Windows:** `Termpaper_<version>_x64-setup.exe` installs for you alone, with no administrator rights; `Termpaper_<version>_x64_en-US.msi` installs for every user of the machine. Both put `termpaper` on your `PATH`, and their uninstallers take it off.
+- **Linux:** `sudo apt install ./Termpaper_<version>_amd64.deb` (Debian, Ubuntu) or `sudo dnf install ./Termpaper-<version>-1.x86_64.rpm` (Fedora, openSUSE), which put `termpaper` at `/usr/bin/termpaper`; or the AppImage or the Flatpak, on any distribution.
+- **macOS (Apple silicon):** open `Termpaper_<version>_aarch64.dmg` and drag Termpaper to Applications. A disk image runs no installer, so for `termpaper` on your `PATH`, link it once: `sudo ln -s /Applications/Termpaper.app/Contents/MacOS/termpaper /usr/local/bin/termpaper`.
+
+[INSTALL.md](INSTALL.md) covers each, plus upgrades, updates and uninstalling.
+
+#### Unsigned builds
+
+The first releases are not code signed yet, so Windows and macOS warn before the first start:
+
+- **Windows SmartScreen** says "Windows protected your PC": click **More info**, then **Run anyway**.
+- **Windows Smart App Control**, when it is on (Windows Security > App & browser control > Smart App Control), blocks unsigned apps outright, with no way past it for one app: Termpaper does not run until Smart App Control is turned off. It is on only on some new installs of Windows 11; most PCs have it off or in evaluation mode.
+- **macOS Gatekeeper** says Apple could not verify Termpaper: open System Settings > Privacy & Security and click **Open Anyway** beside Termpaper's name, or run `xattr -d com.apple.quarantine /Applications/Termpaper.app`. The app is signed ad hoc, which Apple silicon needs to run it.
+
+Signing comes in stages: macOS Developer ID signing and notarization next, then Windows code signing. Every release's installers are signed with Termpaper's updater key all the same, and its updates are checked against it.
 
 ### Build from source
 

@@ -97,7 +97,10 @@
 ; Silent or passive: the Termpaper closed for the install starts again as it was, unless /R asks the
 ; installer to start it (the updater's install: it passes the app's arguments itself). In the installer's
 ; window the finish page's Run starts it; what the close left for a start again goes.
+;
+; The install folder goes on the user's PATH (user_path.rs), so `termpaper` runs from any shell started after.
 !macro NSIS_HOOK_POSTINSTALL
+  ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --installer path-add "$INSTDIR\."'
   StrCpy $R9 "forget"
   ${If} ${Silent}
   ${OrIf} $PassiveMode = 1
@@ -116,12 +119,13 @@
 ;
 ; An uninstall that is not an upgrade's (/UPDATE) also stops Termpaper being the default terminal, putting
 ; back the one before (default_terminal.rs): Windows would otherwise hand console programs to a program
-; that is gone.
+; that is gone. It takes the install folder off the user's PATH too.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} ${FileExists} "${TERMPAPER_HELPER}"
     ExecWait '"${TERMPAPER_HELPER}" --installer forget "$INSTDIR\."'
     ${If} $UpdateMode <> 1
       ExecWait '"${TERMPAPER_HELPER}" --default-terminal off'
+      ExecWait '"${TERMPAPER_HELPER}" --installer path-remove "$INSTDIR\."'
     ${EndIf}
   ${EndIf}
 !macroend
