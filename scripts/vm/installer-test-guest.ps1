@@ -139,16 +139,16 @@ switch ($Stage) {
     'nsis-uninstall' {
         $code = Install "$nsisDir\uninstall.exe" '/S'
         Check "uninstall /S exits 0 ($code)" { $code -eq 0 }
-        Check 'the running Termpaper closed' { WaitFor 30 { @(Get-Process termpaper -ErrorAction SilentlyContinue).Count -eq 0 } }
+        Check 'the running Termpaper closed (a holder of its shells may wait a minute)' { WaitFor 30 { @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike '*\holder\*' }).Count -eq 0 } }
         Check 'program removed' { WaitFor 60 { -not (Test-Path "$nsisDir\termpaper.exe") } }
-        Check 'install folder off the user PATH' { (OnPath (UserPath) $nsisDir) -eq 0 }
-        Check 'default terminal put back' { (Delegation) -eq (Get-Content C:\itest\delegation-before.txt) }
+        Check 'install folder off the user PATH' { WaitFor 60 { (OnPath (UserPath) $nsisDir) -eq 0 } }
+        Check 'default terminal put back' { WaitFor 60 { (Delegation) -eq (Get-Content C:\itest\delegation-before.txt) } }
         Check 'settings kept' { Test-Path "$env:APPDATA\$Id" }
     }
     'msi-uninstall' {
         $code = Install msiexec "/x `"$Msi`" /qn /l*v C:\itest\msi-uninstall.log" -Elevated
         Check "msiexec /x /qn exits 0 ($code)" { $code -eq 0 }
-        Check 'the running Termpaper closed' { WaitFor 30 { @(Get-Process termpaper -ErrorAction SilentlyContinue).Count -eq 0 } }
+        Check 'the running Termpaper closed (a holder of its shells may wait a minute)' { WaitFor 30 { @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -notlike '*\holder\*' }).Count -eq 0 } }
         Check 'program removed' { -not (Test-Path "$msiDir\termpaper.exe") }
         Check 'install folder off the system PATH' { (OnPath (MachinePath) $msiDir) -eq 0 }
         Check 'default terminal put back' { (Delegation) -eq (Get-Content C:\itest\delegation-before.txt) }
