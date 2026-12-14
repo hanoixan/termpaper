@@ -717,6 +717,14 @@ pub(crate) mod win {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
+    /// CreateProcessWithTokenW's flags: only those it documents (no DETACHED_PROCESS, which it refuses with
+    /// ERROR_INVALID_PARAMETER). termpaper.exe is a GUI program in a release build: no console to detach from.
+    pub(super) const TOKEN_START_FLAGS: u32 = CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+    /// The creation flags CreateProcessWithTokenW documents: CREATE_DEFAULT_ERROR_MODE, CREATE_NEW_CONSOLE,
+    /// CREATE_NEW_PROCESS_GROUP, CREATE_SEPARATE_WOW_VDM, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT.
+    #[cfg(test)]
+    pub(super) const TOKEN_ACCEPTED_FLAGS: u32 =
+        0x0400_0000 | 0x0000_0010 | 0x0000_0200 | 0x0000_0800 | 0x0000_0004 | 0x0000_0400;
     const SYSTEM_SID: &str = "S-1-5-18";
 
     /// A process found in the install folder, held open (its id cannot be reused while it is).
@@ -1144,7 +1152,7 @@ pub(crate) mod win {
                 0,
                 app.as_ptr(),
                 line.as_mut_ptr(),
-                DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+                TOKEN_START_FLAGS,
                 std::ptr::null(),
                 home.as_ref().map_or(std::ptr::null(), |h| h.as_ptr()),
                 &startup,
@@ -1166,6 +1174,14 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An elevated installer starts Termpaper again with the desktop shell's token: with a flag
+    /// CreateProcessWithTokenW does not take, every relaunch failed (os error 87).
+    #[cfg(windows)]
+    #[test]
+    fn a_relaunch_as_the_user_uses_only_flags_create_process_with_token_takes() {
+        assert_eq!(win::TOKEN_START_FLAGS & !win::TOKEN_ACCEPTED_FLAGS, 0);
+    }
 
     /// Absolute folders in this host's own form (a Windows path is relative elsewhere).
     const APPS: &str = if cfg!(windows) {
