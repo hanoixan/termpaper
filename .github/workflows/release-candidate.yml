@@ -1,10 +1,13 @@
-# Builds Termpaper's installers and publishes them as a draft GitHub release (INSTALL.md, "Releasing").
-# Started by hand only (Actions > Release > Run workflow).
+# A release candidate (INSTALL.md, "Releasing"): Actions > Release candidate > Run workflow on develop, with
+# the version in src-tauri/tauri.conf.json. It builds the installers for Windows, Linux and macOS, tags the
+# commit v<version>-rc.<n> (the next n) and publishes them as a prerelease. `promote.yml` makes a candidate
+# the release, with these files unchanged.
 #
 # Each platform's job builds its installers and its updater files (signed bundles and a latest.json naming
-# them) and uploads them; `publish` merges the platforms' latest.json into one and makes the draft release
-# v<version> with everything. The updater reads latest.json from the latest published release
-# (tauri.conf.json plugins.updater.endpoints), so a draft changes nothing until it is published.
+# them) and uploads them; `publish` merges the platforms' latest.json into one. Every file carries the plain
+# version, and latest.json names them at the release v<version>, so they work once promoted. The updater
+# reads latest.json from the latest release (tauri.conf.json plugins.updater.endpoints), which a prerelease
+# never is, so a candidate changes nothing for installed copies.
 #
 # Secrets:
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the updater's key (required)
@@ -24,28 +27,36 @@
 #
 # Every action is pinned to a commit (its tag in a comment), and the Flatpak job's container to its digest; only
 # `publish` may write to the repository.
-name: Release
+name: Release candidate
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version (x.y.z); empty for tauri.conf.json's"
+        description: "Version (x.y.z), as in src-tauri/tauri.conf.json and not released yet; empty for tauri.conf.json's"
         required: false
         default: ""
 
 permissions:
   contents: read
 
+# One release run at a time (with promote.yml): two would number the same candidate.
+concurrency:
+  group: release
+
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      n: ${{ steps.version.outputs.n }}
+      previous: ${{ steps.version.outputs.previous }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
+          fetch-depth: 0
       # Every file has a license (REUSE 3.3): a release stops here if one was added without.
       - name: reuse lint
         shell: bash
@@ -59,16 +70,26 @@ jobs:
           cargo install --locked cargo-deny --version 0.21.0
           for dir in src-tauri harness; do (cd "$dir" && cargo deny --config ../deny.toml check advisories); done
           npm audit
-      - id: version
+      - name: Check the branch and the version; number the candidate
+        id: version
         shell: bash
         # The input reaches the script as a variable, never as script text.
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          if [[ "$GITHUB_REF" != refs/heads/develop ]]; then
+            echo "::error::Release candidates are made from develop; this run is on $GITHUB_REF"; exit 1
+          fi
           version="$VERSION"
           if [ -z "$version" ]; then version=$(node -p "require('./src-tauri/tauri.conf.json').version"); fi
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version"; exit 1; fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          scripts/release/release.sh check-version "$version"
+          n=$(scripts/release/release.sh next-rc "$version")
+          {
+            echo "version=$version"
+            echo "tag=v$version-rc.$n"
+            echo "n=$n"
+            echo "previous=$(git describe --tags --abbrev=0 2>/dev/null || true)"  # the notes start there
+          } >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
@@ -295,6 +316,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
+          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
@@ -309,12 +331,28 @@ jobs:
             fs.writeFileSync("latest.json", JSON.stringify(merged, null, 2) + "\n");
           ' artifacts/*/latest.json
           cat latest.json
-      - name: Make the draft release
+      - name: Tag the candidate
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          N: ${{ needs.version.outputs.n }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Termpaper $VERSION release candidate $N" "$GITHUB_SHA"
+          git push origin "$TAG"
+      - name: Publish the prerelease
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          N: ${{ needs.version.outputs.n }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
         run: |
-          files=$(find artifacts -type f ! -name latest.json)
-          gh release create "v$VERSION" --draft --title "Termpaper $VERSION" --notes "Termpaper $VERSION" \
-            --target "$GITHUB_SHA" $files latest.json
+          mapfile -t files < <(find artifacts -type f ! -name latest.json)
+          notes=()
+          if [[ -n "$PREVIOUS" ]]; then notes=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "$TAG" "${files[@]}" latest.json --prerelease --verify-tag \
+            --title "Termpaper $VERSION release candidate $N" --generate-notes "${notes[@]}"
