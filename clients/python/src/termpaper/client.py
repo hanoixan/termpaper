@@ -76,6 +76,7 @@ HR_TIMEOUT_S = 10.0
 # The hashes kept for the heartbeat's check, at most (RFC 6.5): past it the oldest go, and an hr naming
 # one of them rebuilds.
 MAX_SENT = 4096
+EARLY_INPUT = 4096  # characters kept for on_input before it has a function
 # close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
 CLOSE_QUIET_S = 0.15
 CLOSE_DRAIN_S = 0.6
@@ -252,6 +253,10 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         # Error replies (RFC 6.8): asked for (q=1 on the handshake sc) only when there is someone to tell.
         self._on_error = on_error
         self.available = False
+        # Characters read before on_input has a function, kept for it as C's stdin keeps them (at most
+        # EARLY_INPUT), and the lock that hands them over in order, ahead of the next one read.
+        self._early_input: list[str] = []
+        self._input_lock = threading.Lock()
         self._init_transport(out, stdin)
         self._init_heartbeat(interactive, heartbeat)
         self._init_scope(make_key())
@@ -1018,8 +1023,14 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         mode, with or without a scope (no Termpaper, consent denied), until close(); None stops, and
         with no handshake scope open gives the terminal back (cooked stdin), as C does. `fn`
         runs on the reader thread, which reads the terminal's replies too: keep it quick and never block
-        in it (hand work to another thread). An exception it raises is printed and the reader goes on."""
-        self._input_cb = fn
+        in it (hand work to another thread). An exception it raises is printed and the reader goes on.
+        Characters read before a function was set (a key typed just after the page showed) are kept, as
+        C's stdin keeps them, and given to it first, in order, from this call."""
+        with self._input_lock:
+            self._input_cb = fn
+            early, self._early_input = (self._early_input, []) if fn is not None else ([], self._early_input)
+            for ch in early:
+                self._call(fn, ch)
         with self._lock:  # with close(): it either finds this reader to stop, or this finds it closed
             if fn is not None and not self._closed:
                 self._ensure_reader()
@@ -1044,8 +1055,12 @@ class Termpaper(Transport, ScopeState, Heartbeat):
         # would have done, done here (RFC 7.4).
         if self._signals_off and ch in SIGNAL_KEYS and self._raise_key(ch):
             return
-        fn = self._input_cb
-        if fn is not None:
+        with self._input_lock:
+            fn = self._input_cb
+            if fn is None:
+                if len(self._early_input) < EARLY_INPUT:
+                    self._early_input.append(ch)
+                return
             fn(ch)
 
     def _frame(self, body: str) -> None:
