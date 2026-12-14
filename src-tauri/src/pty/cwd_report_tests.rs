@@ -67,6 +67,21 @@ fn powershell_reports_cwd() {
     reports_cwd_after_cd("powershell.exe", "Set-Location C:\\Windows\r");
 }
 
+/// The default WSL distribution's home folder, or None when WSL has no distribution to run. With
+/// none, wsl.exe still prints (its "no installed distributions" help, in UTF-16) and fails, so only a
+/// successful run that prints a Linux path counts.
+pub(super) fn wsl_home() -> Option<String> {
+    let out = crate::conpty_host::output_apart(std::process::Command::new("wsl.exe").args([
+        "-e",
+        "sh",
+        "-c",
+        "cd ~ && pwd",
+    ]))
+    .ok()?;
+    let home = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && home.starts_with('/')).then_some(home)
+}
+
 /// Skips (returns early) when the shell is not installed on this machine.
 fn first_existing(paths: &[&str]) -> Option<String> {
     paths
@@ -172,18 +187,10 @@ fn wsl_bash_starts_in_its_folder() {
         eprintln!("skipped: WSL is not installed");
         return;
     };
-    let home = crate::conpty_host::output_apart(std::process::Command::new("wsl.exe").args([
-        "-e",
-        "sh",
-        "-c",
-        "cd ~ && pwd",
-    ]))
-    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    .unwrap_or_default();
-    if home.is_empty() {
+    let Some(home) = wsl_home() else {
         eprintln!("skipped: no WSL distribution");
         return;
-    }
+    };
     // A Windows folder is the process's; a Linux one (and `~`) the shell enters itself.
     for (cwd, want) in [
         ("C:\\Windows", "/mnt/c/Windows"),

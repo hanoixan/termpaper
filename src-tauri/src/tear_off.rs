@@ -477,12 +477,14 @@ mod tests {
         session.owner = crate::session::Owner::new("w1");
         m.insert("a".into(), session);
         let offers = TearOffs::default();
-        let wait = Duration::from_millis(300);
+        // The claim lands 250 ms past the release's wait and 500 ms before the offer's: margins a
+        // loaded machine's sleeps (a CI runner's) do not overshoot.
+        let wait = Duration::from_millis(1500);
 
         m.release("a", None, wait).unwrap();
-        std::thread::sleep(Duration::from_millis(150)); // serializing the tab
+        std::thread::sleep(Duration::from_millis(750)); // serializing the tab
         let token = offer_tab(&offers, &m, "tab".into(), ids(&["a"]), wait);
-        std::thread::sleep(Duration::from_millis(250)); // past the first release's wait, within the offer's
+        std::thread::sleep(Duration::from_millis(1000)); // past the first release's wait, within the offer's
         let claimed = claim_tab(&offers, &m, &token, "w2");
         assert_eq!(claimed, Some(("tab".to_string(), ids(&["a"]))));
         assert!(

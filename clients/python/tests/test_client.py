@@ -591,6 +591,35 @@ def test_on_input_reads_keys_without_a_scope():
     keys.chars.put("")
 
 
+def test_keys_read_before_on_input_reach_it_once_set():
+    # As C, where they wait in stdin: a key typed just after the program shows its page and before it
+    # sets on_input (the examples' order) is kept for the handler, not dropped (a parity run's quit key
+    # was lost so, and the program never quit).
+    keys = Typing()
+    term = FakeTerminal("y")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=keys, heartbeat=None)
+    assert tp.available and tp._reader is not None
+    keys.chars.put("q")
+    deadline = time.monotonic() + 2
+    while not keys.chars.empty() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.2)  # the reader has handed "q" on, to no handler yet
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        if len(got) == 2:
+            done.set()
+    tp.on_input(typed)
+    keys.chars.put("x")
+    assert done.wait(2)
+    assert got == ["q", "x"]
+    tp.close()
+    keys.chars.put("")
+
+
 def test_a_failed_rebuild_keeps_reading_keys():
     term, tp = connect()
     tp.on_input(lambda ch: None)

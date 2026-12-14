@@ -99,6 +99,21 @@ mod checks {
             .expect("a keyboard device")
     }
 
+    /// An event given to GTK's own dispatch, inside an X error trap. On X11, GTK answers some events
+    /// (a focus change) by asking the X server where the pointer is over the window, and an offscreen
+    /// window is not one the server has: the BadWindow that comes back would end the program in GDK's
+    /// default handler. Ignored here, the event is handled as it is on Wayland, which asks nothing.
+    ///
+    /// # Safety
+    /// `raw` is a valid event, on GTK's thread.
+    unsafe fn deliver(raw: *mut gdk::ffi::GdkEvent) {
+        unsafe {
+            gdk::ffi::gdk_error_trap_push();
+            gtk::ffi::gtk_main_do_event(raw);
+            gdk::ffi::gdk_error_trap_pop_ignored();
+        }
+    }
+
     /// A key pressed and released, as GDK delivers it: to the toplevel, which hands it to its focus.
     fn key(window: &gdk::Window, keyval: u32, state: gdk::ModifierType) {
         let display = window.display();
@@ -122,7 +137,7 @@ mod checks {
                 (*k).hardware_keycode = entry.keycode() as u16;
                 (*k).group = entry.group() as u8;
                 gdk::ffi::gdk_event_set_device(raw, device.to_glib_none().0);
-                gtk::ffi::gtk_main_do_event(raw);
+                deliver(raw);
             }
         }
     }
@@ -137,7 +152,7 @@ mod checks {
             (*f).send_event = 1;
             (*f).in_ = 1;
             gdk::ffi::gdk_event_set_device(raw, keyboard(&window.display()).to_glib_none().0);
-            gtk::ffi::gtk_main_do_event(raw);
+            deliver(raw);
         }
     }
 
@@ -162,7 +177,7 @@ mod checks {
                 (*b).button = button;
                 (*b).device = pointer.to_glib_none().0;
                 gdk::ffi::gdk_event_set_device(raw, pointer.to_glib_none().0);
-                gtk::ffi::gtk_main_do_event(raw);
+                deliver(raw);
             }
         }
     }
@@ -210,7 +225,7 @@ mod checks {
                 (*p).y = y;
                 (*p).scale = scale;
                 gdk::ffi::gdk_event_set_device(raw, pointer.to_glib_none().0);
-                gtk::ffi::gtk_main_do_event(raw);
+                deliver(raw);
             }
             pump(30, || false);
         }
