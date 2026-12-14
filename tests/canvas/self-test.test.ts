@@ -124,6 +124,8 @@ describe('runSelfTest', () => {
     const calls: any[] = [];
     vi.doMock('@tauri-apps/api/core', () => ({
       invoke: async (cmd: string, args: any) => {
+        // No scene list (TERMPAPER_SELFTEST_SCENES unset): every scene of the suite.
+        if (cmd === 'selftest_env') return null;
         calls.push([cmd, args]);
         if (calls.length === 1) throw new Error('ipc down');
       },
@@ -173,6 +175,7 @@ describe('runSelfTest and content policy violations', () => {
     vi.doMock('@tauri-apps/api/core', () => ({
       invoke: async (cmd: string, args: { report: string; passed: boolean }) => {
         if (cmd === 'finish_self_test') calls.push(args);
+        else if (cmd === 'selftest_env') return null;
         else return { hwnd: 1, pid: 1, title: 'another app', ours: false };
       },
     }));

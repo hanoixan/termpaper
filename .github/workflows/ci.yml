@@ -78,13 +78,16 @@ jobs:
       # The app suite runs the C examples (rogue, for one) from examples/c/out.
       - name: C examples
         run: cmd /c examples\c\build.bat
+      # Left out here, run by the local harness: these scenes need Termpaper to take the foreground, or real
+      # mouse and keyboard input, which the runner's desktop does not give (its agent keeps the foreground),
+      # or they compare pixels the runner draws a few levels apart. They failed on every run from the start.
       - name: Canvas self-test
         shell: powershell
-        run: ./scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-canvas"
+        run: ./scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-canvas" -Scenes "-audioUnlock"
       - name: App self-test
         if: success() || failure()
         shell: powershell
-        run: ./scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-app"
+        run: ./scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scratch "$env:RUNNER_TEMP\self-test-app" -Scenes "-noBrowserSurface,-backgroundPage,-edgeSplit,-scrollBar,-settingsPanel,-paneSettings,-canvasDrop"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

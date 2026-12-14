@@ -16,7 +16,8 @@ param(
   [string]$Scratch = (Join-Path $env:TEMP ("termpaper-selftest-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
   [int]$TimeoutSec = 1200,
   [string]$Shell = 'C:\Windows\System32\cmd.exe',
-  # The app suite's scenes to run, comma-separated (all by default).
+  # The scenes to run, comma-separated (all by default); a name with a leading minus is left out
+  # ("-audioUnlock,-edgeSplit" runs all but those two).
   [string]$Scenes = '',
   # The app suite's screenshot folder (uiSnapshots): baseline\ is compared against, current\ and diff\
   # get the run's. None by default: the scene is skipped.
