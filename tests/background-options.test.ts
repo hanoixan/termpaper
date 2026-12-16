@@ -193,6 +193,23 @@ describe('a page\'s params', () => {
     bg.apply(settings({ backgroundType: 'image' }));
   });
 
+  it('are told to the page once it runs, even those it was opened with', async () => {
+    // Two opens of one page in flight (an address, then a value it reads at start) leave the runtime with
+    // whichever start the Rust side wrote last: the oscilloscope ran with no pattern (2026-12-15).
+    invoke.mockReset();
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'background_page_open' ? { url: 'http://tpbg.localhost/x/scope.html', served: true } : null));
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const bg = new BackgroundPage(root, () => {});
+    bg.apply(settings({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/scope.html', backgroundPageOptions: { 'C:/bg/scope.html': { values: { mode: 'spectrum' } } } }));
+    await flush();
+    const frame = document.getElementById(BACKGROUND_FRAME_ID) as HTMLIFrameElement;
+    const posted = vi.spyOn(frame.contentWindow!, 'postMessage');
+    window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: 'ready' }, source: frame.contentWindow }));
+    expect(posted).toHaveBeenCalledWith({ termpaperBackground: 'params', params: expect.objectContaining({ values: { mode: 'spectrum' } }) }, '*');
+    bg.apply(settings({ backgroundType: 'image' }));
+  });
+
   it("follow a live clock's rate and its anchors without loading the page again", async () => {
     invoke.mockReset();
     forgetManifest('C:/bg/plant.html');

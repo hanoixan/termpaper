@@ -406,6 +406,16 @@ With no cover nothing changes. Termpaper's pane draws its default background tra
 
 **Solution.** The standing blend state is `blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)`, so an edge's alpha is its coverage. The cursor no longer puts the old state back.
 
+### 39. A resize draws at once
+
+**Files:** `browser/services/RenderService.ts` (`handleResize`)
+
+**Situation.** A window resized every frame: a drag of its edge, or a window animated to a new size.
+
+**Problem.** The WebGL renderer's resize sets its canvas's size, which clears it, and upstream drew the screen again only at the next animation frame. The resize comes from a ResizeObserver, after that frame's drawing and before its paint, so while the columns changed from frame to frame every frame was painted cleared: the text was gone until the resizing stopped.
+
+**Solution.** The render service draws the whole screen as soon as the renderer has resized (unless the rendering is held, patch 23), and still asks for the usual refresh after (tests/xterm-resize-draw.test.ts).
+
 ## Not patched: the keyboard modes
 
 xterm 5.5 knows neither win32-input-mode (DECSET 9001, which ConPTY asks for), nor the kitty keyboard protocol, nor modifyOtherKeys: Enter is CR whatever the modifiers (`common/input/Keyboard.ts`), so Ctrl+Enter and Shift+Enter reached a program as Enter. Termpaper reads the modes and encodes the keys itself (`src/keys/`), through the public parser hooks and the custom key handler, because a pane's keys come from two terminals (its own and its mini split's) and must go through its key page first (RFC 7.4). Nothing here changed for it, but Termpaper imports one internal module, `common/input/Keyboard` (`evaluateKeyboardEvent`, for a key's legacy bytes): a fork must keep it, or the fork can take the encoders in and give them a public API.
