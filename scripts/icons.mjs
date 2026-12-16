@@ -1,7 +1,7 @@
 // Makes every icon of the app from the art: `npm run icons`.
 //
 // Two art files: art/termpaper_icon.png (no background) for Windows and Linux, and
-// art/termpaper_icon_macos.png (on its blue background, as macOS icons are drawn) for macOS.
+// art/termpaper_icon_macos.png (on its dark rounded tile, as macOS icons are drawn) for macOS.
 //
 // Tauri's icon command scales each art file to each size (Lanczos3, up to 1024 px for macOS's largest),
 // and the desktop's icons are kept in src-tauri/icons:

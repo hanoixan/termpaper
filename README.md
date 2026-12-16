@@ -1,3 +1,5 @@
+[termpaper-demo-video-tight.webm](https://github.com/user-attachments/assets/67b3b0e0-9e4b-42b9-8658-6174b6793dda)
+
 # Termpaper
 
 <img src="art/termpaper_icon.png" alt="Termpaper icon" width="96" align="right">

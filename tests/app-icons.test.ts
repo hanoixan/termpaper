@@ -44,8 +44,9 @@ describe("the app's icons (npm run icons, from art/termpaper_icon.png and, for m
   });
 
   it('are the art, not a placeholder', () => {
-    // The art is not one color: its 512 px PNGs compress far less than a flat square would (about 2 KB).
-    expect(icon('icon.png').length).toBeGreaterThan(50_000);
-    expect(icon('icon-macos.png').length).toBeGreaterThan(50_000);
+    // The art is not one color: its 512 px PNGs compress far less than a flat square would (about 2 KB). The
+    // logo is flat shapes on a plain tile, so its macOS PNG is still only some 30 KB.
+    expect(icon('icon.png').length).toBeGreaterThan(10_000);
+    expect(icon('icon-macos.png').length).toBeGreaterThan(10_000);
   });
 });
