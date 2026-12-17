@@ -175,12 +175,19 @@ const Kit = (() => {
    *   halving every `half` s, never under `floor`, so quiet and loud music draw alike after a few seconds.
    * - BOUND: a sum of envelopes (several onsets close together) is as it is up to `knee`, then eases toward
    *   `most`, never past it: a run of beats does not push a page on and on.
-   * - FADE: how fast what was last heard (the ranges, brightness, intensity) dies away once no frame comes (s).
+   * - FADE: how fast what was last heard (the ranges, brightness, intensity) dies away once no frame comes (s),
+   *   after HOLD.
    */
   const SMOOTH = { bands: { attack: 0.04, release: 0.3 }, level: { attack: 0.1, release: 0.6 } };
   const PEAK = { half: 4, floor: 0.25 };
   const BOUND = { knee: 1, most: 1.5 };
   const FADE = 0.3;
+  /**
+   * How long the last frame is held as it is before it starts to die away (s): frames come about every
+   * 33 ms, a little unevenly, and dying away between two of them would make every bar sag and snap back
+   * thirty times a second.
+   */
+  const HOLD = 0.15;
   /**
    * One step of a follower over `dt` s, from `was` toward `now`: with time constant `attack` while rising,
    * `release` while falling. Exact for any step (two half steps are one whole), so the frame rate does
@@ -363,7 +370,7 @@ const Kit = (() => {
     if (strength() <= 0 || probe || forcedEvents) return out;
     const f = lastAt(at);
     if (!f) return out;
-    const since = (at - f.at) / 1000;
+    const since = Math.max(0, (at - f.at) / 1000 - HOLD);
     for (let i = 0; i < BANDS; i++) out.spectrum[i] = Math.min(1, follow(f.sb[i], 0, since, 0, SMOOTH.bands.release) / f.pk);
     out.level = follow(f.sl, 0, since, 0, SMOOTH.level.release);
     const k = Math.exp(-Math.max(0, since) / FADE);
