@@ -298,6 +298,9 @@ From the keyboard, Settings and Pane Settings keep a *selection* (a blue ring on
 | Tab width | Slider | 16px -- 256px | 128px |
 | Tab margin | Slider | 1 px -- 8 px | 4 px |
 | Tab corner round | Slider | 0 px -- 16 px | 6 px |
+| Focus outline style | Dropdown | Dotted / Dashed / Solid | Solid |
+| Focus outline color | Dropdown | Tab font color / Custom color | Custom color |
+| Focus outline custom color | Color picker | Any color | #FF7659 |
 | Pane bar text size | Slider | 5 pt -- 24 pt | 9 pt |
 | Show Time Last Modified | Checkbox | On / Off | Off |
 | Show pane bar only on hover | Checkbox | On / Off | Off |
@@ -739,7 +742,7 @@ Enter this mode with `` Alt+` `` while a terminal is focused. A yellow cursor bo
 
 ### Tab Focus Mode
 
-This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab. The plain arrows work in it as Alt's do, and `Escape` leaves it as `Alt+Down` does.
+This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, shown by an outline on the focused tab (and on **+** or **[+]** when the arrows reach them): by default a solid line in the logo's lighter orange, #FF7659. Settings > Tabs' **Focus outline style** (Dotted, Dashed or Solid) and **Focus outline color** (the tab font color, or a custom color picked below it) change it in every window at once. The plain arrows work in it as Alt's do, and `Escape` leaves it as `Alt+Down` does.
 
 #### Tab Navigation
 

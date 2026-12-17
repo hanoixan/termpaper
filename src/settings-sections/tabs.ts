@@ -16,6 +16,17 @@ export function buildTabsSection({ rows }: SectionContext): void {
   rows.addSlider(tabs, 'tabCornerRadius', 'Tab corner round', TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, 1, px);
   rows.addCheckbox(tabs, 'viewTabOnHover', 'View tab on hover');
   rows.addCheckbox(tabs, 'showTabActivity', 'Show tab activity');
+  // The line round a focused tab and the new tab and new window buttons (tab-look.ts).
+  rows.addSelect(tabs, 'focusOutlineStyle', 'Focus outline style', [
+    { value: 'dotted', label: 'Dotted' },
+    { value: 'dashed', label: 'Dashed' },
+    { value: 'solid', label: 'Solid' },
+  ]);
+  rows.addSelect(tabs, 'focusOutlineColor', 'Focus outline color', [
+    { value: 'font', label: 'Tab font color' },
+    { value: 'custom', label: 'Custom color' },
+  ]);
+  rows.addColorPicker(tabs, 'focusOutlineCustomColor', 'Focus outline custom color');
   rows.addSelect(tabs, 'spawnBehavior', 'Spawn behavior', [
     { value: 'newWindow', label: 'New Window' },
     { value: 'newTab', label: 'New Tab' },
