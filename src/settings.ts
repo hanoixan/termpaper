@@ -11,7 +11,8 @@ import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenS
 import {
   clampTabSize, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_PADDING_DEFAULT_PX, TAB_PADDING_MAX_PX, TAB_PADDING_MIN_PX, TAB_RADIUS_DEFAULT_PX,
-  TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX,
+  TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, FOCUS_OUTLINE_DEFAULT_COLOR, FOCUS_OUTLINE_STYLES, type FocusOutlineColor,
+  type FocusOutlineStyle,
 } from './tab-look';
 import { experimentalDefaults, parseExperimental } from './experimental';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
@@ -111,6 +112,12 @@ export interface Settings {
   tabPadding: number;
   /** The radius of a tab's upper corners in px, TAB_RADIUS_MIN_PX to TAB_RADIUS_MAX_PX. */
   tabCornerRadius: number;
+  /** The line round a focused tab, and the new tab and new window buttons (tab-look.ts). */
+  focusOutlineStyle: FocusOutlineStyle;
+  /** Its color: the tabs' font color, or `focusOutlineCustomColor`. */
+  focusOutlineColor: FocusOutlineColor;
+  /** The custom color, #rrggbb: the lighter orange of the logo by default. */
+  focusOutlineCustomColor: string;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -229,6 +236,9 @@ const DEFAULTS: Readonly<Settings> = {
   tabMargin: TAB_MARGIN_DEFAULT_PX,
   tabPadding: TAB_PADDING_DEFAULT_PX,
   tabCornerRadius: TAB_RADIUS_DEFAULT_PX,
+  focusOutlineStyle: 'solid',
+  focusOutlineColor: 'custom',
+  focusOutlineCustomColor: FOCUS_OUTLINE_DEFAULT_COLOR,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -300,6 +310,12 @@ export function parseSettings(raw: string): Settings {
   merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
   merged.tabPadding = clampTabSize(merged.tabPadding, TAB_PADDING_MIN_PX, TAB_PADDING_MAX_PX, TAB_PADDING_DEFAULT_PX);
   merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);
+  // The focused tab's outline: an unknown style or color is the default's, a custom color not #rrggbb too.
+  if (!FOCUS_OUTLINE_STYLES.includes(merged.focusOutlineStyle)) merged.focusOutlineStyle = 'solid';
+  if (merged.focusOutlineColor !== 'font') merged.focusOutlineColor = 'custom';
+  if (typeof merged.focusOutlineCustomColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(merged.focusOutlineCustomColor)) {
+    merged.focusOutlineCustomColor = FOCUS_OUTLINE_DEFAULT_COLOR;
+  }
   // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);

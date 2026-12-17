@@ -803,7 +803,7 @@
           "params": {
             "phrase": "color"
           },
-          "expect": "\"dividers\":1,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background color\".*\"Window chrome color\""
+          "expect": "\"dividers\":2,\"dividersOk\":true,\"empty\":false,\"found\":\\[.*\"Background color\".*\"Window chrome color\""
         },
         {
           "method": "settings.search",
@@ -866,7 +866,7 @@
       "run": [
         {
           "method": "settings.toc",
-          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?(,\"About Termpaper\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
         },
         {
           "method": "pane.gear",
@@ -1657,6 +1657,40 @@
         "type": "choice",
         "options": ["As described", "Something else (say what in the note)"]
       }
+    },
+    {
+      "id": "focus-outline",
+      "watches": ["src/styles/titlebar.css", "src/tab-look.ts", "src/settings.ts", "src/settings-sections/tabs.ts", "src/tab-focus-mode.ts"],
+      "title": "A focused tab's outline follows Settings' Focus outline style and color",
+      "kind": "auto",
+      "text": "Alt+Up takes the keyboard to the tab strip: the focused tab's outline is solid, in the logo's lighter orange (#FF7659), by default. Dotted and dashed in a custom color (#D26445) outline it so at once; the tab font color gives the strip's focus color. The new tab button, reached with the right arrow, is outlined the same way. The settings are put back after.",
+      "run": [
+        { "method": "pane.key", "params": { "key": "ArrowUp", "code": "ArrowUp", "keyCode": 38, "alt": true } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused", "styles": ["outline-style", "outline-color"] }, "expect": "\"outline-color\":\"rgb\\(255, 118, 89\\)\",\"outline-style\":\"solid\"" },
+        { "method": "settings.set", "params": { "key": "focusOutlineStyle", "value": "dotted" } },
+        { "method": "settings.set", "params": { "key": "focusOutlineCustomColor", "value": "#d26445" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused", "styles": ["outline-style", "outline-color"] }, "expect": "\"outline-color\":\"rgb\\(210, 100, 69\\)\",\"outline-style\":\"dotted\"" },
+        { "method": "settings.set", "params": { "key": "focusOutlineStyle", "value": "dashed" } },
+        { "method": "settings.set", "params": { "key": "focusOutlineCustomColor", "value": "#d26445" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused", "styles": ["outline-style", "outline-color"] }, "expect": "\"outline-color\":\"rgb\\(210, 100, 69\\)\",\"outline-style\":\"dashed\"" },
+        { "method": "settings.set", "params": { "key": "focusOutlineColor", "value": "font" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab.tab-focused", "styles": ["outline-style", "outline-color"] }, "expect": "\"outline-color\":\"rgba?\\([^)]*\\)\",\"outline-style\":\"dashed\"", "note": "font color: the chrome focus color, checked against custom below" },
+        { "method": "ui.key", "params": { "key": "ArrowRight" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-tab.tab-focused", "styles": ["outline-style"] }, "expect": "\"outline-style\":\"dashed\"" },
+        { "method": "settings.set", "params": { "key": "focusOutlineColor", "value": "custom" } },
+        { "method": "harness.wait", "params": { "ms": 200 } },
+        { "method": "ui.query", "params": { "selector": "#titlebar-new-tab.tab-focused", "styles": ["outline-style", "outline-color"] }, "expect": "\"outline-color\":\"rgb\\(210, 100, 69\\)\",\"outline-style\":\"dashed\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "settings.set", "params": { "key": "focusOutlineStyle", "value": "solid" } },
+        { "method": "settings.set", "params": { "key": "focusOutlineColor", "value": "custom" } },
+        { "method": "settings.set", "params": { "key": "focusOutlineCustomColor", "value": "#FF7659" } }
+      ],
+      "verify": "The outline followed each choice."
     },
     {
       "id": "theme-look",

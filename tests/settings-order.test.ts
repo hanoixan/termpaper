@@ -38,7 +38,8 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],
     ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
-    ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
+    ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['focusOutlineStyle', 'Focus outline style'],
+    ['focusOutlineColor', 'Focus outline color'], ['focusOutlineCustomColor', 'Focus outline custom color'], ['spawnBehavior', 'Spawn behavior'],
   ]],
   ['Window', [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],

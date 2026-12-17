@@ -94,7 +94,8 @@
 }
 /* A tab whose view shows while the mouse is on it (Settings' View tab on hover, tab-hover.ts). */
 .titlebar-tab.viewed { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
-.titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
+/* The focused tab's outline: Settings' Focus outline style and color (tab-look.ts). */
+.titlebar-tab.tab-focused { outline: 2px var(--tp-tab-focus-style, solid) var(--tp-tab-focus-color, #FF7659); outline-offset: -2px; }
 
 /* A tab's corner (tab-session.ts): its activity glyph and its close button in one place, the close button's
    size (the tab's height within its padding, 16 px at most: tab-look.ts closeButtonSize). The selected tab
@@ -167,7 +168,7 @@
 #titlebar-new-window { margin-left: 0; }
 #titlebar-new-tab svg, #titlebar-new-window svg { width: 16px; height: 16px; }
 #titlebar-new-tab:hover, #titlebar-new-window:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
-#titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
+#titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px var(--tp-tab-focus-style, solid) var(--tp-tab-focus-color, #FF7659); outline-offset: -2px; }
 
 #titlebar-window-sets, #titlebar-settings {
   display: flex;

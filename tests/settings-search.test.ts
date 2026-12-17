@@ -104,7 +104,7 @@ describe('Settings\' search', () => {
     const all = view(p).length;
     type(p, 'color');
     // Color override's heading found: all of it.
-    expect(view(p)).toEqual(['Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast', '|', 'Window chrome color']);
+    expect(view(p)).toEqual(['Default text color', 'Background color', 'Color override', 'Temperature', 'Saturation', 'Brightness', 'Contrast', '|', 'Focus outline color', 'Focus outline custom color', '|', 'Window chrome color']);
     type(p, 'font');
     // The font's keys too, in Settings > Keyboard (its Key bindings fold-out, opened and shown with them).
     expect(view(p)).toEqual(['Key bindings', 'Font bigger', 'Font smaller', 'Font size from Settings', '|', 'Font', 'Font size']);
