@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vector shooter</title>
-<meta name="description" content="A vector-monitor space shooter playing itself in glowing amber lines, each round's play worked out from the seed and the round's number: a split-tailed skimmer against crystals that turn the first shot aside, tethered pairs and gate rings. An onset in the sound sets off an explosion (low) or warps in a crystal (mid) or a ring (high), onsets push the game on a little, and kept-up bass sends a big wave sweeping across. Settings: phosphor color, enemy density, speed, sound strength.">
+<meta name="description" content="A vector-monitor space shooter playing itself in glowing amber lines, each round's play worked out from the seed and the round's number: a split-tailed skimmer against crystals that turn the first shot aside, tethered pairs and gate rings. An onset in the sound sets off an explosion (bass), warps in a crystal (mid) or a ring (high), or throws a zap of sparks (midHigh); onsets push the game on a little, the score glows on the beat, and kept-up bass or a long build sends a big wave sweeping across, bobbing on the beat. Settings: phosphor color, enemy density, speed, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#030201}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -26,13 +26,13 @@
 // or lost, or drawn in software (no GPU) unless Termpaper's Animate without a GPU is on.
 //
 // The rule for a page: its frame is a pure function of (seed, exact local time, settings, quality, size,
-// and the sound's events). No state carried from one frame to the next, no Math.random, no counting
+// and the sound's frames). No state carried from one frame to the next, no Math.random, no counting
 // frames, no time summed frame by frame, no seeding from the clock: time is `now()` (the exact local
 // clock, or the `t` the page was given), randomness is `rand(seed, ...keys)`, and the same inputs draw the
-// same picture in every window. The one memory is the record of the sound heard in the last 10 s, from
-// which the events and gates are derived, never simulation state. Raw loudness only opens slow gates;
-// events come from a band group's rise against the others; each event's effect is a fixed envelope that
-// ends within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
+// same picture in every window. The one memory is the record of the sound heard in the last 20 s, from
+// which the events, gates and beat are derived, never simulation state. Raw loudness only opens slow gates;
+// events are the onsets Termpaper found in each range; each event's effect is a fixed envelope that ends
+// within 10 s. Shaders are given time as phases (`loop`, `phase`), never as a large number. ----
 const Kit = (() => {
   'use strict';
   const query = new URLSearchParams(location.search);
@@ -172,46 +172,35 @@ const Kit = (() => {
     };
   };
 
-  // ---- Sound, by the rules: a band group counts only against the mean of the others, an onset is a
-  // sudden rise of that balance, raw loudness only opens slow gates, and every effect of an event is a
-  // fixed envelope from its onset time, its group, its strength and the seed, over at most 10 s.
+  // ---- Sound, by the rules: Termpaper hands every window the same frames (system_sound.rs,
+  // sound_features.rs): each range's level, the onsets it found in each range with their times and
+  // strengths, the beat, and a display spectrum. Raw loudness only opens slow gates, and every effect of
+  // an onset is a fixed envelope from its time, its range, its strength and the seed, over at most 10 s.
   //
-  // The one memory a page keeps is the record of what it heard: the frames of the last 10 s (from
-  // Termpaper, stamped with when they were heard, the same for every window). The events and the gates
-  // are pure functions of that record and the time, so every window hearing the same sound finds the same
-  // onsets, give or take a frame. ----
+  // The one memory a page keeps is the record of what it heard: the frames of the last 20 s, stamped with
+  // when they were heard, the same for every window. Events, gates and the beat are pure functions of that
+  // record and the time, so every window hearing the same sound draws the same picture, give or take a
+  // frame. ----
   const BANDS = 32;
-  const GROUPS = ['low', 'mid', 'high'];
-  /** The bands of each group: under 150 Hz, to 1.5 kHz, above. */
-  const RANGES = [[0, 8], [8, 20], [20, 32]];
+  /** The ranges a frame gives, lowest first: bass 30–150 Hz, mid to 1.5 kHz, midHigh to 5 kHz, high to 16 kHz. */
+  const RANGES = ['bass', 'mid', 'midHigh', 'high'];
   /** The record holds 20 s: an onset's place in the stars' round counts the onsets of the 10 s before it. */
   const RECORD_MS = 20500;
   const LIFE_MS = 10000;
   /**
-   * An onset: the balance up by RISE (the low group's higher: its few bins swing more by chance) over its
-   * lowest of the last LOOKBACK ms, the group itself up by RAW. Each frame's groups are the mean of its
-   * own and the frame before's, so a one-frame swing counts for half.
-   */
-  const ONSET = { rise: [0.16, 0.12, 0.12], raw: 0.06, floor: 0.1, lookback: 300, refractory: 160 };
-  /**
    * The sound steadied before a page draws it, so that it moves the page in proportion and never jumps:
-   * - SMOOTH: each band and the level follow what is heard, rising over `attack` s and falling over
-   *   `release` s (a frame's chance swing moves them a little; a beat at once, and it dies away gently).
-   * - PEAK: what they are measured against, the loudest band of the last moments: up at once, halving
-   *   every `half` s, never under `floor`, so quiet and loud music, and a dense mix and a sparse one, draw
-   *   alike after a few seconds.
-   * - STRENGTH: an onset's strength, `least` to 1, by its rise (the most in its first `measure` ms, not the
-   *   one frame that crossed the threshold) against the biggest rise of its group in the `window` ms before
-   *   it (each halving every `half` s; never under `floor`): the strongest beats of what is playing are 1,
-   *   the others in proportion. The window and an event's life fit in the record, so once its first
-   *   `measure` ms are heard an onset's strength never changes while it shows.
+   * - SMOOTH: the spectrum's bands and the level follow what is heard, rising over `attack` s and falling
+   *   over `release` s.
+   * - PEAK: what the spectrum is measured against, its loudest band of the last moments: up at once,
+   *   halving every `half` s, never under `floor`, so quiet and loud music draw alike after a few seconds.
    * - BOUND: a sum of envelopes (several onsets close together) is as it is up to `knee`, then eases toward
    *   `most`, never past it: a run of beats does not push a page on and on.
+   * - FADE: how fast what was last heard (the ranges, brightness, intensity) dies away once no frame comes (s).
    */
   const SMOOTH = { bands: { attack: 0.04, release: 0.3 }, level: { attack: 0.1, release: 0.6 } };
   const PEAK = { half: 4, floor: 0.25 };
-  const STRENGTH = { window: 8000, half: 4, floor: 0.12, least: 0.3, measure: 70 };
   const BOUND = { knee: 1, most: 1.5 };
+  const FADE = 0.3;
   /**
    * One step of a follower over `dt` s, from `was` toward `now`: with time constant `attack` while rising,
    * `release` while falling. Exact for any step (two half steps are one whole), so the frame rate does
@@ -235,8 +224,8 @@ const Kit = (() => {
     return Math.sign(x) * (knee + room * Math.tanh((a - knee) / room));
   };
   /**
-   * A frame of the record steadied (pure: from the frame before's steadied one and this frame): its bands
-   * and level smoothed (`sb`, `sl`) and the peak they are measured against (`pk`).
+   * A frame of the record steadied (pure: from the frame before's steadied one and this frame): its
+   * spectrum and level smoothed (`sb`, `sl`) and the peak they are measured against (`pk`).
    */
   const steadied = (before, at, bands, level) => {
     const dt = before ? Math.min(1, Math.max(0, (at - before.at) / 1000)) : 0;
@@ -253,93 +242,49 @@ const Kit = (() => {
   };
   const record = [];
   let recordVersion = 0;
-  const groupsOf = (bands) => RANGES.map(([a, b]) => {
-    let s = 0;
-    for (let i = a; i < b; i++) s += bands[i] || 0;
-    return s / (b - a);
-  });
-  const balanceOf = (g) => g.map((v, i) => v - (g[0] + g[1] + g[2] - v) / 2);
+  const unit = (v) => Math.max(0, Math.min(1, +v || 0));
+  /** A frame as Termpaper hands it, kept in the record in local time. */
   const keep = (frame) => {
     const at = localOf(frame.at || Date.now());
     if (record.length && at <= record[record.length - 1].at) return;
-    const bands = Float32Array.from(frame.bands || []);
-    const raw = groupsOf(bands);
+    const spectrum = Float32Array.from(frame.spectrum || []);
+    const level = unit(frame.level);
+    const given = frame.ranges || {};
+    const ranges = {};
+    for (const r of RANGES) {
+      const x = given[r] || {};
+      ranges[r] = { level: unit(x.level), rel: Math.max(0, Math.min(4, +x.rel || 0)), presence: unit(x.presence), flux: unit(x.flux) };
+    }
+    const onsets = (Array.isArray(frame.onsets) ? frame.onsets : [])
+      .filter((o) => o && RANGES.includes(o.range) && +o.t > 0)
+      .map((o) => ({ t: localOf(+o.t), range: o.range, strength: unit(o.strength) }));
+    const b = frame.beat || {};
+    const beat = { bpm: +b.bpm || 0, confidence: unit(b.confidence), phase: unit(b.phase), count: Math.max(0, Math.floor(+b.count || 0)), last: +b.last > 0 ? localOf(+b.last) : 0 };
     const before = record[record.length - 1];
-    const g = before ? raw.map((v, i) => (v + before.raw[i]) / 2) : raw;
-    const level = frame.level || 0;
-    record.push({ at, bands, raw, g, level, ...steadied(before, at, bands, level) });
+    record.push({ at, spectrum, level, ranges, onsets, beat, brightness: unit(frame.brightness), intensity: unit(frame.intensity), ...steadied(before, at, spectrum, level) });
     while (record.length && record[0].at < at - RECORD_MS) record.shift();
     recordVersion++;
   };
-  /**
-   * The onsets in `frames` (sorted by time): for each group, the first frame of a run in which its balance
-   * rose sharply over its lowest of the lookback, the group itself rose too, and it is not faint. A frame
-   * without a full lookback before it in the record is not judged (a window that joins late agrees from
-   * then on).
-   */
-  const detect = (frames) => {
-    const found = [];
-    const start = frames.length ? frames[0].at : 0;
-    const hit = frames.map(() => [false, false, false]);
-    for (let i = 0; i < frames.length; i++) {
-      const f = frames[i];
-      if (f.at - ONSET.lookback < start) continue;
-      const bal = balanceOf(f.g);
-      for (let x = 0; x < 3; x++) {
-        let lowBal = Infinity, lowRaw = Infinity;
-        for (let j = i - 1; j >= 0 && frames[j].at >= f.at - ONSET.lookback; j--) {
-          lowBal = Math.min(lowBal, balanceOf(frames[j].g)[x]);
-          lowRaw = Math.min(lowRaw, frames[j].g[x]);
-        }
-        if (lowBal === Infinity) continue;
-        const rise = bal[x] - lowBal;
-        hit[i][x] = rise > ONSET.rise[x] && f.g[x] - lowRaw > ONSET.raw && f.g[x] > ONSET.floor;
-        if (!hit[i][x]) continue;
-        let first = true;
-        for (let j = i - 1; j >= 0 && frames[j].at > f.at - ONSET.refractory; j--) if (hit[j][x]) first = false;
-        if (first) {
-          // Its size: the most its balance rose over the lookback's lowest in the first STRENGTH.measure ms
-          // (the frame that first crosses the threshold may have caught the beat's start or its middle).
-          let most = rise;
-          for (let j = i + 1; j < frames.length && frames[j].at <= f.at + STRENGTH.measure; j++) most = Math.max(most, balanceOf(frames[j].g)[x] - lowBal);
-          found.push({
-            t: f.at, group: GROUPS[x], excess: most - ONSET.rise[x],
-            pan: Math.max(-1, Math.min(1, bal[2] - bal[0])),
-          });
-        }
-      }
-    }
-    return found.map((e) => ({ t: e.t, group: e.group, strength: strengthOf(e, found), pan: e.pan }));
-  };
-  /**
-   * An onset's strength, `STRENGTH.least` to 1: its rise over the threshold against the biggest of its
-   * group's in the STRENGTH.window before it (each halving every STRENGTH.half s), never less than
-   * STRENGTH.floor (a faint onset in near silence stays faint).
-   */
-  const strengthOf = (e, all) => {
-    let peak = Math.max(STRENGTH.floor, e.excess);
-    for (const o of all) {
-      if (o.group !== e.group || o.t >= e.t || o.t <= e.t - STRENGTH.window) continue;
-      peak = Math.max(peak, o.excess * Math.pow(0.5, (e.t - o.t) / 1000 / STRENGTH.half));
-    }
-    return STRENGTH.least + (1 - STRENGTH.least) * Math.min(1, e.excess / peak);
-  };
-  let detected = { version: -1, events: [] };
-  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those detected in the record. */
+  let heardOnsets = { version: -1, events: [] };
+  /** Every onset known at `at` (local ms): the harness's probe, else the query's made-up ones, else those in the record. */
   const onsetsAt = (at) => {
     if (probe) return probe.events.map((e) => ({ ...e, t: at - e.ago * 1000 }));
     if (forcedEvents) return forcedEvents.map((e) => ({ ...e, t: at - e.ago * 1000 }));
-    if (detected.version !== recordVersion) detected = { version: recordVersion, events: detect(record) };
-    return detected.events;
+    if (heardOnsets.version !== recordVersion) {
+      const events = [];
+      for (const f of record) for (const o of f.onsets) events.push(o);
+      heardOnsets = { version: recordVersion, events };
+    }
+    return heardOnsets.events;
   };
-  /** What the query sets in place of sound (the harness's): `events` as group:secondsAgo:strength[:pan],... */
+  /** What the query sets in place of sound (the harness's): `events` as range:secondsAgo:strength,... */
   const forcedEvents = (() => {
     const text = query.get('events');
     if (text === null) return null;
     return text.split(',').filter(Boolean).map((e) => {
-      const [group, ago, strength, pan] = e.split(':');
-      return { group, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1'), pan: parseFloat(pan ?? '0') || 0 };
-    }).filter((e) => GROUPS.includes(e.group));
+      const [range, ago, strength] = e.split(':');
+      return { range, ago: parseFloat(ago) || 0, strength: parseFloat(strength ?? '1') };
+    }).filter((e) => RANGES.includes(e.range));
   })();
   const forcedGates = (() => {
     const text = query.get('gates');
@@ -348,6 +293,13 @@ const Kit = (() => {
       const [name, v] = g.split(':');
       return [name, Math.max(0, Math.min(1, parseFloat(v ?? '1')))];
     }));
+  })();
+  /** The query's made-up beat (the harness's): `beat` as bpm:phase, the phase at local time 0. */
+  const forcedBeat = (() => {
+    const text = query.get('beat');
+    if (text === null) return null;
+    const [bpm, phase] = text.split(':').map(parseFloat);
+    return bpm > 0 ? { bpm: Math.min(200, Math.max(60, bpm)), phase: phase || 0 } : null;
   })();
   /** The harness's probe: what a frame is drawn with in place of sound, while it measures the page. */
   let probe = null;
@@ -370,22 +322,23 @@ const Kit = (() => {
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
+  /** What a gate reads from a frame of the record: a range's level, the whole level (`all`), or the intensity. */
+  const gateValue = (f, name) => (name === 'all' ? f.level : name === 'intensity' ? f.intensity : f.ranges[name] ? f.ranges[name].level : 0);
   /**
-   * A slow gate, 0 to 1: raw loudness of a group (`low`, `mid`, `high`, or `all` for the level) kept up
-   * over a second, at any time in the last two (so it holds about 2 s), against `over`: shut GATE_RAMP / 2
-   * under it, open as far over it, smoothly between.
+   * A slow gate, 0 to 1: a range's loudness (`bass`, `mid`, `midHigh`, `high`), the whole level (`all`) or
+   * the intensity (`intensity`), kept up over a second, at any time in the last two (so it holds about
+   * 2 s), against `over`: shut GATE_RAMP / 2 under it, open as far over it, smoothly between.
    */
   const gateAt = (at, name, over = 0.4) => {
     if (strength() <= 0) return 0;
     if (probe) return probe.gates[name] ?? 0;
     if (forcedGates) return forcedGates[name] ?? 0;
-    const x = GROUPS.indexOf(name);
     let most = 0;
     for (let end = at; end >= at - 2000; end -= 250) {
       let sum = 0, n = 0;
       for (let i = record.length - 1; i >= 0 && record[i].at > end - 1000; i--) {
         if (record[i].at > end) continue;
-        sum += x < 0 ? record[i].level : record[i].g[x];
+        sum += gateValue(record[i], name);
         n++;
       }
       // A second needs most of its frames heard to count.
@@ -398,29 +351,68 @@ const Kit = (() => {
   };
   /** The frames heard in the last `ms` before `at`, oldest first (the oscilloscope draws them). */
   const framesAt = (at, ms) => (strength() > 0 && !probe && !forcedEvents ? record.filter((f) => f.at <= at && f.at > at - ms) : []);
-  /**
-   * The sound as heard at `at` (local ms), steadied (SMOOTH, PEAK): `bands` each 0 to 1 against the peak,
-   * and `level`, smoothed. From the last frame heard by then, dying away (by the release) when none has
-   * come since; silence without sound (Sound strength 0, the harness's made-up events or its probe).
-   */
-  const heardAt = (at) => {
-    const out = { bands: new Float32Array(BANDS), level: 0 };
-    if (strength() <= 0 || probe || forcedEvents) return out;
+  /** The last frame of the record heard by `at` (local ms), or null. */
+  const lastAt = (at) => {
     let lo = 0, hi = record.length - 1, f = null;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       if (record[mid].at <= at) { f = record[mid]; lo = mid + 1; } else hi = mid - 1;
     }
+    return f;
+  };
+  const silentRanges = () => Object.fromEntries(RANGES.map((r) => [r, { level: 0, rel: 0, presence: 0, flux: 0 }]));
+  /**
+   * The sound as heard at `at` (local ms): `spectrum` (each band 0 to 1 against the peak, steadied),
+   * `level` (smoothed), `ranges` (each `{ level, rel, presence, flux }`), `brightness` and `intensity`. From
+   * the last frame heard by then, dying away when none has come since; silence without sound (Sound
+   * strength 0, the harness's made-up events or its probe).
+   */
+  const heardAt = (at) => {
+    const out = { spectrum: new Float32Array(BANDS), level: 0, ranges: silentRanges(), brightness: 0, intensity: 0 };
+    if (strength() <= 0 || probe || forcedEvents) return out;
+    const f = lastAt(at);
     if (!f) return out;
     const since = (at - f.at) / 1000;
-    for (let i = 0; i < BANDS; i++) out.bands[i] = Math.min(1, follow(f.sb[i], 0, since, 0, SMOOTH.bands.release) / f.pk);
+    for (let i = 0; i < BANDS; i++) out.spectrum[i] = Math.min(1, follow(f.sb[i], 0, since, 0, SMOOTH.bands.release) / f.pk);
     out.level = follow(f.sl, 0, since, 0, SMOOTH.level.release);
+    const k = Math.exp(-Math.max(0, since) / FADE);
+    for (const r of RANGES) {
+      const x = f.ranges[r];
+      out.ranges[r] = { level: x.level * k, rel: x.rel * k, presence: x.presence * k, flux: x.flux * k };
+    }
+    out.brightness = f.brightness;
+    out.intensity = f.intensity * k;
     return out;
+  };
+  /** How long the beat is kept once no frame tells it (ms), and how long it then takes to fade. */
+  const BEAT_KEPT = 2000;
+  const BEAT_FADE = 2000;
+  /**
+   * The beat at `at` (local ms): `bpm`, `confidence` (0 to 1), `phase` (0 to 1 through the beat; 0 on it)
+   * and `count` (the beats since the capture started, the same in every window), carried on from the last
+   * frame at its tempo; all 0 without a beat (or without sound). The harness's made-up beat (`beat`) in
+   * place of the sound's.
+   */
+  const beatAt = (at) => {
+    const none = { bpm: 0, confidence: 0, phase: 0, count: 0 };
+    if (strength() <= 0) return none;
+    const made = (probe && probe.beat) || forcedBeat;
+    if (made) {
+      const x = made.phase + at / (60000 / made.bpm);
+      return { bpm: made.bpm, confidence: 1, phase: x - Math.floor(x), count: Math.floor(x) };
+    }
+    if (probe || forcedEvents) return none;
+    const f = lastAt(at);
+    if (!f || !(f.beat.bpm > 0)) return none;
+    const x = f.beat.phase + (at - f.at) / (60000 / f.beat.bpm);
+    const late = at - f.at - BEAT_KEPT;
+    const fade = late > 0 ? Math.max(0, 1 - late / BEAT_FADE) : 1;
+    return { bpm: f.beat.bpm, confidence: f.beat.confidence * fade, phase: x - Math.floor(x), count: f.beat.count + Math.floor(x) };
   };
   /**
    * Stars: four seeded groups, each lit by triggers, never by a sine or a loop. Without sound (Sound
    * strength 0, or nothing heard for 2 s) each group holds a steady brightness of its own from the seed.
-   * With sound, each onset (of any band group) triggers the next group in turn (its place in the round is
+   * With sound, each onset (of any range) triggers the next group in turn (its place in the round is
    * the count of the onsets in the 10 s before it), its flash lifting the group toward full brightness.
    */
   const starsAt = (at, s) => {
@@ -891,7 +883,7 @@ vec3 curl(vec3 p) {
        * 0 (a page that counts cycles itself would step at another moment than its loop's: a jump).
        */
       lap: (period) => { periodsAsked.add(period); return Math.floor(frameAt / (period * 1000) + cycleStart(period)); },
-      /** The sound's events of the last 10 s at the frame's time, each { t, group, strength, pan }, with its `age` in s. */
+      /** The sound's events of the last 10 s at the frame's time, each { t, range, strength }, with its `age` in s. */
       events: () => eventsAt(frameAt).map((e) => ({ ...e, age: (frameAt - e.t) / 1000 })),
       /** A slow gate (see gateAt), 0 to 1, for the frame's time. */
       gate: (name, over) => gateAt(frameAt, name, over),
@@ -908,8 +900,19 @@ vec3 curl(vec3 p) {
       bounded,
       /** The frames heard in the last `ms` (the live trace's: raw, as Termpaper sent them). */
       frames: (ms) => framesAt(frameAt, ms),
-      /** The sound heard `ago` s before the frame, steadied: { bands (0 to 1 against the peak), level } (heardAt). */
+      /** The sound heard `ago` s before the frame: { spectrum, level, ranges, brightness, intensity } (heardAt). */
       heard: (ago = 0) => heardAt(frameAt - ago * 1000),
+      /** The beat at the frame's time: { bpm, confidence, phase, count } (beatAt). */
+      beat: () => beatAt(frameAt),
+      /**
+       * A push (env.push with `shape`) from the last beat, by the beat's confidence and Sound strength: a
+       * pulse on every beat that keeps time through a fill or a break; 0 without a beat.
+       */
+      beatPulse(shape) {
+        const b = beatAt(frameAt);
+        if (!(b.bpm > 0)) return 0;
+        return env.push(b.phase * 60 / b.bpm, shape) * b.confidence * amount();
+      },
       /** How much the sound moves the page, 0 to 1: Sound strength taken in equal ratios (amountOf). */
       get strength() { return amount(); },
       get seed() { return seed(); },
@@ -1120,13 +1123,13 @@ vec3 curl(vec3 p) {
     const drawAt = (at) => {
       frameAt = at;
       const events = eventsAt(at);
-      const counts = { low: 0, mid: 0, high: 0 };
-      for (const e of events) counts[e.group]++;
+      const counts = { bass: 0, mid: 0, midHigh: 0, high: 0 };
+      for (const e of events) counts[e.range]++;
       state.events = counts;
       app.draw(at / 1000);
     };
     // With the probe parameter (the harness's), the page measured once: its picture with no sound, with an
-    // onset of each group 50 ms ago, and with all three 10.5 s ago (which must be the no-sound picture).
+    // onset of each range 50 ms ago, and with all four 10.5 s ago (which must be the no-sound picture).
     const probing = num('probe', 0) > 0;
     const measure = () => {
       const at = now();
@@ -1138,11 +1141,11 @@ vec3 curl(vec3 p) {
       const result = {};
       try {
         result.none = one([]);
-        for (const g of GROUPS) result[g] = one([{ group: g, ago: 0.05, strength: 1, pan: 0 }]);
-        result.old = one(GROUPS.map((g) => ({ group: g, ago: 10.5, strength: 1, pan: 0 })));
-        // The verdicts: each group's onset changes the picture within 100 ms, and 10 s after the last
+        for (const r of RANGES) result[r] = one([{ range: r, ago: 0.05, strength: 1 }]);
+        result.old = one(RANGES.map((r) => ({ range: r, ago: 10.5, strength: 1 })));
+        // The verdicts: each range's onset changes the picture within 100 ms, and 10 s after the last
         // event the picture is the no-sound one again.
-        result.reacts = Object.fromEntries(GROUPS.map((g) => [g, result[g] !== result.none]));
+        result.reacts = Object.fromEntries(RANGES.map((r) => [r, result[r] !== result.none]));
         result.settles = result.old === result.none;
       } finally {
         probe = null;
@@ -1316,14 +1319,9 @@ vec3 curl(vec3 p) {
   /** Calls `f` at each change of the page's quality, settings or seed; a function that stops it. */
   const onParams = (f) => { changed.add(f); return () => changed.delete(f); };
 
-  /** The onsets in raw frames ({ at: local ms, bands }), as a page finds them in its record. */
-  const onsets = (frames) => detect(frames.map((f, i) => {
-    const raw = groupsOf(f.bands);
-    const before = i > 0 ? groupsOf(frames[i - 1].bands) : raw;
-    return { at: f.at, g: raw.map((v, x) => (v + before[x]) / 2) };
-  }));
-
-  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, GROUPS, onsets, starsAt, amountOf, follow, peakStep, bounded, steadied, SMOOTH, PEAK, get seed() { return seed(); }, get quality() { return quality(); } };
+  return { start, num, param, has, query, rand, stream, now, onParams, m4, glsl, env, path, RANGES, starsAt,
+    /** @internal The sound's record, for the kit's tests. */
+    sound: { keep, localOf, onsetsAt, heardAt, beatAt, gateAt, eventsAt }, amountOf, follow, peakStep, bounded, steadied, SMOOTH, PEAK, get seed() { return seed(); }, get quality() { return quality(); } };
 })();
 // ---- end of the kit ----
 
@@ -1733,35 +1731,48 @@ Kit.start({
           seg(p.x + (p.p[0] * ca - p.p[1] * sa) * s * 0.5, p.y + (p.p[0] * sa + p.p[1] * ca) * s * 0.5, p.x + (p.q[0] * ca - p.q[1] * sa) * s * 0.5, p.y + (p.q[0] * sa + p.q[1] * ca) * s * 0.5, p.color, Math.min(1, p.life));
         }
         for (const p of g.sparks) seg(p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, p.color, Math.min(1, p.life * 2));
-        // The sound, drawn over the game and never changing its play: onsets an explosion (low) or a
-        // warp-in (mid a crystal, high a ring) at a place the seed and the balance pick; kept-up bass a big
-        // wave of crystals sweeping across.
+        // The sound, drawn over the game and never changing its play: onsets an explosion (bass), a
+        // warp-in (mid a crystal, high a ring) or a zap of sparks (midHigh) at a place the seed and the
+        // onset pick; kept-up bass or a long build (intensity) a big wave of crystals sweeping across, its
+        // crystals bobbing on the beat; and the score glows on each beat.
+        const beat = k.beat();
+        const pulse = Math.min(1, k.beatPulse({ rise: 0.02, life: 0.3 }));
         for (const e of k.events()) {
           const r = (key) => k.rand(k.seed, Math.round(e.t), key);
-          const x = w * (0.5 + 0.35 * e.pan + (r('x') - 0.5) * 0.3), y = AREA_H * (0.2 + 0.6 * r('y'));
+          const side = { bass: -0.3, mid: -0.1, midHigh: 0.1, high: 0.3 }[e.range] || 0;
+          const x = w * (0.5 + side + (r('x') - 0.5) * 0.6), y = AREA_H * (0.2 + 0.6 * r('y'));
           const f = e.strength * k.env.flash(e.age, 0.5, 3);
           if (f < 0.01) continue;
-          if (e.group === 'low') {
+          if (e.range === 'bass') {
             const rad = 2 + e.age * 26;
             for (let i = 0; i < 18; i++) {
               const a = i / 18 * Math.PI * 2 + r('a');
               seg(x + Math.cos(a) * rad, y + Math.sin(a) * rad, x + Math.cos(a) * rad * 0.8, y + Math.sin(a) * rad * 0.8, [1.0, 0.75, 0.4], f);
             }
+          } else if (e.range === 'midHigh') {
+            // A zap: short sparks flying out from a point, fading fast.
+            const g2 = Math.min(1, e.strength * k.env.flash(e.age, 0.05, 0.8));
+            const rad = 1 + e.age * 40;
+            for (let i = 0; i < 8; i++) {
+              const a = i / 8 * Math.PI * 2 + r('a') * 6.28;
+              seg(x + Math.cos(a) * rad, y + Math.sin(a) * rad, x + Math.cos(a) * (rad + 3), y + Math.sin(a) * (rad + 3), [0.9, 1.0, 0.9], g2);
+            }
           } else {
             // Warping in: the outline closing from far out to its size, with streaks.
             const into = Math.min(1, e.age / 0.5);
-            const size = (e.group === 'mid' ? KINDS.prism.size : KINDS.gate.size) * (1 + 6 * (1 - into));
-            if (e.group === 'mid') outline('prism', x, y, r('a') * 6.28 + e.age, size, KINDS.prism.color, f);
+            const size = (e.range === 'mid' ? KINDS.prism.size : KINDS.gate.size) * (1 + 6 * (1 - into));
+            if (e.range === 'mid') outline('prism', x, y, r('a') * 6.28 + e.age, size, KINDS.prism.color, f);
             else gate(x, y, r('a') * 6.28 + e.age * 0.7, size, KINDS.gate.color, f);
             if (into < 1) for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; seg(x + Math.cos(a) * size, y + Math.sin(a) * size, x + Math.cos(a) * size * 1.6, y + Math.sin(a) * size * 1.6, [1, 0.95, 0.8], f * (1 - into)); }
           }
         }
-        const wave = k.gate('low', 0.5);
+        const wave = Math.max(k.gate('bass', 0.5), k.gate('intensity', 0.75));
+        const bob = beat.confidence > 0.4 ? Math.cos(beat.phase * 2 * Math.PI) * beat.confidence : 0;
         if (wave > 0.01) {
           for (let i = 0; i < 12; i++) {
             const lane = (i % 4 + 0.5) / 4 * AREA_H;
             const x = ((k.loop(18) * (w + 40) + i * 37) % (w + 40)) - 20;
-            outline('prism', x, lane + Math.sin(k.phase(3.1) + i) * 4, k.phase(5) + i, KINDS.prism.size, KINDS.prism.color, 0.85 * wave);
+            outline('prism', x, lane + Math.sin(k.phase(3.1) + i) * 4 + bob * 3 * (i % 2 ? 1 : -1), k.phase(5) + i, KINDS.prism.size, KINDS.prism.color, 0.85 * wave);
           }
         }
         // The score in seven-segment digits, top left; lives as small skimmers, top right.
@@ -1771,7 +1782,7 @@ Kit.start({
           for (let j = 0; j < 7; j++) if (on[j] === '1') {
             const [x0, y0, x1, y1] = SEVEN_SEGS[j];
             const X = 4 + i * 3.2, Y = g.h - 4;
-            seg(X + x0 * 2, Y - y0 * 2, X + x1 * 2, Y - y1 * 2, [1.0, 0.8, 0.5], 0.7);
+            seg(X + x0 * 2, Y - y0 * 2, X + x1 * 2, Y - y1 * 2, [1.0, 0.8, 0.5], 0.7 + 0.3 * pulse);
           }
         });
         for (let i = 0; i < g.lives; i++) outline('skimmer', g.w - 5 - i * 5, g.h - 6, Math.PI / 2, 1.3, SHIP_COLOR, 0.6);

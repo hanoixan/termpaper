@@ -54,8 +54,8 @@ export function buildBackgroundSection(ctx: SectionContext): BackgroundSection {
     rows.addHint(background, 'Where WebGL is drawn in software (no GPU, or a remote or virtual machine), a page shows a '
       + 'still picture. On: it animates anyway, on the CPU.'),
     rows.addCheckbox(background, 'backgroundSound', 'Backgrounds may react to sound'),
-    rows.addHint(background, 'On: a page that reacts to sound is given what the system plays, as its loudness in 32 bands, '
-      + 'while it shows. Off: nothing is listened to.'),
+    rows.addHint(background, 'On: a page that reacts to sound is given what the system plays, as its loudness, its beat and the '
+      + 'hits in it, while it shows; never the sound itself. Off: nothing is listened to.'),
     rows.addCheckbox(background, 'backgroundPageNetwork', 'Background has network access'),
     rows.addHint(background, 'Off: only the page itself loads, from its folder or address, and nothing else reaches the network. '
       + 'On: it loads as a page does, but keeps no cookies or storage, and shows no frames from other sites.'),

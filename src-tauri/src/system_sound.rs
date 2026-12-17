@@ -8,16 +8,17 @@
 //! - Only while a window wants it (`background_sound`): its background page asked for sound, the setting is
 //!   on, and the window is shown (src/background-page.ts says when). With no window wanting it nothing is
 //!   captured, and the capture's thread ends.
-//! - A window is given a 32-band spectrum and a loudness level, each 0 to 1, about 30 times a second
-//!   (`EVENT`), and never a sample: its page gets the same through its runtime (background_page.rs).
+//! - A window is given a frame about 30 times a second (`EVENT`; sound_features.rs: the ranges' levels and
+//!   onsets, the beat, and a display spectrum that cannot rebuild what was heard), and never a sample: its
+//!   page gets the same through its runtime (background_page.rs).
 //! - Captured once, for every window: each frame is stamped by one clock (`capture_clock`: the wall clock
 //!   when Termpaper first captured, run on by a monotonic one, so it never steps back) and the same frame,
 //!   with the same stamp, goes to every window that wants sound. A window that comes to want it while the
 //!   capture runs is handed the frames of the last `RECENT` first (`background_sound`'s answer), so its
-//!   pages hold the same record of what was heard as every other window's, and the pages' kit finds the
-//!   same onsets at the same times in all of them. Only when the capture itself starts do all windows
-//!   start from nothing together: their first onsets come once the kit's look-back has filled (under a
-//!   second; its slow gates, about two).
+//!   pages hold the same record of what was heard as every other window's: the same onsets at the same
+//!   times, and the same beats counted. Only when the capture itself starts do all windows start from
+//!   nothing together: their first onsets come once the onsets' median has filled (half a second), their
+//!   beat within a few seconds.
 //! - Leveled before it is analyzed (`Agc`): a slow automatic gain brings what is heard toward one loudness
 //!   (`TARGET_DB`), so loud and quiet music give the bands the same range and onsets of the same size. Its
 //!   gain is held under `MAX_GAIN_DB`, so silence stays silent and a faint hiss is never raised to music.
@@ -25,28 +26,15 @@
 //!   have none, at a level of its choosing (the gain's check). Only the harness asks for one: with it off,
 //!   the pages are given the system's sound, or nothing.
 
-use serde::Serialize;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The spectrum's bands.
-pub const BANDS: usize = 32;
 /// The event each wanting window is sent a frame of sound in.
 pub const EVENT: &str = "termpaper://sound";
 /// How often a frame is sent: about 30 times a second.
 const FRAME: Duration = Duration::from_millis(33);
-/// The samples each spectrum is made from (at 48 kHz, 43 ms).
-const FFT_SIZE: usize = 2048;
-/// The fewest FFT bins a band is read from.
-const MIN_BINS: usize = 4;
-/// The level a sound at the gain's target is given, and the dB that move it from 0 to 1.
-const LEVEL_AT: f32 = 0.4;
-const LEVEL_DB: f32 = 40.0;
-/// The bands' range, Hz: low and high edge.
-const LOW_HZ: f32 = 30.0;
-const HIGH_HZ: f32 = 16_000.0;
 /// How long no samples at all count as silence (WASAPI's loopback sends none while nothing plays).
 const SILENT_AFTER: Duration = Duration::from_millis(60);
 /// How long a capture that could not start waits before it is tried again.
@@ -57,8 +45,6 @@ const RECENT: Duration = Duration::from_millis(21_000);
 /// How many times the system's sound is tried before the capture gives up until no window wants it. Once
 /// on the Mac: each try there may ask for the screen recording permission again.
 const TRIES: u32 = if cfg!(target_os = "macos") { 1 } else { 3 };
-/// The loudness the automatic gain brings what is heard toward (RMS, dB of full scale).
-const TARGET_DB: f32 = -24.0;
 /// The most the gain raises a quiet sound, and the most it lowers a loud one (dB): silence stays silent,
 /// and a hiss 70 dB down is still far below the bands' floor after it.
 const MAX_GAIN_DB: f32 = 24.0;
@@ -69,17 +55,8 @@ const MIN_GAIN_DB: f32 = -30.0;
 const AGC_ATTACK: f32 = 0.4;
 const AGC_RELEASE: f32 = 1.2;
 
-/// One frame of sound, as a window is given it.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Frame {
-    /// Each band's strength, 0 to 1, lowest band first.
-    pub bands: Vec<f32>,
-    /// How loud it is, 0 to 1.
-    pub level: f32,
-    /// When it was heard: milliseconds since the epoch (UTC). Every window is sent the same frames with the
-    /// same times, so each finds the same onsets in them (the pages' kit).
-    pub at: u64,
-}
+pub use crate::sound_features::Frame;
+use crate::sound_features::{Features, TARGET_DB};
 
 /// Where the samples come from.
 pub(crate) trait Source: Send {
@@ -284,8 +261,8 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
             source.rate()
         ));
         let mut agc = Agc::new(source.rate());
-        let mut analyzer = Analyzer::new(source.rate());
-        let mut samples = Vec::with_capacity(FFT_SIZE);
+        let mut analyzer = Features::new(source.rate());
+        let mut samples = Vec::with_capacity(crate::sound_features::FFT_SIZE);
         let mut next = Instant::now() + FRAME;
         // WASAPI's loopback gives nothing while nothing plays: that time is silence.
         let mut heard = Instant::now();
@@ -302,7 +279,7 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
                 let quiet = now.duration_since(heard);
                 if quiet > SILENT_AFTER {
                     let n = (quiet.as_secs_f32() * source.rate() as f32) as usize;
-                    samples.resize(n.min(FFT_SIZE), 0.0);
+                    samples.resize(n.min(crate::sound_features::FFT_SIZE), 0.0);
                     heard = now;
                 }
             } else {
@@ -315,8 +292,7 @@ fn run(app: &tauri::AppHandle, stop: &AtomicBool, synthetic: Synth) {
                 continue;
             }
             next = (next + FRAME).max(now);
-            let mut frame = analyzer.frame();
-            frame.at = capture_clock();
+            let frame = analyzer.frame(capture_clock());
             for label in keep_heard(&frame, stop) {
                 let _ = app.emit_to(label.as_str(), EVENT, &frame);
             }
@@ -396,11 +372,11 @@ pub fn harness(app: &tauri::AppHandle, params: &serde_json::Value) -> serde_json
             )
         }
     };
-    let bands = mean(&|f| f.bands.iter().sum::<f32>() / f.bands.len().max(1) as f32);
+    let bands = mean(&|f| f.spectrum.iter().sum::<f32>() / f.spectrum.len().max(1) as f32);
     let level = mean(&|f| f.level);
     // In the keys' order, as either of serde_json's maps writes them.
     serde_json::json!({
-        "bandsMean": bands,
+        "spectrumMean": bands,
         "capturing": s.source.is_some(),
         "error": s.error,
         "frames": FRAMES.load(Ordering::Relaxed),
@@ -519,168 +495,8 @@ fn reset_permission(app: &str) -> Result<(), String> {
     }
 }
 
-/// Samples made into frames: the last FFT_SIZE samples' spectrum in BANDS log-spaced bands, and their
-/// loudness, each eased (quick to rise, slower to fall) and scaled to 0..1.
-struct Analyzer {
-    ring: Vec<f32>,
-    at: usize,
-    window: Vec<f32>,
-    /// Each band's first and last FFT bin.
-    edges: Vec<(usize, usize)>,
-    bands: [f32; BANDS],
-    level: f32,
-    re: Vec<f32>,
-    im: Vec<f32>,
-}
-
-impl Analyzer {
-    fn new(rate: u32) -> Self {
-        let rate = rate.max(8000);
-        let window = (0..FFT_SIZE)
-            .map(|i| {
-                0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (FFT_SIZE - 1) as f32).cos()
-            })
-            .collect();
-        let bin_hz = rate as f32 / FFT_SIZE as f32;
-        let high = HIGH_HZ.min(rate as f32 / 2.0 - bin_hz);
-        let edges = (0..BANDS)
-            .map(|b| {
-                let f0 = LOW_HZ * (high / LOW_HZ).powf(b as f32 / BANDS as f32);
-                let f1 = LOW_HZ * (high / LOW_HZ).powf((b + 1) as f32 / BANDS as f32);
-                let lo = ((f0 / bin_hz).floor() as usize).max(1);
-                let hi = ((f1 / bin_hz).ceil() as usize)
-                    .max(lo + 1)
-                    .min(FFT_SIZE / 2);
-                // At least MIN_BINS bins round the band's middle: a low band of one or two bins reads
-                // a noise's chance swings as loud as a kick.
-                if hi - lo < MIN_BINS {
-                    let lo = ((lo + hi) / 2).saturating_sub(MIN_BINS / 2).max(1);
-                    (lo, (lo + MIN_BINS).min(FFT_SIZE / 2))
-                } else {
-                    (lo, hi)
-                }
-            })
-            .collect();
-        Analyzer {
-            ring: vec![0.0; FFT_SIZE],
-            at: 0,
-            window,
-            edges,
-            bands: [0.0; BANDS],
-            level: 0.0,
-            re: vec![0.0; FFT_SIZE],
-            im: vec![0.0; FFT_SIZE],
-        }
-    }
-
-    fn push(&mut self, samples: &[f32]) {
-        for &s in samples {
-            self.ring[self.at] = if s.is_finite() { s } else { 0.0 };
-            self.at = (self.at + 1) % FFT_SIZE;
-        }
-    }
-
-    fn frame(&mut self) -> Frame {
-        let mut sum = 0.0f32;
-        for i in 0..FFT_SIZE {
-            let s = self.ring[(self.at + i) % FFT_SIZE];
-            // The loudness of the last quarter (about 10 ms at 48 kHz: the latest).
-            if i >= FFT_SIZE * 3 / 4 {
-                sum += s * s;
-            }
-            self.re[i] = s * self.window[i];
-            self.im[i] = 0.0;
-        }
-        fft(&mut self.re, &mut self.im);
-        // A full-scale sine's bin is FFT_SIZE/4 with the Hann window: magnitudes relative to that.
-        let full = FFT_SIZE as f32 / 4.0;
-        for (b, &(lo, hi)) in self.edges.iter().enumerate() {
-            // The band's mean power per bin: white noise, the same in every bin, reads the same in every
-            // band (its highs no louder than its bass).
-            let mut power = 0.0f32;
-            for k in lo..hi {
-                power += self.re[k] * self.re[k] + self.im[k] * self.im[k];
-            }
-            let db = 10.0
-                * (power / (hi - lo) as f32 / (full * full))
-                    .max(1e-12)
-                    .log10();
-            // -70 dB is nothing, -10 dB all.
-            let v = ((db + 70.0) / 60.0).clamp(0.0, 1.0);
-            self.bands[b] = ease(self.bands[b], v);
-        }
-        let rms = (sum / (FFT_SIZE / 4) as f32).sqrt();
-        let db = 20.0 * rms.max(1e-9).log10();
-        // After the gain the sound's loudness is about TARGET_DB: that is LEVEL_AT, and each dB louder or
-        // quieter moves it 1/LEVEL_DB (the pages' slow gates open at 0.35 to 0.5: a passage louder than
-        // what came before, kept up).
-        self.level = ease(
-            self.level,
-            (LEVEL_AT + (db - TARGET_DB) / LEVEL_DB).clamp(0.0, 1.0),
-        );
-        Frame {
-            bands: self.bands.iter().map(|v| round3(*v)).collect(),
-            level: round3(self.level),
-            at: 0,
-        }
-    }
-}
-
-/// Up at once, down by a share of the way each frame.
-fn ease(was: f32, now: f32) -> f32 {
-    if now >= was {
-        now
-    } else {
-        was + (now - was) * 0.25
-    }
-}
-
-fn round3(v: f32) -> f32 {
-    (v * 1000.0).round() / 1000.0
-}
-
-/// An in-place radix-2 FFT of `re` + i`im` (their length a power of two).
-fn fft(re: &mut [f32], im: &mut [f32]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let angle = -2.0 * std::f32::consts::PI / len as f32;
-        let (wr, wi) = (angle.cos(), angle.sin());
-        for start in (0..n).step_by(len) {
-            let (mut cr, mut ci) = (1.0f32, 0.0f32);
-            for k in 0..len / 2 {
-                let a = start + k;
-                let b = a + len / 2;
-                let tr = re[b] * cr - im[b] * ci;
-                let ti = re[b] * ci + im[b] * cr;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
-                let next = cr * wr - ci * wi;
-                ci = cr * wi + ci * wr;
-                cr = next;
-            }
-        }
-        len <<= 1;
-    }
-}
-
 /// Made-up sound for the dev harness, made as the time passes: music (a kick twice a second, a bass line,
-/// a chord and a hiss of hats), or white noise whose level changes every 1.5 s.
+/// a chord and a hiss of hats), or white noise whose level glides to another every 1.5 s.
 struct Synthetic {
     t: u64,
     started: Option<Instant>,
@@ -730,11 +546,17 @@ impl Synthetic {
             .wrapping_add(1_013_904_223);
         let hiss = (self.noise >> 9) as f32 / (1u32 << 23) as f32 - 0.5;
         if self.noise_only {
-            let level = [0.05, 0.4, 1.0, 0.15, 0.7][(t / 1.5) as usize % 5];
+            // Gliding from one level to the next over each 1.5 s: never a jump, which would be a hit.
+            const LEVELS: [f32; 5] = [0.05, 0.4, 1.0, 0.15, 0.7];
+            let step = t / 1.5;
+            let i = step as usize;
+            let f = step - i as f32;
+            let level = LEVELS[i % 5] + (LEVELS[(i + 1) % 5] - LEVELS[i % 5]) * f;
             return (hiss * 2.0 * level).clamp(-1.0, 1.0);
         }
         let beat = t * 2.0 % 1.0;
-        let kick = (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * beat).sin() * (-beat * 8.0).exp();
+        // A kick as in mastered music: a sharp hit that dies within a tenth of a second or so.
+        let kick = (tau * (50.0 + 90.0 * (-beat * 30.0).exp()) * beat).sin() * (-beat * 14.0).exp();
         let bass_hz = [55.0, 55.0, 65.4, 49.0][(t / 2.0) as usize % 4];
         let bass = (tau * bass_hz * t).sin() * 0.3;
         let chord: f32 = [220.0, 277.2, 329.6]
@@ -744,7 +566,8 @@ impl Synthetic {
             * 0.06
             * (0.6 + 0.4 * (tau * 0.25 * t).sin());
         let hat = hiss * 0.25 * (-((t * 4.0 + 0.5) % 1.0) * 20.0).exp();
-        (kick * 0.6 + bass + chord + hat).clamp(-1.0, 1.0) * self.level
+        // The kick well over the bass line, as in mastered music (a kick rises 12 dB and more in the bass).
+        (kick + bass * 0.15 + chord + hat).clamp(-1.0, 1.0) * self.level
     }
 }
 
@@ -1132,6 +955,7 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound_features::BANDS;
 
     #[test]
     fn the_capture_clock_never_steps_back_and_the_recent_frames_are_the_last_seconds_in_order() {
@@ -1144,11 +968,7 @@ mod tests {
         // Frames heard: kept in order, those older than RECENT dropped; a capture told to stop keeps none.
         state().recent.clear();
         let stop = AtomicBool::new(false);
-        let frame = |at: u64| Frame {
-            bands: vec![0.0; BANDS],
-            level: 0.0,
-            at,
-        };
+        let frame = Frame::silent;
         for at in (0..30_000).step_by(1000) {
             keep_heard(&frame(at), &stop);
         }
@@ -1160,111 +980,6 @@ mod tests {
         keep_heard(&frame(31_000), &stop);
         assert_eq!(state().recent.back().map(|f| f.at), Some(29_000));
         state().recent.clear();
-    }
-
-    fn tone(hz: f32, amplitude: f32, rate: u32, n: usize) -> Vec<f32> {
-        (0..n)
-            .map(|i| amplitude * (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin())
-            .collect()
-    }
-
-    #[test]
-    fn a_tone_lights_its_own_band_and_silence_none() {
-        let mut a = Analyzer::new(48_000);
-        a.push(&vec![0.0; FFT_SIZE]);
-        let quiet = a.frame();
-        assert_eq!(quiet.bands.len(), BANDS);
-        assert!(quiet.bands.iter().all(|&b| b == 0.0), "{quiet:?}");
-        assert_eq!(quiet.level, 0.0);
-
-        let mut a = Analyzer::new(48_000);
-        a.push(&tone(1000.0, 0.5, 48_000, FFT_SIZE));
-        let f = a.frame();
-        let loudest = f
-            .bands
-            .iter()
-            .enumerate()
-            .max_by(|x, y| x.1.total_cmp(y.1))
-            .unwrap()
-            .0;
-        // 1 kHz in 30 Hz..16 kHz, log-spaced over 32 bands: band 17.
-        let want = (32.0 * (1000.0f32 / 30.0).ln() / (16_000.0f32 / 30.0).ln()) as usize;
-        assert!(
-            loudest.abs_diff(want) <= 1,
-            "band {loudest}, not {want}: {f:?}"
-        );
-        assert!(f.bands[loudest] > 0.8, "{f:?}");
-        assert!(f.bands[2] < 0.2, "{f:?}");
-        assert!(f.level > 0.7 && f.level <= 1.0, "{f:?}");
-    }
-
-    #[test]
-    fn every_band_is_read_from_at_least_a_few_bins() {
-        for rate in [44_100, 48_000, 96_000] {
-            let a = Analyzer::new(rate);
-            assert!(
-                a.edges
-                    .iter()
-                    .all(|&(lo, hi)| hi - lo >= MIN_BINS && lo >= 1 && hi <= FFT_SIZE / 2),
-                "{rate}: {:?}",
-                a.edges
-            );
-        }
-    }
-
-    #[test]
-    fn white_noise_reads_alike_in_the_low_middle_and_high_bands() {
-        for amplitude in [0.02f32, 0.2, 0.9] {
-            let mut a = Analyzer::new(48_000);
-            let mut n = 7u32;
-            let noise: Vec<f32> = (0..FFT_SIZE)
-                .map(|_| {
-                    n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    ((n >> 9) as f32 / (1u32 << 23) as f32 - 0.5) * 2.0 * amplitude
-                })
-                .collect();
-            a.push(&noise);
-            let f = a.frame();
-            let mean =
-                |r: std::ops::Range<usize>| f.bands[r.clone()].iter().sum::<f32>() / r.len() as f32;
-            let (low, mid, high) = (mean(0..8), mean(8..20), mean(20..32));
-            assert!(
-                (low - mid).abs() < 0.1 && (mid - high).abs() < 0.1 && (low - high).abs() < 0.1,
-                "{amplitude}: {low} {mid} {high}"
-            );
-        }
-    }
-
-    #[test]
-    fn bands_rise_at_once_and_fall_slowly() {
-        let mut a = Analyzer::new(44_100);
-        a.push(&tone(100.0, 0.8, 44_100, FFT_SIZE));
-        let loud = a.frame();
-        a.push(&vec![0.0; FFT_SIZE]);
-        let after = a.frame();
-        let b = loud
-            .bands
-            .iter()
-            .enumerate()
-            .max_by(|x, y| x.1.total_cmp(y.1))
-            .unwrap()
-            .0;
-        assert!(after.bands[b] > 0.5 * loud.bands[b] && after.bands[b] < loud.bands[b]);
-        assert!(after.level < loud.level && after.level > 0.0);
-    }
-
-    #[test]
-    fn every_band_has_bins_of_its_own_range() {
-        for rate in [22_050, 44_100, 48_000, 96_000] {
-            let a = Analyzer::new(rate);
-            assert_eq!(a.edges.len(), BANDS);
-            for (i, &(lo, hi)) in a.edges.iter().enumerate() {
-                assert!(
-                    lo >= 1 && lo < hi && hi <= FFT_SIZE / 2,
-                    "{rate}: band {i} {lo}..{hi}"
-                );
-            }
-        }
     }
 
     /// The system's own sound can be had here: run by hand (`--ignored`), as it opens the real device.
@@ -1282,22 +997,18 @@ mod tests {
     }
 
     #[test]
-    fn the_made_up_sound_has_a_beat_in_the_low_bands() {
-        let mut s = Synthetic::default();
-        let mut a = Analyzer::new(s.rate());
-        let mut buf = Vec::new();
-        let mut lows = Vec::new();
-        let end = Instant::now() + Duration::from_millis(600);
-        while Instant::now() < end {
-            buf.clear();
-            s.read(&mut buf).unwrap();
-            a.push(&buf);
-            lows.push(a.frame().bands[3]);
-        }
-        let (lo, hi) = lows
+    fn the_made_up_sound_has_a_beat_at_120_bpm_in_the_bass() {
+        // Its kick twice a second: bass onsets, and the beat at 120.
+        let frames = leveled(1.0, 8.0, true);
+        let bass = frames
             .iter()
-            .fold((1.0f32, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
-        assert!(hi > 0.5 && hi - lo > 0.1, "{lo}..{hi}");
+            .flat_map(|f| &f.onsets)
+            .filter(|o| o.range == "bass")
+            .count();
+        // The kick's 16, and the bass line's change of note every 2 s.
+        assert!((14..=21).contains(&bass), "{bass} bass onsets in 8 s");
+        let beat = frames.last().unwrap().beat;
+        assert!((beat.bpm - 120.0).abs() <= 1.5, "{beat:?}");
     }
 
     /// `seconds` of the made-up music at `level` through the gain and the analyzer, a frame every 33 ms
@@ -1308,7 +1019,7 @@ mod tests {
             ..Synthetic::default()
         };
         let mut agc = Agc::new(48_000);
-        let mut a = Analyzer::new(48_000);
+        let mut a = Features::new(48_000);
         let mut frames = Vec::new();
         for _ in 0..(seconds * 30.3) as usize {
             let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
@@ -1316,7 +1027,7 @@ mod tests {
                 agc.process(&mut buf);
             }
             a.push(&buf);
-            frames.push(a.frame());
+            frames.push(a.frame(frames.len() as u64 * 33));
         }
         frames
     }
@@ -1324,7 +1035,7 @@ mod tests {
     fn mean_band(frames: &[Frame]) -> f32 {
         frames
             .iter()
-            .map(|f| f.bands.iter().sum::<f32>() / BANDS as f32)
+            .map(|f| f.spectrum.iter().sum::<f32>() / BANDS as f32)
             .sum::<f32>()
             / frames.len() as f32
     }
@@ -1340,8 +1051,8 @@ mod tests {
         let quiet = leveled(0.03, 10.0, true);
         let (loud, quiet) = (&loud[150..], &quiet[150..]);
         for b in 0..BANDS {
-            let l = loud.iter().map(|f| f.bands[b]).sum::<f32>() / loud.len() as f32;
-            let q = quiet.iter().map(|f| f.bands[b]).sum::<f32>() / quiet.len() as f32;
+            let l = loud.iter().map(|f| f.spectrum[b]).sum::<f32>() / loud.len() as f32;
+            let q = quiet.iter().map(|f| f.spectrum[b]).sum::<f32>() / quiet.len() as f32;
             if l > 0.05 || q > 0.05 {
                 assert!(
                     q / l > 0.95 && q / l < 1.05,
@@ -1352,7 +1063,7 @@ mod tests {
         let (l, q) = (mean_band(loud), mean_band(quiet));
         assert!((q / l - 1.0).abs() < 0.03, "loud {l}, quiet {q}");
         // Leveled, the bands have room both ways: not pinned at the top, not lost at the bottom.
-        assert!(l > 0.25 && l < 0.7, "{l}");
+        assert!(l > 0.12 && l < 0.7, "{l}");
         let level = loud.iter().map(|f| f.level).sum::<f32>() / loud.len() as f32;
         assert!(level > 0.2 && level < 0.6, "{level}");
     }
@@ -1362,7 +1073,7 @@ mod tests {
         // Loud, then 30 dB quieter: the quiet part's bands come back to the loud part's within about 10 s.
         let mut s = Synthetic::default();
         let mut agc = Agc::new(48_000);
-        let mut a = Analyzer::new(48_000);
+        let mut a = Features::new(48_000);
         let mut means = Vec::new();
         for i in 0..(30.3 * 25.0) as usize {
             if i == (30.3 * 8.0) as usize {
@@ -1371,7 +1082,7 @@ mod tests {
             let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
             agc.process(&mut buf);
             a.push(&buf);
-            means.push(a.frame().bands.iter().sum::<f32>() / BANDS as f32);
+            means.push(a.frame(0).spectrum.iter().sum::<f32>() / BANDS as f32);
         }
         let avg = |r: std::ops::Range<usize>| means[r.clone()].iter().sum::<f32>() / r.len() as f32;
         let before = avg(150..240);
@@ -1383,20 +1094,23 @@ mod tests {
     #[test]
     fn silence_stays_silent_and_a_faint_hiss_is_not_raised_to_music() {
         let mut agc = Agc::new(48_000);
-        let mut a = Analyzer::new(48_000);
+        let mut a = Features::new(48_000);
         for _ in 0..300 {
             let mut buf = vec![0.0f32; 1584];
             agc.process(&mut buf);
             assert!(buf.iter().all(|&x| x == 0.0));
             a.push(&buf);
         }
-        let f = a.frame();
-        assert!(f.bands.iter().all(|&b| b == 0.0) && f.level == 0.0, "{f:?}");
+        let f = a.frame(0);
+        assert!(
+            f.spectrum.iter().all(|&b| b == 0.0) && f.level == 0.0,
+            "{f:?}"
+        );
         // White noise 70 dB down: the gain no more than its ceiling, the bands still near nothing.
         let mut agc = Agc::new(48_000);
-        let mut a = Analyzer::new(48_000);
+        let mut a = Features::new(48_000);
         let mut n = 11u32;
-        let mut f = a.frame();
+        let mut f = a.frame(0);
         for _ in 0..300 {
             let mut buf: Vec<f32> = (0..1584)
                 .map(|_| {
@@ -1406,11 +1120,46 @@ mod tests {
                 .collect();
             agc.process(&mut buf);
             a.push(&buf);
-            f = a.frame();
+            f = a.frame(0);
         }
         assert!(agc.gain_db() <= MAX_GAIN_DB + 0.01, "{}", agc.gain_db());
-        assert!(f.bands.iter().all(|&b| b < 0.1), "{f:?}");
+        assert!(f.spectrum.iter().all(|&b| b < 0.1), "{f:?}");
         assert!(f.level < 0.1, "{f:?}");
+    }
+
+    #[test]
+    fn white_noise_at_any_level_gliding_between_them_sets_off_no_onsets() {
+        let mut s = Synthetic {
+            noise_only: true,
+            ..Synthetic::default()
+        };
+        let mut agc = Agc::new(48_000);
+        let mut a = Features::new(48_000);
+        let mut found = 0;
+        for i in 0..(30.3 * 12.0) as usize {
+            let mut buf: Vec<f32> = (0..1584).map(|_| s.next_sample()).collect();
+            agc.process(&mut buf);
+            a.push(&buf);
+            let f = a.frame(i as u64 * 33);
+            if i > 30 {
+                found += f.onsets.len();
+                for o in &f.onsets {
+                    eprintln!(
+                        "DBG {} {} {:.3} flux {:?}",
+                        i,
+                        o.range,
+                        o.strength,
+                        [
+                            f.ranges.bass.flux,
+                            f.ranges.mid.flux,
+                            f.ranges.mid_high.flux,
+                            f.ranges.high.flux
+                        ]
+                    );
+                }
+            }
+        }
+        assert_eq!(found, 0);
     }
 
     #[test]

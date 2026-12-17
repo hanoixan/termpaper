@@ -1,7 +1,7 @@
 {
   "name": "gpu-backgrounds",
   "title": "GPU webpage backgrounds: each page runs, cheaply, and sound only when asked",
-  "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; a beat the harness plays on the machine reaches the page through the system's own capture, onsets low and high, and quiet 10 s after it ends; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset of each band group within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
+  "description": "The twenty pages installed with Termpaper (backgrounds/, docs/termpaper-usage.md \"Webpage backgrounds\"), each loaded through Settings' Browse... (src-tauri/src/background_page.rs pick_background_page; the harness answers the file dialog with a page of the folder) as the window's background, one at a time and briefly. The steps check, through the page's runtime (background.stats) and the capture's state (background.sound, src-tauri/src/system_sound.rs): Browse... opens in the folder and gives a file:// address; the sky's query parameters move the sun where it really is; Page settings' Quality sets a page's render size, and a page's own settings (its manifest) show under its address and reach it, saved per address; each window's page has its own seed, every window's in screen space 413, and the sky at a forced time draws the same pixels in two windows; with Backgrounds may react to sound off nothing is captured and a page that listens is handed nothing, on it a page is handed frames (a made-up sound where a check can have none), and hidden it pauses and the capture stops; a beat the harness plays on the machine reaches the page through the system's own capture, onsets in the bass and the highs, and quiet 10 s after it ends; and white noise at any level sets off no onsets; the quality scales the render target against the window's device pixels and a resize drag remakes it only once it ends; each star group lights in turn on onsets, the fireflies' sync rises during an onset's envelope, and the murmuration's birds never change in number; each page holds its frame rate cap on WebGL2 at the default quality with its target the window's size by the device's pixels and the quality, answers an onset in each range within 100 ms and is back to its no-sound look 10 s after, and draws nothing while hidden, with a shot of each; and every page draws the same pixels in two windows at a forced moment, without sound and with the same sound events, each window drawing only its own part, which lines up with the whole. Run with --auto-only: no window takes the focus. Without it, five hand steps follow: how they look, the real system sound, the Mac's permission, Browse... by hand, and the cost.",
   "watches": ["backgrounds/*.html", "backgrounds/ship.json", "src-tauri/src/ship_backgrounds.rs", "src-tauri/src/system_sound.rs", "src-tauri/src/system_sound_mac.rs", "src-tauri/src/file_dialog.rs", "src/styles/settings.css"],
   "dependsOn": ["backgrounds-kit", "background-core", "settings", "app-shell", "rust-core"],
   "steps": [
@@ -519,7 +519,7 @@
     {
       "id": "noise",
       "title": "White noise, at any level, sets off no onsets",
-      "text": "The made-up sound becomes white noise stepping through five levels (5%, 40%, 100%, 15%, 70%, 1.5 s each): every band rises and falls together, so no group of bands stands out from the others and the page finds no onsets (each group's events in its last 10 s: none), though it hears every frame. The ant farm and civilization hear it the same way, 9 s each, and find none either; then the murmuration again.",
+      "text": "The made-up sound becomes white noise gliding through five levels (5%, 40%, 100%, 15%, 70%, 1.5 s each): every band rises and falls together and nothing is struck, so Termpaper finds no onsets in any range (each range's events in its last 10 s: none), though it hears every frame. The ant farm and civilization hear it the same way, 9 s each, and find none either; then the murmuration again.",
       "kind": "auto",
       "run": [
         {
@@ -546,8 +546,9 @@
             "sampleMs": 1500,
             "want": {
               "heardSome": true,
-              "info.events.low": 0,
+              "info.events.bass": 0,
               "info.events.mid": 0,
+              "info.events.midHigh": 0,
               "info.events.high": 0
             },
             "timeoutMs": 15000
@@ -579,8 +580,9 @@
             "sampleMs": 1500,
             "want": {
               "heardSome": true,
-              "info.events.low": 0,
+              "info.events.bass": 0,
               "info.events.mid": 0,
+              "info.events.midHigh": 0,
               "info.events.high": 0
             },
             "timeoutMs": 15000
@@ -612,8 +614,9 @@
             "sampleMs": 1500,
             "want": {
               "heardSome": true,
-              "info.events.low": 0,
+              "info.events.bass": 0,
               "info.events.mid": 0,
+              "info.events.midHigh": 0,
               "info.events.high": 0
             },
             "timeoutMs": 15000
@@ -672,7 +675,7 @@
         {
           "method": "background.sound",
           "params": {},
-          "expect": "\"bandsMean\":0\\.(2\\d|3[01])\\d*,.*\"capturing\":true,.*\"gainDb\":-[0-9.]+,\"level\":1(\\.0)?,\"levelMean\":0\\.(3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\""
+          "expect": "\"capturing\":true,.*\"gainDb\":-[0-9.]+,\"level\":1(\\.0)?,\"levelMean\":0\\.(2[5-9]|3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\",.*\"spectrumMean\":0\\.(2[89]|3\\d|4[0-2])\\d*"
         },
         {
           "method": "background.sound",
@@ -690,7 +693,7 @@
         {
           "method": "background.sound",
           "params": {},
-          "expect": "\"bandsMean\":0\\.(2\\d|3[01])\\d*,.*\"capturing\":true,.*\"gainDb\":[0-9.]+,\"level\":0\\.03\\d*,\"levelMean\":0\\.(3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\""
+          "expect": "\"capturing\":true,.*\"gainDb\":[0-9.]+,\"level\":0\\.03\\d*,\"levelMean\":0\\.(2[5-9]|3\\d|4[0-7])\\d*,.*\"source\":\"synthetic\",.*\"spectrumMean\":0\\.(2[89]|3\\d|4[0-2])\\d*"
         },
         {
           "method": "background.stats",
@@ -763,7 +766,7 @@
         {
           "method": "background.sound",
           "params": {},
-          "expect": "\"bandsMean\":0(\\.0|\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
+          "expect": "\"source\":\"system\",.*\"spectrumMean\":0(\\.0|\\.0[0-2]\\d*)?[,}]",
           "platforms": [
             "windows",
             "linux"
@@ -818,7 +821,7 @@
         "harness/src-tauri/src/beat.rs"
       ],
       "title": "A beat played on this machine reaches the page through the system's own sound, and silence after it",
-      "text": "No one at the desktop: the harness plays a beat itself (harness.playSound: 6 s at 120 bpm, a kick on every beat, low, and a hi-hat on every off-beat, high, through the default output; winmm's PlaySoundW on Windows, afplay on macOS, paplay, pw-play or aplay on Linux). The made-up sound off, the murmuration showing and Backgrounds may react to sound on: the capture is the system's (on the Mac only with the screen recording permission given: without it the step fails, saying so, and asks nothing). While the beat plays the page hears it: onsets in the low bands and in the high ones (info.events, its last 10 s), and the capture's loudness over the last 2 s is up (levelMean). 10 s after the beat ends the page has found no onset since (every group's events none) and the bands are quiet (bandsMean under 0.03). Then Backgrounds may react to sound off. The beat plays aloud on this machine.",
+      "text": "No one at the desktop: the harness plays a beat itself (harness.playSound: 6 s at 120 bpm, a kick on every beat, bass, and a hi-hat on every off-beat, high, through the default output; winmm's PlaySoundW on Windows, afplay on macOS, paplay, pw-play or aplay on Linux). The made-up sound off, the murmuration showing and Backgrounds may react to sound on: the capture is the system's (on the Mac only with the screen recording permission given: without it the step fails, saying so, and asks nothing). While the beat plays the page hears it: onsets in the bass and in the highs (info.events, its last 10 s), and the capture's loudness over the last 2 s is up (levelMean). 10 s after the beat ends the page has found no onset since (every group's events none) and the bands are quiet (bandsMean under 0.03). Then Backgrounds may react to sound off. The beat plays aloud on this machine.",
       "kind": "auto",
       "platforms": [
         "windows",
@@ -919,7 +922,7 @@
             },
             "timeoutMs": 15000
           },
-          "expect": "\"events\":\\{\"high\":[1-9]\\d*,\"low\":[1-9]\\d*,\"mid\":\\d+\\}.*\"matches\":true",
+          "expect": "\"events\":\\{\"bass\":[1-9]\\d*,\"high\":[1-9]\\d*,\"mid\":\\d+,\"midHigh\":\\d+\\}.*\"matches\":true",
           "optional": true
         },
         {
@@ -945,8 +948,9 @@
             "sampleMs": 500,
             "want": {
               "heardSome": true,
-              "info.events.low": 0,
+              "info.events.bass": 0,
               "info.events.mid": 0,
+              "info.events.midHigh": 0,
               "info.events.high": 0
             },
             "timeoutMs": 15000
@@ -957,7 +961,7 @@
         {
           "method": "background.sound",
           "params": {},
-          "expect": "\"bandsMean\":0(\\.0|\\.0[0-2]\\d*)?,.*\"source\":\"system\"",
+          "expect": "\"source\":\"system\",.*\"spectrumMean\":0(\\.0|\\.0[0-2]\\d*)?[,}]",
           "optional": true
         },
         {
@@ -3594,7 +3598,7 @@
     },
     {
       "id": "page-sky-through-the-screen",
-      "title": "The sky through the screen: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "The sky through the screen: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -3640,8 +3644,9 @@
             "page": "sky-through-the-screen",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -3682,7 +3687,7 @@
     },
     {
       "id": "page-murmuration",
-      "title": "Murmuration: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Murmuration: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -3728,8 +3733,9 @@
             "page": "murmuration",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -3770,7 +3776,7 @@
     },
     {
       "id": "page-night-city-flight",
-      "title": "Night city flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Night city flight: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -3816,8 +3822,9 @@
             "page": "night-city-flight",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -3858,7 +3865,7 @@
     },
     {
       "id": "page-fractal-flight",
-      "title": "Fractal flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Fractal flight: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -3904,8 +3911,9 @@
             "page": "fractal-flight",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -3946,7 +3954,7 @@
     },
     {
       "id": "page-gyroid",
-      "title": "Gyroid: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Gyroid: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -3992,8 +4000,9 @@
             "page": "gyroid",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4034,7 +4043,7 @@
     },
     {
       "id": "page-plant",
-      "title": "Plant: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Plant: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4093,8 +4102,9 @@
             "page": "plant",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4136,7 +4146,7 @@
     },
     {
       "id": "page-aquarium",
-      "title": "Aquarium: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Aquarium: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4182,8 +4192,9 @@
             "page": "aquarium",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4326,7 +4337,7 @@
     },
     {
       "id": "page-firefly-meadow",
-      "title": "Firefly meadow: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Firefly meadow: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4372,8 +4383,9 @@
             "page": "firefly-meadow",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4414,7 +4426,7 @@
     },
     {
       "id": "page-aurora-field",
-      "title": "Aurora field: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Aurora field: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4460,8 +4472,9 @@
             "page": "aurora-field",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4502,7 +4515,7 @@
     },
     {
       "id": "page-topologica",
-      "title": "Topologica: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Topologica: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4548,8 +4561,9 @@
             "page": "topologica",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4590,7 +4604,7 @@
     },
     {
       "id": "page-swarm-surface",
-      "title": "Swarm surface: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Swarm surface: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4636,8 +4650,9 @@
             "page": "swarm-surface",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4678,7 +4693,7 @@
     },
     {
       "id": "page-phosphor-tunnel",
-      "title": "Phosphor tunnel: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Phosphor tunnel: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4724,8 +4739,9 @@
             "page": "phosphor-tunnel",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4766,7 +4782,7 @@
     },
     {
       "id": "page-oscilloscope",
-      "title": "Oscilloscope: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Oscilloscope: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4812,8 +4828,9 @@
             "page": "oscilloscope",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4854,7 +4871,7 @@
     },
     {
       "id": "page-brick-breaker",
-      "title": "Brick breaker: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Brick breaker: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4899,8 +4916,9 @@
             "page": "brick-breaker",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -4941,7 +4959,7 @@
     },
     {
       "id": "page-vector-shooter",
-      "title": "Vector shooter: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Vector shooter: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -4987,8 +5005,9 @@
             "page": "vector-shooter",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5029,7 +5048,7 @@
     },
     {
       "id": "page-storm-behind-the-trees",
-      "title": "Storm behind the trees: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Storm behind the trees: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -5075,8 +5094,9 @@
             "page": "storm-behind-the-trees",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5117,7 +5137,7 @@
     },
     {
       "id": "page-paper-flight",
-      "title": "Paper flight: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Paper flight: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -5162,8 +5182,9 @@
             "page": "paper-flight",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5204,7 +5225,7 @@
     },
     {
       "id": "page-ant-farm",
-      "title": "Ant farm: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Ant farm: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -5250,8 +5271,9 @@
             "page": "ant-farm",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5292,7 +5314,7 @@
     },
     {
       "id": "page-civilization",
-      "title": "Civilization: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Civilization: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -5338,8 +5360,9 @@
             "page": "civilization",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5380,7 +5403,7 @@
     },
     {
       "id": "page-gradient",
-      "title": "Gradient: holds its frame rate cap on WebGL2, answers each band group's onset, and pauses when hidden",
+      "title": "Gradient: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
       "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
@@ -5426,8 +5449,9 @@
             "page": "gradient",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
               "info.probe.reacts.high": true,
               "info.probe.settles": true
             },
@@ -5475,7 +5499,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "sky-through-the-screen.html?t=2026-12-21T23:00:00Z&lat=51.5&lon=0&events=low:2.0:1,mid:1.4:1,high:0.8:1,low:0.2:1"
+            "path": "sky-through-the-screen.html?t=2026-12-21T23:00:00Z&lat=51.5&lon=0&events=bass:2.0:1,mid:1.4:1,high:0.8:1,bass:0.2:1"
           }
         },
         {
@@ -5577,7 +5601,7 @@
               "info.sliced": true,
               "holdsCap": true,
               "moving": true,
-              "info.probe.reacts.low": true,
+              "info.probe.reacts.bass": true,
               "info.probe.settles": true
             },
             "timeoutMs": 15000
@@ -5596,7 +5620,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&events=low:0.6:1"
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&events=bass:0.6:1"
           }
         },
         {
@@ -5666,7 +5690,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "murmuration.html?t=2026-06-21T22:30:00Z&gates=low:1"
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&gates=bass:1"
           }
         },
         {
@@ -5697,7 +5721,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "murmuration.html?t=2026-06-21T22:30:00Z&gates=low:0"
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&gates=bass:0"
           }
         },
         {
@@ -5731,7 +5755,7 @@
     {
       "id": "determinism",
       "title": "Every page draws the same pixels in two windows, with no sound and with the same sound events, each window only its own part",
-      "text": "A second window, and the background in screen space (both windows' seed 413, laid out at the desktop's size). Each window draws only its own part of the desktop-sized scene (with a margin), and the part lines up with the whole scene drawn off screen. Each page in turn at one forced moment: the two windows' whole scenes are the same (their signatures, 32 x 18 blocks' mean light, within 2 of 255 of each other: the same frame drawn twice in one window can differ in its last bits on a GPU, so not every pixel's every bit) (the frame a function of seed, time, settings, quality and size alone); then again with the same made-up sound events and gates given to both (an onset of each group at a different age and balance, the low and high gates part open): the same again (the sound's effect a function of the events alone). One page at a time, in both windows.",
+      "text": "A second window, and the background in screen space (both windows' seed 413, laid out at the desktop's size). Each window draws only its own part of the desktop-sized scene (with a margin), and the part lines up with the whole scene drawn off screen. Each page in turn at one forced moment: the two windows' whole scenes are the same (their signatures, 32 x 18 blocks' mean light, within 2 of 255 of each other: the same frame drawn twice in one window can differ in its last bits on a GPU, so not every pixel's every bit) (the frame a function of seed, time, settings, quality and size alone); then again with the same made-up sound events and gates given to both (an onset of each group at a different age and balance, the bass and high gates part open): the same again (the sound's effect a function of the events alone). One page at a time, in both windows.",
       "kind": "auto",
       "run": [
         {
@@ -5831,7 +5855,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "sky-through-the-screen.html?t=2026-06-21T22:30:00Z&lat=51.5&lon=0&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -5936,7 +5960,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "murmuration.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6041,7 +6065,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "night-city-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6146,7 +6170,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "fractal-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6251,7 +6275,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "gyroid.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6383,7 +6407,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "plant.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "plant.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6517,7 +6541,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "aquarium.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "aquarium.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6622,7 +6646,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "firefly-meadow.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6727,7 +6751,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "aurora-field.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6832,7 +6856,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "topologica.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "topologica.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -6937,7 +6961,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "swarm-surface.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7042,7 +7066,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "phosphor-tunnel.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7147,7 +7171,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "oscilloscope.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7252,7 +7276,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "brick-breaker.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7357,7 +7381,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "vector-shooter.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7462,7 +7486,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "storm-behind-the-trees.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7567,7 +7591,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "paper-flight.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -7698,7 +7722,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5,all:0.7&age=0.45"
+            "path": "ant-farm.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5,all:0.7&age=0.45"
           }
         },
         {
@@ -7830,7 +7854,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5,all:0.7&year=1890"
+            "path": "civilization.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5,all:0.7&year=1890"
           }
         },
         {
@@ -7936,7 +7960,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=low:0.4:1:0.3,mid:1.5:0.7:-0.2,high:3:0.8:-0.6&gates=low:0.8,high:0.5"
+            "path": "gradient.html?t=2026-06-21T22:30:00Z&pixelhash=1&events=bass:0.4:1,mid:1.5:0.7,high:3:0.8&gates=bass:0.8,high:0.5"
           }
         },
         {
@@ -12355,7 +12379,7 @@
     {
       "id": "ant-farm-colony",
       "title": "The ant farm's colony grows with its age, and the sound reaches its ants",
-      "text": "The ant farm at a forced moment, its colony held at 45% of its life (`age`): its plan says that through its life, from 12% to 50% of it, the tunnels dug grow longer and the workers more (`plan.ok`), and its queen lives. Then with made-up sound (a low onset, a middle one and a high one, and the loudness gate open): a low onset scatters the ants round a point of a tunnel, the high and middle ones send a relay of ants on, and the gate brings a swarm of workers out of the entrance onto the surface.",
+      "text": "The ant farm at a forced moment, its colony held at 45% of its life (`age`): its plan says that through its life, from 12% to 50% of it, the tunnels dug grow longer and the workers more (`plan.ok`), and its queen lives. Then with made-up sound (an onset in the bass, one in the middle and one in the highs, and the loudness gate open): a bass onset scatters the ants round a point of a tunnel, the high and middle ones send a relay of ants on, and the gate brings a swarm of workers out of the entrance onto the surface.",
       "kind": "auto",
       "run": [
         {
@@ -12393,7 +12417,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "ant-farm.html?t=2026-12-21T23:00:00Z&age=0.45&events=low:0.3:1,mid:1:1:0.4,high:2:1:-0.3&gates=all:1"
+            "path": "ant-farm.html?t=2026-12-21T23:00:00Z&age=0.45&events=bass:0.3:1,mid:1:1,high:2:1&gates=all:1"
           }
         },
         {
@@ -12588,7 +12612,7 @@
         {
           "method": "dialog.answer",
           "params": {
-            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=1890&light=night&events=low:0.3:1,mid:1:1:0.4,high:2:1:-0.3&gates=all:1"
+            "path": "civilization.html?t=2026-12-21T23:00:00Z&year=1890&light=night&events=bass:0.3:1,mid:1:1,high:2:1&gates=all:1"
           }
         },
         {
@@ -12763,7 +12787,7 @@
     {
       "id": "by-hand-sound",
       "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the low, middle or high bands against the others) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is leveled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the bass, the middle, the upper middle or the highs) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is leveled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
       "kind": "manual",
       "run": [
         {

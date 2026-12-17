@@ -15,6 +15,16 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const page = (over: Partial<Settings>): Settings => ({ ...parseSettings('{}'), ...over });
 const frame = () => document.getElementById(BACKGROUND_FRAME_ID) as HTMLIFrameElement | null;
 
+/** A frame of sound as the capture sends it (system_sound.rs, sound_features.rs), every value at `v`. */
+const soundFrame = (v: number, at?: number) => {
+  const range = { level: v, rel: 1, presence: v, flux: 0 };
+  return {
+    at, level: v, spectrum: Array(32).fill(v),
+    ranges: { bass: range, mid: range, midHigh: range, high: range },
+    onsets: [], beat: { bpm: 120, confidence: 0.5, phase: 0.25, count: 3, last: 0 }, brightness: v, intensity: v,
+  };
+};
+
 describe('the background type and its page', () => {
   it('is an image unless the settings say webpage', () => {
     expect(parseSettings('{}').backgroundType).toBe('image');
@@ -240,7 +250,7 @@ describe('the background page\'s frame', () => {
     await flush();
     const f = frame()!;
     const posted = vi.spyOn(f.contentWindow!, 'postMessage');
-    const frameOf = { bands: Array(32).fill(0.5), level: 0.25 };
+    const frameOf = soundFrame(0.25);
     // Settings off: a page that listens is given nothing, and nothing is captured.
     said(f, 'sound-wanted');
     bg.hear(frameOf);
@@ -249,7 +259,7 @@ describe('the background page\'s frame', () => {
     bg.apply(page({ backgroundType: 'webpage', backgroundPageUrl: 'C:/bg/index.html', backgroundSound: true }));
     expect(asked()).toEqual([true]);
     bg.hear(frameOf);
-    expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', bands: frameOf.bands, level: 0.25, at: undefined }, '*');
+    expect(posted).toHaveBeenLastCalledWith({ termpaperBackground: 'sound', ...frameOf }, '*');
     // Minimized: not wanted, and given nothing; shown again, wanted again.
     bg.setMinimized(true);
     expect(asked()).toEqual([true, false]);
@@ -284,7 +294,7 @@ describe('the background page\'s frame', () => {
     expect(asked()).toEqual([true]);
     // Each page that listens is handed the frame.
     const posted = frames.map((f) => vi.spyOn(f.contentWindow!, 'postMessage'));
-    hearSound({ bands: Array(32).fill(0.1), level: 0.2 });
+    hearSound(soundFrame(0.2));
     for (const p of posted) expect(p).toHaveBeenCalledWith(expect.objectContaining({ termpaperBackground: 'sound' }), '*');
     // One stops: still wanted; the pane goes too: not.
     said(frames[0]!, 'sound-unwanted');
@@ -295,7 +305,7 @@ describe('the background page\'s frame', () => {
 
   it('hands every page the same stamped frames: the last seconds first when the window comes to want sound, in order', async () => {
     const said = (f: HTMLIFrameElement, what: string) => window.dispatchEvent(new MessageEvent('message', { data: { termpaperBackground: what }, source: f.contentWindow }));
-    const fr = (at: number) => ({ bands: Array(32).fill(at / 1e6), level: 0.1, at });
+    const fr = (at: number) => soundFrame(at / 1e6, at);
     // The capture already runs for another window: wanting sound, this window is handed its last frames.
     let answer: (v: unknown) => void = () => {};
     invoke.mockImplementation((cmd: string) => (cmd === 'background_page_open' ? Promise.resolve(served)
