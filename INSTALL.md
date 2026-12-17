@@ -1,6 +1,6 @@
 # Installing Termpaper
 
-Termpaper is installed from its GitHub releases. No release is published yet: until the first one, build it from source (README.md, "Build from source").
+Termpaper is installed from its GitHub releases ([latest release](https://github.com/hanoixan/termpaper/releases/latest)). It is in alpha: releases are published, and each may change things the one before had. It can also be built from source (README.md, "Build from source").
 
 Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
 
