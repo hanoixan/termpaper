@@ -150,6 +150,20 @@ const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="1
 const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
+/**
+ * The box a screen's content items lie in: the screen's size, clipping them to it. A block taller than the pane,
+ * scrolled up, would otherwise reach over the pane bar above the screen (nothing else clips the screen). Its
+ * `overflow: clip` makes no stacking context, so a frame under the text stays in the screen's, under its canvas.
+ */
+function contentClip(screen: Element): HTMLElement {
+  const found = screen.querySelector<HTMLElement>(':scope > .termpaper-content-clip');
+  if (found) return found;
+  const clip = document.createElement('div');
+  clip.className = 'termpaper-content-clip';
+  screen.appendChild(clip);
+  return clip;
+}
+
 /** Overlays line feed content frames on the rows their programs reserved. */
 export class SegmentManager {
   private iframes = new Map<string, TrackedIframe>();
@@ -323,7 +337,7 @@ export class SegmentManager {
     });
     wrapper.appendChild(killButton);
 
-    screen.appendChild(wrapper);
+    contentClip(screen).appendChild(wrapper);
 
     const reposition = () => this.reposition(id);
 
@@ -1008,7 +1022,7 @@ export class SegmentManager {
     expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
     if (entry.shield) entry.shield.style.display = 'none';
     // Under the text, the canvas passes the pointer to the page while it has the keyboard (RFC 8.9: modal focus).
-    if (!entry.placement.over) entry.wrapper.parentElement?.classList.add('termpaper-under-focused');
+    if (!entry.placement.over) this.root.querySelector('.xterm-screen')?.classList.add('termpaper-under-focused');
     element.focus();
     element.contentWindow?.focus();
     return true;

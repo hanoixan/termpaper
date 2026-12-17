@@ -291,6 +291,10 @@ export class RenderService extends Disposable implements IRenderService {
       this._pausedResizeTask.set(() => this._renderer.value?.handleResize(cols, rows));
     } else {
       this._renderer.value.handleResize(cols, rows);
+      // Termpaper (patch 39): drawn at once. The resize cleared the canvas, and a window resized every
+      // frame (a drag, an animation) would otherwise show it cleared in each one, the text gone until
+      // the resizing stops. (Held, `_renderRows` draws nothing, as for any refresh.)
+      this._renderRows(0, rows - 1);
     }
     this._fullRefresh();
   }

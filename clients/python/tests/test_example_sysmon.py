@@ -99,3 +99,29 @@ def test_bad_arguments(args, message):
 def test_help():
     r = sysmon_run("--help")
     assert (r.code, r.heads) == (0, []) and r.text.startswith("usage: sysmon [--interval MS] [--count N] [--samples FILE]\n")
+
+
+def _sysmon_module():
+    import importlib.util
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("sysmon_under_test", root / "examples" / "sysmon.py")
+    module = importlib.util.module_from_spec(spec)
+    import sys
+    sys.path.insert(0, str(root / "examples"))
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("meminfo, tenths", [
+    # A kernel that says what is available
+    ("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nCached: 200 kB\n", 600),
+    # WSL 1 (and kernels before 3.14): no MemAvailable, so free plus the caches it could take back
+    ("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 200 kB\nSwapCached: 70 kB\nSReclaimable: 50 kB\n", 600),
+])
+def test_memory_in_use_from_proc_meminfo(monkeypatch, meminfo, tenths):
+    import io
+    sysmon = _sysmon_module()
+    monkeypatch.setattr(sysmon.sys, "platform", "linux")
+    monkeypatch.setattr(sysmon, "open", lambda *a, **k: io.StringIO(meminfo), raising=False)
+    assert sysmon.memory_tenths() == tenths

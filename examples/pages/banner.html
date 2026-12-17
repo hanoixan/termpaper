@@ -1,11 +1,12 @@
 <script>
-// The banner's font (examples/README.md; banner.py, banner.c): printable ASCII in a 3 x 6 pixel face.
-// FONT has 6 digits per glyph, from code point 32 on, one per pixel row, bit 4 the left pixel; banner.py and
-// gen_pages.py (for banner.c) read it from this line, for the letters' widths and the block-character
-// fallback, so keep it on one line. A glyph is 1-3 pixels wide and a pixel of space: 2-4 cells, a pixel per
-// cell across and two per cell down. The atlas has a slot of 4 x CONFIG.height cells per glyph, 16 slots a
-// row, each cell CONFIG.cell[0] x CONFIG.cell[1] canvas pixels. The program cuts a tinted texture (tn) from
-// each slot, so the alpha drawn here is coverage, painted in each cell's foreground color.
+// The banner's font (examples/README.md; banner.py, banner.c). FONT is a 3 x 6 pixel face of printable ASCII,
+// 6 digits per glyph from code point 32 on, one per pixel row, bit 4 the left pixel; it gives each letter's
+// width (1-3 pixels, a pixel a cell across, and a cell of space after) and the programs' block-character
+// fallback: banner.py and gen_pages.py (for banner.c) read it from this line, so keep it on one line.
+// The page draws each letter as text in a real typeface, white on nothing, into its slot of the atlas: 4 x
+// CONFIG.height cells per glyph, 16 slots a row, each cell CONFIG.cell[0] x CONFIG.cell[1] canvas pixels. The
+// program cuts a tinted texture (tn) from each slot, so the alpha drawn here is coverage, painted in each
+// cell's foreground color; around the letters the texture is clear, and the pane's own background shows.
 // It draws at once, with no waiting: the banner's scope is output-only and ends as soon as the letters are
 // printed, so the canvas freezes (l=f) on the first frame the terminal takes.
 const FONT = '000000444040550000575750767370512450252530440000244420422240052500027200000044007000000040112440755570262270717470713170557110747170747570711220757570757170040400040440124210070700421240713020257430257550656560344430655560746470746440345530557550722270111520556550444470577550655550255520656440255630656550342160722220555570555520557750552550552220712470644460442110622260250000000070420000035530465560034430135530025630127220035316465550404440202224456650444440067550065550025520065564035531056440036160272210055530055520055750052250055316072470326230444444623260036000';
@@ -14,45 +15,60 @@ const FONT = '000000444040550000575750767370512450252530440000244420422240052500
   const H = CONFIG.height || 3;
   const [U, V] = CONFIG.cell || [8, 16];
   const STYLE = CONFIG.style || 'block';
-  const ROWS = 2 * H;  // pixel rows: two per cell row; the face's 6 rows repeat to fill them
-  const on = (k, x, q) => x >= 0 && x < 3 && q >= 0 && q < ROWS
-    && (((FONT.charCodeAt(k * 6 + Math.floor(q * 6 / ROWS)) - 48) >> (2 - x)) & 1) === 1;
+  const FACE = '"Bahnschrift", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Arial, system-ui, sans-serif';
+  // A letter's width in pixels of the face (as banner.py's pixels_wide): its box is that many cells and the
+  // cell of space after, less a little, so letters keep apart.
+  const wide = (k) => {
+    let w = 1;
+    for (let r = 0; r < 6; r++) {
+      const v = FONT.charCodeAt(k * 6 + r) - 48;
+      if (v & 1) w = 3; else if (v & 2) w = Math.max(w, 2);
+    }
+    return w;
+  };
   termpaper.canvas.then((c) => {
     const g = c.getContext('2d');
-    const t = Math.max(1, Math.round(U / 5));  // the outline's width, and the shadow's offset
     g.clearRect(0, 0, c.width, c.height);
+    const tall = H * V;
+    // The size whose ascent and descent fill the slot's height (descenders in its last sixth, as the face).
+    let size = tall;
+    const setFont = (px) => { g.font = `700 ${px}px ${FACE}`; if ('fontStretch' in g) g.fontStretch = 'condensed'; };
+    setFont(size);
+    const m = g.measureText('Hgjy|');
+    const ascent = m.actualBoundingBoxAscent, descent = m.actualBoundingBoxDescent;
+    size = Math.max(4, size * (tall * 0.94) / Math.max(1, ascent + descent));
+    setFont(size);
+    const m2 = g.measureText('Hgjy|');
+    const baseline = (tall - (m2.actualBoundingBoxAscent + m2.actualBoundingBoxDescent)) / 2 + m2.actualBoundingBoxAscent;
+    const line = Math.max(1, Math.round(U / 4));  // the outline's width, and the shadow's offset
+    g.textBaseline = 'alphabetic';
+    g.textAlign = 'center';
+    g.lineJoin = 'round';
     for (let k = 0; k < 95; k++) {
+      const ch = String.fromCharCode(32 + k);
+      if (ch === ' ') continue;
       const ox = (k % 16) * 4 * U, oy = Math.floor(k / 16) * H * V;
-      const box = (x, q) => {
-        const top = oy + Math.round(q * V / 2);
-        return [ox + x * U, top, U, oy + Math.round((q + 1) * V / 2) - top];
-      };
-      // Each glyph inside its own slot: a shadow below its bottom row would land at the top of the glyph
-      // below, and show in that glyph's texture.
+      const box = (wide(k) + 1) * U - Math.max(1, U * 0.35);
+      const natural = g.measureText(ch).width;
+      const squeeze = Math.min(1, box / Math.max(1, natural));
+      // Each glyph inside its own slot: nothing of one may land in its neighbour's texture.
       g.save();
       g.beginPath();
       g.rect(ox, oy, 4 * U, H * V);
       g.clip();
+      g.translate(ox + box / 2, oy + baseline);
+      g.scale(squeeze, 1);
       if (STYLE === 'shadow') {
         g.fillStyle = 'rgba(255,255,255,0.4)';
-        for (let q = 0; q < ROWS; q++) for (let x = 0; x < 3; x++) {
-          if (!on(k, x, q)) continue;
-          const [bx, by, bw, bh] = box(x, q);
-          g.fillRect(bx + t, by + t, bw, bh);
-        }
+        g.fillText(ch, line / squeeze, line);
       }
-      g.fillStyle = '#fff';
-      for (let q = 0; q < ROWS; q++) for (let x = 0; x < 3; x++) {
-        if (!on(k, x, q)) continue;
-        const [bx, by, bw, bh] = box(x, q);
-        if (STYLE !== 'outline') {
-          g.fillRect(bx, by, bw, bh);
-          continue;
-        }
-        if (!on(k, x, q - 1)) g.fillRect(bx, by, bw, t);
-        if (!on(k, x, q + 1)) g.fillRect(bx, by + bh - t, bw, t);
-        if (!on(k, x - 1, q)) g.fillRect(bx, by, t, bh);
-        if (!on(k, x + 1, q)) g.fillRect(bx + bw - t, by, t, bh);
+      if (STYLE === 'outline') {
+        g.strokeStyle = '#fff';
+        g.lineWidth = line;
+        g.strokeText(ch, 0, 0);
+      } else {
+        g.fillStyle = '#fff';
+        g.fillText(ch, 0, 0);
       }
       g.restore();
     }

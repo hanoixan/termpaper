@@ -146,15 +146,21 @@ static int memory_tenths(void) {
     available = (double)(vm.free_count + vm.inactive_count) * (double)page_size;
 #else
     char line[256];
+    double reclaimable = 0;  /* free and caches: where MemAvailable is missing (kernel before 3.14, WSL 1) */
+    int has_available = 0;
     FILE *info = fopen("/proc/meminfo", "r");
     if (info) {
         while (fgets(line, sizeof line, info)) {
             unsigned long long kb;
             if (sscanf(line, "MemTotal: %llu", &kb) == 1) total = (double)kb;
-            else if (sscanf(line, "MemAvailable: %llu", &kb) == 1) available = (double)kb;
+            else if (sscanf(line, "MemAvailable: %llu", &kb) == 1) { available = (double)kb; has_available = 1; }
+            else if (sscanf(line, "MemFree: %llu", &kb) == 1 || sscanf(line, "Buffers: %llu", &kb) == 1
+                     || sscanf(line, "Cached: %llu", &kb) == 1 || sscanf(line, "SReclaimable: %llu", &kb) == 1)
+                reclaimable += (double)kb;
         }
         fclose(info);
     }
+    if (!has_available) available = reclaimable;
 #endif
     return total <= 0 ? 0 : clamp(ex_round(1000.0 * (1.0 - available / total)), 0, 1000);
 }

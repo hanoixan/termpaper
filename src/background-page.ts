@@ -512,6 +512,9 @@ export class BackgroundPage {
   }
 
   private shown(frame: HTMLIFrameElement): void {
+    // Told all of them, even those it was opened with: two opens of the page in flight (an address, then a
+    // value read at start) can leave its runtime started with the first's.
+    this.told = '';
     if (this.params) this.tellParams(this.params);
     this.toldPart = '';
     this.place();

@@ -221,7 +221,9 @@ def test_ctrl_c_while_it_waits_for_the_terminal_ends_it_with_no_fallback():
     assert "█" not in r.text and r.heads[-1] == "sc;k=KEY1;x"
 
 
-def test_the_page_draws_the_face_it_shares_with_the_programs():
+def test_the_page_sizes_letters_by_the_face_it_shares_with_the_programs():
+    # The page draws each letter in a real typeface, in a box as wide as the face's glyph: the same face, and
+    # the same width rule as pixels_wide, so the letters fill the cells the program printed for them.
     page = (EXAMPLES / "pages" / "banner.html").read_text(encoding="utf-8")
     assert len(re.findall(r"const FONT = '[0-7]{570}';", page)) == 1
-    assert "Math.floor(q * 6 / ROWS)" in page and "(2 - x)" in page  # the same row mapping and bit order
+    assert "if (v & 1) w = 3; else if (v & 2) w = Math.max(w, 2);" in page
