@@ -1226,18 +1226,16 @@ mod tests {
     }
 }
 
-/// The features of a WAV file, by hand (`--ignored`, with TP_WAV set to its path): onsets a second per
-/// range, and the beat, for a look at real music.
+/// By hand (`--ignored`): the features of a WAV file (TP_WAV, its path), for a look at real music; and the
+/// spectrum it gives (TP_SPECTRUM, a CSV to write), for scripts/backgrounds/check-spectrum-privacy.py.
 #[cfg(test)]
 mod real_music {
     use super::*;
+    use std::io::Write;
 
-    #[test]
-    #[ignore]
-    fn features_of_a_wav() {
-        let path = std::env::var("TP_WAV").expect("TP_WAV");
+    /// A plain PCM WAV (16 or 24 bit), its channels mixed: (rate, samples).
+    fn read_wav(path: &str) -> (u32, Vec<f32>) {
         let bytes = std::fs::read(path).unwrap();
-        // A plain PCM WAV: find "fmt " and "data".
         let find = |tag: &[u8]| bytes.windows(4).position(|w| w == tag).unwrap();
         let fmt = find(b"fmt ");
         let ch = u16::from_le_bytes([bytes[fmt + 10], bytes[fmt + 11]]) as usize;
@@ -1245,48 +1243,60 @@ mod real_music {
         let bits = u16::from_le_bytes([bytes[fmt + 22], bytes[fmt + 23]]) as usize;
         let data = find(b"data") + 8;
         let step = bits / 8 * ch;
-        let sample = |i: usize| -> f32 {
-            let mut sum = 0.0;
-            for c in 0..ch {
-                let o = data + i * step + c * bits / 8;
-                sum += match bits {
-                    16 => i16::from_le_bytes([bytes[o], bytes[o + 1]]) as f32 / 32768.0,
-                    24 => {
-                        ((i32::from_le_bytes([0, bytes[o], bytes[o + 1], bytes[o + 2]])) >> 8)
-                            as f32
-                            / 8_388_608.0
-                    }
-                    _ => panic!("{bits} bits"),
-                };
-            }
-            sum / ch as f32
-        };
         let n = (bytes.len() - data) / step;
+        let samples = (0..n)
+            .map(|i| {
+                let mut sum = 0.0;
+                for c in 0..ch {
+                    let o = data + i * step + c * bits / 8;
+                    sum += match bits {
+                        16 => i16::from_le_bytes([bytes[o], bytes[o + 1]]) as f32 / 32768.0,
+                        24 => {
+                            (i32::from_le_bytes([0, bytes[o], bytes[o + 1], bytes[o + 2]]) >> 8)
+                                as f32
+                                / 8_388_608.0
+                        }
+                        _ => panic!("{bits} bits"),
+                    };
+                }
+                sum / ch as f32
+            })
+            .collect();
+        (rate, samples)
+    }
+
+    /// Each 30 Hz frame of the file, with the loudest of each band before the display made it.
+    fn frames_of(rate: u32, samples: &[f32], mut each: impl FnMut(u64, &[f32; BANDS], &Frame)) {
         let mut f = Features::new(rate);
         let per = rate as usize / 30;
-        let mut counts = std::collections::BTreeMap::new();
-        let mut buf = Vec::with_capacity(per);
-        for i in 0..n {
-            buf.push(sample(i));
-            if buf.len() == per {
-                f.push(&buf);
-                buf.clear();
-                let at = (i as f64 * 1000.0 / rate as f64) as u64;
-                let fr = f.frame(at);
-                for o in &fr.onsets {
-                    *counts.entry((at / 10_000, o.range)).or_insert(0) += 1;
-                }
-                if at % 5000 < 34 {
-                    eprintln!(
-                        "t {:>5.1}s beat {:?} intensity {:.2} level {:.2}",
-                        at as f32 / 1000.0,
-                        fr.beat,
-                        fr.intensity,
-                        fr.level
-                    );
-                }
-            }
+        for (k, chunk) in samples.chunks(per).enumerate() {
+            f.push(chunk);
+            let raw = f.loudest;
+            let at = ((k + 1) * per) as u64 * 1000 / rate as u64;
+            let frame = f.frame(at);
+            each(at, &raw, &frame);
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn features_of_a_wav() {
+        let (rate, samples) = read_wav(&std::env::var("TP_WAV").expect("TP_WAV"));
+        let mut counts = std::collections::BTreeMap::new();
+        frames_of(rate, &samples, |at, _, fr| {
+            for o in &fr.onsets {
+                *counts.entry((at / 10_000, o.range)).or_insert(0) += 1;
+            }
+            if at % 5000 < 34 {
+                eprintln!(
+                    "t {:>5.1}s beat {:?} intensity {:.2} level {:.2}",
+                    at as f32 / 1000.0,
+                    fr.beat,
+                    fr.intensity,
+                    fr.level
+                );
+            }
+        });
         for ((ten, r), c) in counts {
             eprintln!(
                 "{:>3}-{:<3}s {:<8} {:>4.1}/s",
@@ -1296,5 +1306,41 @@ mod real_music {
                 c as f32 / 10.0
             );
         }
+    }
+
+    /// Writes TP_SPECTRUM: a line of each band's low and high edge (Hz), then per frame its time (ms), the 32 bands as
+    /// heard (the loudest of each since the frame before) and the 32 the display shows.
+    #[test]
+    #[ignore]
+    fn spectrum_of_a_wav() {
+        let (rate, samples) = read_wav(&std::env::var("TP_WAV").expect("TP_WAV"));
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(std::env::var("TP_SPECTRUM").expect("TP_SPECTRUM")).unwrap(),
+        );
+        let bin_hz = rate as f32 / FFT_SIZE as f32;
+        let edges: Vec<f32> = Features::new(rate)
+            .display_edges
+            .iter()
+            .flat_map(|&(lo, hi)| [lo as f32 * bin_hz, hi as f32 * bin_hz])
+            .collect();
+        writeln!(
+            out,
+            "edges,{}",
+            edges
+                .iter()
+                .map(|e| format!("{e:.1}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+        .unwrap();
+        frames_of(rate, &samples, |at, raw, fr| {
+            let list = |v: &[f32]| {
+                v.iter()
+                    .map(|x| format!("{x:.4}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            writeln!(out, "{at},{},{}", list(raw), list(&fr.spectrum)).unwrap();
+        });
     }
 }
