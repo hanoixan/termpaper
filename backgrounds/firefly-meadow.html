@@ -318,11 +318,22 @@ const Kit = (() => {
   const STRENGTH_DB = 30;
   const amountOf = (s) => (s <= 0 ? 0 : Math.pow(10, -STRENGTH_DB * (1 - Math.min(1, s)) / 20));
   const amount = () => amountOf(strength());
-  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  /**
+   * How strong an onset must be (0 to 1, as Termpaper found it) for the page to see it, at Sound strength
+   * `s`: none at full strength, rising as it falls (0.35 at half, 0.63 at 0.1), so a lower setting answers
+   * fewer hits, only the strongest, as well as more faintly: the difference shows at a glance.
+   */
+  const STRENGTH_FLOOR = 0.7;
+  const floorOf = (s) => Math.max(0, 1 - s) * STRENGTH_FLOOR;
+  /** The events of the last 10 s at `at` (local ms), oldest first: those over the floor, their strength by the page's. */
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    const floor = floorOf(strength());
+    return onsetsAt(at)
+      .filter((e) => e.t <= at && e.t > at - LIFE_MS && e.strength >= floor)
+      .sort((a, b) => a.t - b.t)
+      .map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -1472,20 +1483,20 @@ Kit.start({
         const s = t + 4 * k.pushes({ rise: 0.3, life: 9 });
         // The blinking: each firefly's own loop of lit then dark, drawn toward the others' by the sync.
         // Outside the music the sync is the setting's; a kick's or a voice's (bass, mid) envelope raises it
-        // toward Sound strength (a midHigh one a little), a hat (high, midHigh) makes a tenth of them twinkle,
+        // by the onset's strength (a midHigh one less, a high one a little), a hat (high, midHigh) makes a tenth twinkle,
         // each beat flashes a quarter of them together, and a long build (intensity) warms the grass's glow.
         const lit = k.num('lit', 0.6, 0.1, 3), darkFor = k.num('dark', 3, 0.3, 10);
         const own = k.num('sync', 0.15, 0, 1);
-        // sync = setting + (1 - setting) x Sound strength x the onsets' envelope (0 to 1).
+        // sync = setting + (1 - setting) x the onsets' envelope, each by its strength (Sound strength in it already).
         let beat = 0, spark = 0;
         for (const e of k.events()) {
-          const w = e.range === 'bass' || e.range === 'mid' ? 1 : e.range === 'midHigh' ? 0.4 : 0;
-          beat = Math.max(beat, w * k.env.push(e.age, { rise: 0.25, life: 6 }));
+          const w = e.range === 'bass' || e.range === 'mid' ? 1 : e.range === 'midHigh' ? 0.4 : 0.2;
+          beat = Math.max(beat, w * e.strength * k.env.push(e.age, { rise: 0.25, life: 6 }));
           if (e.range === 'high' || e.range === 'midHigh') spark = Math.max(spark, e.strength * k.env.flash(e.age, 0.2, 0.8));
         }
         const onBeat = k.beatPulse({ rise: 0.05, life: 0.35 });
         const build = k.gate('intensity', 0.6);
-        const sync = own + (1 - own) * k.strength * beat;
+        const sync = own + (1 - own) * Math.min(1, beat);
         const swirl = k.gate('mid', 0.4);
         shown = { plan: `${flies}`, flies, lit, dark: darkFor, swirl: +swirl.toFixed(2), sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
         const eye = [Math.sin(k.phase(209)) * 1.5, 1.1, 8];

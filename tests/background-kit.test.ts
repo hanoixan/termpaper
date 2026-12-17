@@ -26,6 +26,7 @@ interface Kit {
     heardAt: (at: number) => { spectrum: Float32Array; level: number; ranges: Record<RangeName, Range>; brightness: number; intensity: number };
     beatAt: (at: number) => Beat;
     gateAt: (at: number, name: string, over?: number) => number;
+    eventsAt: (at: number) => Onset[];
   };
   env: {
     push: (age: number, shape?: { rise?: number; life?: number; rock?: number }) => number;
@@ -208,6 +209,23 @@ describe("the kit's record of Termpaper's frames", () => {
     const found = onsetsAt(localOf(T + 100));
     expect(found.map((e) => [e.range, e.t - localOf(T)])).toEqual([['bass', -20], ['high', -20], ['midHigh', 10]]);
     expect(found[0]!.strength).toBe(0.9);
+  });
+
+  it('answers fewer hits as Sound strength falls, only the strongest, and each more faintly', () => {
+    const seen = (sound: number) => {
+      const kit = load(`?sound=${sound}`);
+      const onsets = [0.2, 0.4, 0.6, 0.9].map((strength, i) => ({ t: T - 100 * (i + 1), range: 'bass', strength }));
+      kit.sound.keep(frame(T, { onsets }));
+      return kit.sound.eventsAt(kit.sound.localOf(T + 10)).map((e) => Math.round(e.strength * 1000) / 1000).sort();
+    };
+    // Full strength: every hit, as strong as found.
+    expect(seen(1)).toEqual([0.2, 0.4, 0.6, 0.9]);
+    // Half: only those of 0.35 and more, each a 15 dB step fainter.
+    const half = 10 ** (-15 / 20);
+    expect(seen(0.5)).toEqual([0.4, 0.6, 0.9].map((v) => Math.round(v * half * 1000) / 1000));
+    // A tenth: only the strongest.
+    expect(seen(0.1)).toHaveLength(1);
+    expect(seen(0)).toEqual([]);
   });
 
   it('carries the beat on from the last frame at its tempo, the count stepping on each beat, and lets it fade once frames stop', () => {

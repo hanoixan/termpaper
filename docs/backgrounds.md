@@ -207,7 +207,7 @@ Kit.start({ name: 'mine', fps: 30, still: '#05070d', setup(k) {
 
 ### Sound
 
-- `k.events()`: the onsets of the last 10 s, oldest first, each `{ t, range, strength, age }` (range `bass`, `mid`, `midHigh` or `high`; strength 0 to 1, scaled by Sound strength; age in seconds). `for (const e of k.events()) glow += e.strength * k.env.flash(e.age);`
+- `k.events()`: the onsets of the last 10 s, oldest first, each `{ t, range, strength, age }` (range `bass`, `mid`, `midHigh` or `high`; strength 0 to 1; below full Sound strength the weaker hits are left out and the rest scaled; age in seconds). `for (const e of k.events()) glow += e.strength * k.env.flash(e.age);`
 - `k.env.push(age, { rise, life, rock })`: up over about `rise` s, back to 0 by `life` (at most 10), or with `rock` swinging back past 0 that many times. `k.env.flash(age, half, life)`: at once, then halving every `half` s, 0 by `life`. `k.env.ripple(age, speed, half, life)`: `{ radius, strength }`.
 - `k.pushes(shape, pick)`: the sum of pushes of the events `pick` keeps, each by its strength, bounded (one onset's push as it is, a run of them never past 1.5). `const nudge = k.pushes({ rise: 0.2, life: 5 }, (e) => e.range === 'bass');`
 - `k.bounded(x)`: the same bound, for a page's own sums of envelopes.
@@ -254,7 +254,7 @@ Most of the time nothing plays, or sound is off. The picture must look finished 
 
 ### Sound strength
 
-The kit applies Sound strength for you: `events()` strengths, `gate`, `beatPulse` and `k.strength` are all scaled by it, and at 0 the page does not listen. Do not scale by it again.
+The kit applies Sound strength for you, so a page need not: below full strength `events()` leaves out the weaker hits (those under 0.7 × (1 − setting) as Termpaper found them: 0.35 at half) and scales the rest, and `gate`, `beatPulse` and `k.strength` are scaled too. At 0 the page does not listen. Do not scale by it again: a lower setting already answers fewer hits, more faintly, which shows at a glance.
 
 ## Testing a page
 

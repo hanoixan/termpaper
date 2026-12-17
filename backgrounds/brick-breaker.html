@@ -315,11 +315,22 @@ const Kit = (() => {
   const STRENGTH_DB = 30;
   const amountOf = (s) => (s <= 0 ? 0 : Math.pow(10, -STRENGTH_DB * (1 - Math.min(1, s)) / 20));
   const amount = () => amountOf(strength());
-  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  /**
+   * How strong an onset must be (0 to 1, as Termpaper found it) for the page to see it, at Sound strength
+   * `s`: none at full strength, rising as it falls (0.35 at half, 0.63 at 0.1), so a lower setting answers
+   * fewer hits, only the strongest, as well as more faintly: the difference shows at a glance.
+   */
+  const STRENGTH_FLOOR = 0.7;
+  const floorOf = (s) => Math.max(0, 1 - s) * STRENGTH_FLOOR;
+  /** The events of the last 10 s at `at` (local ms), oldest first: those over the floor, their strength by the page's. */
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    const floor = floorOf(strength());
+    return onsetsAt(at)
+      .filter((e) => e.t <= at && e.t > at - LIFE_MS && e.strength >= floor)
+      .sort((a, b) => a.t - b.t)
+      .map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
@@ -1610,7 +1621,7 @@ Kit.start({
         // Onsets flash the bricks in their range's quarter of the columns (bass the left, then mid, midHigh,
         // high the right); a strong bass one drops a power-up that widens the paddle a while; kept-up highs
         // or a long build (intensity), extra balls in play. The beat: the walls glow on each beat and the
-        // backdrop's checks step one place per beat while the beat is sure.
+        // backdrop's checks hop on each beat, as far as the beat is sure.
         const flashes = [0, 0, 0, 0];
         let power = null;
         for (const e of k.events()) {
@@ -1620,7 +1631,6 @@ Kit.start({
           if (e.range === 'bass' && e.strength > 0.7 && e.age < 8) power = { age: e.age, x: 20 + k.rand(k.seed, Math.round(e.t), 'x') * (FIELD_W - 40) };
         }
         const multi = Math.max(k.gate('high', 0.35), k.gate('intensity', 0.7));
-        const beat = k.beat();
         const pulse = Math.min(1, k.beatPulse({ rise: 0.02, life: 0.35 }));
         const wall = [0.32, 0.36, 0.5].map((v) => v + (1 - v) * 0.35 * pulse);
         shown = { plan: `${Math.floor(time / ROUND)}|${g.score}|${g.lives}|${g.bricks.length}`, round: Math.floor(time / ROUND), score: g.score, lives: g.lives, bricks: g.bricks.length, multi: +multi.toFixed(2) };
@@ -1671,7 +1681,9 @@ Kit.start({
         gl.disable(gl.BLEND);
         gl.useProgram(back);
         gl.uniform2f(back.u.uSize, W, k.height);
-        gl.uniform1f(back.u.uShift, Math.floor(k.loop(4) * 16) + (beat.confidence > 0.5 ? (beat.count % 16) * 2 : 0));
+        // The checks drift on their own loop and hop forward on each beat, by the beat's confidence and Sound
+        // strength (beatPulse): no jump when a beat is first trusted or lost.
+        gl.uniform1f(back.u.uShift, Math.floor(k.loop(4) * 16) + Math.round(4 * k.beatPulse({ rise: 0.03, life: 0.3 })));
         gl.uniform4fv(back.u.uGroups, k.stars());
         k.fullscreen();
         gl.useProgram(rect);
