@@ -270,6 +270,17 @@ describe("the kit's record of Termpaper's frames", () => {
     expect(later.ranges.bass.level).toBeLessThan(0.01);
     expect(later.intensity).toBeLessThan(0.01);
   });
+
+  it('holds what was heard steady between two frames, so the bars do not sag and snap back', () => {
+    const kit = load();
+    const { keep, localOf, heardAt } = kit.sound;
+    for (let i = 0; i < 30; i++) keep(frame(T + i * 33));
+    const last = localOf(T + 29 * 33);
+    const at = heardAt(last), between = heardAt(last + 30);
+    expect(between.spectrum[10]).toBeCloseTo(at.spectrum[10], 6);
+    expect(between.level).toBeCloseTo(at.level, 6);
+    expect(between.ranges.bass.level).toBeCloseTo(at.ranges.bass.level, 6);
+  });
 });
 
 describe('a frame', () => {
