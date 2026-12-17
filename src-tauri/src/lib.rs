@@ -118,6 +118,7 @@ mod silent;
 // build.rs stages the installers' backgrounds with it; compiled here for its tests.
 #[cfg(test)]
 mod ship_backgrounds;
+mod sound_features;
 pub mod spawn;
 mod stall;
 mod system_sound;

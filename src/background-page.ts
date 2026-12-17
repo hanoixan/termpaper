@@ -20,7 +20,7 @@
  *   Termpaper serves pauses its animations and media itself (told so, as WebView2 keeps a minimized window's
  *   page visible: `setMinimized`). A network page in the wrapper has only the first.
  * - Sound: a page Termpaper serves that listens (its runtime's `termpaperSound`) is given the system's
- *   spectrum and level (`hear`, from system_sound.rs) while Settings' "Backgrounds may react to sound" is on
+ *   frames (`hear`: the ranges' levels and onsets, the beat and a display spectrum, from system_sound.rs) while Settings' "Backgrounds may react to sound" is on
  *   and the window shows; the window wants it captured (`background_sound`) only then. Every window is
  *   sent the same frames with the same stamps; a window that comes to want sound is handed the last
  *   seconds' frames first, and a page that comes to listen is given the window's (`recentSound`), so every
@@ -104,12 +104,41 @@ export function wantedPage(s: Settings): { source: string; network: boolean } | 
   return { source, network: s.backgroundPageNetwork };
 }
 
-/** A frame of the system's sound (system_sound.rs): 32 bands and a level, each 0 to 1. */
-export interface SoundFrame {
-  bands: number[];
+/** One range of a sound frame (sound_features.rs): each 0 to 1 but `rel`, 0 to 4. */
+export interface SoundRange {
+  /** Its loudness, smoothed. */
   level: number;
+  /** Its level against its own norm of the last seconds: 1 normal, over 1.3 loud. */
+  rel: number;
+  /** How much it has sounded over the last second or so. */
+  presence: number;
+  /** How strongly it is hitting now. */
+  flux: number;
+}
+
+/** The ranges of a sound frame: bass 30–150 Hz, mid to 1.5 kHz, midHigh to 5 kHz, high to 16 kHz. */
+export type SoundRangeName = 'bass' | 'mid' | 'midHigh' | 'high';
+
+/**
+ * A frame of the system's sound (system_sound.rs, sound_features.rs; docs/termpaper-usage.md, "Backgrounds
+ * that react to sound"): what the hops since the frame before came to.
+ */
+export interface SoundFrame {
   /** When it was heard (ms since the epoch, UTC): the same for every window. */
   at?: number;
+  /** The whole loudness, 0 to 1. */
+  level: number;
+  /** 32 bands, 30 Hz to 16 kHz, for display only: held, smeared and rounded so it cannot rebuild what was heard. */
+  spectrum: number[];
+  ranges: Record<SoundRangeName, SoundRange>;
+  /** The onsets since the frame before: when (ms since the epoch), in which range, how strong (0 to 1). */
+  onsets: { t: number; range: SoundRangeName; strength: number }[];
+  /** The beat: tempo (60 to 200), its steadiness (0 to 1), how far through the beat `at` is (0 to 1), the beats so far, and when the last was. */
+  beat: { bpm: number; confidence: number; phase: number; count: number; last: number };
+  /** The spectrum's center, 0 (dark) to 1 (bright). */
+  brightness: number;
+  /** How intense the music has been over the last seconds, 0 to 1. */
+  intensity: number;
 }
 
 /** A part of a page, in its CSS px. */
@@ -646,7 +675,8 @@ export class BackgroundPage {
 
   /** A frame of the system's sound, for the page (only while the window wants it: `followSound`). */
   hear(frame: SoundFrame): void {
-    if (!this.soundOn || !Array.isArray(frame?.bands)) return;
-    this.frame?.contentWindow?.postMessage({ termpaperBackground: 'sound', bands: frame.bands, level: frame.level, at: frame.at }, '*');
+    if (!this.soundOn || !Array.isArray(frame?.spectrum)) return;
+    const { at, level, spectrum, ranges, onsets, beat, brightness, intensity } = frame;
+    this.frame?.contentWindow?.postMessage({ termpaperBackground: 'sound', at, level, spectrum, ranges, onsets, beat, brightness, intensity }, '*');
   }
 }

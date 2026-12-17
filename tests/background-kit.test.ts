@@ -3,14 +3,30 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * The background pages' kit (scripts/backgrounds/kit.js): its sound (onsets judged against the other bands,
- * slow gates, envelopes that end within 10 s) and the rule that a frame is a pure function of its inputs.
+ * The background pages' kit (scripts/backgrounds/kit.js): its sound (Termpaper's frames kept as a record: their
+ * onsets, the beat carried on between them, slow gates, envelopes that end within 10 s) and the rule that a
+ * frame is a pure function of its inputs.
  */
 const source = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8');
 
-interface Onset { t: number; group: string; strength: number; pan: number }
+interface Onset { t: number; range: string; strength: number }
+type RangeName = 'bass' | 'mid' | 'midHigh' | 'high';
+interface Range { level: number; rel: number; presence: number; flux: number }
+interface Beat { bpm: number; confidence: number; phase: number; count: number }
+/** A frame as Termpaper hands it (src/background-page.ts SoundFrame). */
+interface SoundFrame {
+  at: number; level: number; spectrum: number[]; ranges: Record<RangeName, Range>;
+  onsets: Onset[]; beat: Beat & { last: number }; brightness: number; intensity: number;
+}
 interface Kit {
-  onsets: (frames: { at: number; bands: number[] }[]) => Onset[];
+  sound: {
+    keep: (frame: SoundFrame) => void;
+    localOf: (utc: number) => number;
+    onsetsAt: (at: number) => Onset[];
+    heardAt: (at: number) => { spectrum: Float32Array; level: number; ranges: Record<RangeName, Range>; brightness: number; intensity: number };
+    beatAt: (at: number) => Beat;
+    gateAt: (at: number, name: string, over?: number) => number;
+  };
   env: {
     push: (age: number, shape?: { rise?: number; life?: number; rock?: number }) => number;
     flash: (age: number, half?: number, life?: number) => number;
@@ -36,11 +52,16 @@ const numbers = (seed: number) => () => {
   return seed / 4294967296;
 };
 
-/** Frames 33 ms apart for `seconds`, each band from `band(i, t)`. */
-const frames = (seconds: number, band: (i: number, t: number) => number) => {
-  const out: { at: number; bands: number[] }[] = [];
-  for (let t = 0; t < seconds; t += 1 / 30) out.push({ at: 1_000_000 + Math.round(t * 1000), bands: Array.from({ length: 32 }, (_, i) => band(i, t)) });
-  return out;
+/** A frame of sound at `at` (UTC ms), every range at `level`, with `onsets` and a beat. */
+const frame = (at: number, o: Partial<SoundFrame> & { rangeLevel?: number } = {}): SoundFrame => {
+  const lv = o.rangeLevel ?? 0.5;
+  const range = { level: lv, rel: 1, presence: lv, flux: 0 };
+  return {
+    at, level: 0.4, spectrum: Array(32).fill(0.5),
+    ranges: { bass: { ...range }, mid: { ...range }, midHigh: { ...range }, high: { ...range } },
+    onsets: [], beat: { bpm: 0, confidence: 0, phase: 0, count: 0, last: 0 }, brightness: 0.5, intensity: 0.3,
+    ...o,
+  };
 };
 
 afterEach(() => {
@@ -59,36 +80,6 @@ describe('the kit\'s sound', () => {
     expect(20 * Math.log10(ratio(0.9, 1))).toBeCloseTo(3, 6);
     expect(kit.amountOf(0.5)).toBeLessThan(0.2);
     expect(kit.amountOf(0.05)).toBeGreaterThan(0);
-  });
-
-  it('finds no onset in white noise, whatever its level and however it changes', () => {
-    const kit = load();
-    const r = numbers(3);
-    // Silence, then noise stepping through levels every 1.5 s (quiet, loud, very loud, back), each band a
-    // little off the others as a measured spectrum is.
-    const levels = [0, 0.15, 0.45, 0.95, 0.3, 0.7, 0.05, 0.6];
-    const noise = frames(12, (_, t) => {
-      const level = levels[Math.min(levels.length - 1, Math.floor(t / 1.5))]!;
-      return Math.max(0, Math.min(1, level + (r() - 0.5) * 0.06));
-    });
-    expect(kit.onsets(noise)).toEqual([]);
-  });
-
-  it('finds an isolated kick as one low onset, and a hat as a high one', () => {
-    const kit = load();
-    const r = numbers(5);
-    const music = frames(4, (i, t) => {
-      const base = 0.35 + (r() - 0.5) * 0.04;
-      const kick = t >= 1.5 && i < 8 ? 0.5 * Math.exp(-(t - 1.5) * 6) : 0;
-      const hat = t >= 3 && i >= 20 ? 0.45 * Math.exp(-(t - 3) * 10) : 0;
-      return Math.min(1, base + kick + hat);
-    });
-    const found = kit.onsets(music);
-    expect(found.map((e) => e.group)).toEqual(['low', 'high']);
-    expect(found[0]!.t - 1_001_500).toBeLessThanOrEqual(40);
-    expect(found[0]!.strength).toBeGreaterThan(0.3);
-    expect(found[0]!.pan).toBeLessThan(0);
-    expect(found[1]!.pan).toBeGreaterThan(0);
   });
 
   it('pushes up quickly and is back to 0 within its life, smoothly or rocking', () => {
@@ -199,25 +190,67 @@ describe("the kit's steadying of the sound", () => {
     expect(pk(8)).toBeGreaterThan(0.45);
   });
 
-  it('gives an onset its strength against the biggest of its group just before: the strongest 1, the rest in proportion', () => {
+});
+
+describe("the kit's record of Termpaper's frames", () => {
+  const T = 1_800_000_000_000;
+
+  it('keeps the onsets the frames carry, at their own times, each once even when frames are handed again', () => {
     const kit = load();
-    const r = numbers(7);
-    // Kicks every half second, big and small in turn.
-    const kicks = frames(6, (i, t) => {
-      const base = 0.35 + (r() - 0.5) * 0.02;
-      const n = Math.floor((t - 0.5) / 0.5), since = t - 0.5 - n * 0.5;
-      const size = t < 0.5 ? 0 : n % 2 === 0 ? 0.5 : 0.3;
-      return Math.min(1, base + (i < 8 ? size * Math.exp(-since * 8) : 0));
-    });
-    const found = kit.onsets(kicks).filter((e) => e.group === 'low');
-    expect(found.length).toBeGreaterThan(6);
-    for (const e of found) expect(e.strength >= 0.3 && e.strength <= 1).toBe(true);
-    expect(Math.max(...found.map((e) => e.strength))).toBeCloseTo(1, 6);
-    // The small kicks weaker than the big ones, never full.
-    const big = found.filter((e) => Math.floor((e.t - 1_000_500) / 500) % 2 === 0).map((e) => e.strength);
-    const small = found.filter((e) => Math.floor((e.t - 1_000_500) / 500) % 2 === 1).map((e) => e.strength);
-    expect(big.length && small.length).toBeTruthy();
-    expect(Math.min(...big)).toBeGreaterThan(Math.max(...small));
+    const { keep, localOf, onsetsAt } = kit.sound;
+    const a = frame(T, { onsets: [{ t: T - 20, range: 'bass', strength: 0.9 }, { t: T - 20, range: 'high', strength: 0.4 }] });
+    const b = frame(T + 33, { onsets: [{ t: T + 10, range: 'midHigh', strength: 0.6 }, { t: T + 12, range: 'nonsense', strength: 1 }] });
+    keep(a);
+    keep(b);
+    // A window handed the last seconds again (a page that starts listening late): nothing twice.
+    keep(a);
+    keep(b);
+    const found = onsetsAt(localOf(T + 100));
+    expect(found.map((e) => [e.range, e.t - localOf(T)])).toEqual([['bass', -20], ['high', -20], ['midHigh', 10]]);
+    expect(found[0]!.strength).toBe(0.9);
+  });
+
+  it('carries the beat on from the last frame at its tempo, the count stepping on each beat, and lets it fade once frames stop', () => {
+    const kit = load();
+    const { keep, localOf, beatAt } = kit.sound;
+    keep(frame(T, { beat: { bpm: 120, confidence: 0.8, phase: 0.25, count: 10, last: T - 125 } }));
+    const at = (ms: number) => beatAt(localOf(T) + ms);
+    expect(at(0)).toEqual({ bpm: 120, confidence: 0.8, phase: 0.25, count: 10 });
+    expect(at(250).phase).toBeCloseTo(0.75, 9);
+    expect(at(250).count).toBe(10);
+    expect(at(400).count).toBe(11);
+    expect(at(400).phase).toBeCloseTo(0.05, 9);
+    // Kept for 2 s at full confidence, then fading to nothing over 2 s more.
+    expect(at(2000).confidence).toBeCloseTo(0.8, 9);
+    expect(at(3000).confidence).toBeCloseTo(0.4, 9);
+    expect(at(4500).confidence).toBe(0);
+    // Before any frame, and with no tempo found: no beat.
+    expect(load().sound.beatAt(localOf(T))).toEqual({ bpm: 0, confidence: 0, phase: 0, count: 0 });
+  });
+
+  it('opens a gate on a range, the whole level or the intensity, kept up over a second', () => {
+    const kit = load();
+    const { keep, localOf, gateAt } = kit.sound;
+    for (let i = 0; i < 60; i++) keep(frame(T + i * 33, { rangeLevel: i < 0 ? 0 : 0.7, intensity: 0.1 }));
+    const at = localOf(T + 59 * 33);
+    expect(gateAt(at, 'bass', 0.4)).toBeCloseTo(1, 6);
+    expect(gateAt(at, 'midHigh', 0.4)).toBeCloseTo(1, 6);
+    expect(gateAt(at, 'all', 0.6)).toBe(0);
+    expect(gateAt(at, 'intensity', 0.4)).toBe(0);
+    expect(gateAt(at, 'low', 0.4)).toBe(0);
+  });
+
+  it('gives what was heard last, its ranges dying away once frames stop', () => {
+    const kit = load();
+    const { keep, localOf, heardAt } = kit.sound;
+    keep(frame(T, { rangeLevel: 0.8, brightness: 0.6, intensity: 0.5 }));
+    const now = heardAt(localOf(T));
+    expect(now.ranges.bass.level).toBeCloseTo(0.8, 6);
+    expect(now.brightness).toBeCloseTo(0.6, 6);
+    expect(now.spectrum).toHaveLength(32);
+    const later = heardAt(localOf(T) + 1500);
+    expect(later.ranges.bass.level).toBeLessThan(0.01);
+    expect(later.intensity).toBeLessThan(0.01);
   });
 });
 
@@ -238,7 +271,7 @@ describe('a frame', () => {
       const timers = vi.spyOn(window, 'setTimeout').mockImplementation(((f: () => void) => { f(); return 0; }) as unknown as typeof setTimeout);
       let frames = 0;
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
-      const kit = load('?t=2026-06-21T12:00:00Z&seed=9&events=low:0.5:1,high:3:0.6&gates=high:1');
+      const kit = load('?t=2026-06-21T12:00:00Z&seed=9&events=bass:0.5:1,high:3:0.6&gates=high:1');
       kit.start({
         name: 'probe', fps: 30,
         setup: (k: Record<string, (...a: unknown[]) => unknown> & { seed: number }) => ({
@@ -255,11 +288,11 @@ describe('a frame', () => {
     }
     expect(drawn).toHaveLength(2);
     expect(drawn[0]).toBe(drawn[1]);
-    const frame = JSON.parse(drawn[0]!) as { events: { group: string; age: number }[]; gate: number; push: number; seed: number };
-    expect(frame.seed).toBe(9);
-    expect(frame.events.map((e) => [e.group, e.age])).toEqual([['high', 3], ['low', 0.5]]);
-    expect(frame.gate).toBe(1);
-    expect(frame.push).toBeGreaterThan(0);
+    const drawnFrame = JSON.parse(drawn[0]!) as { events: { range: string; age: number }[]; gate: number; push: number; seed: number };
+    expect(drawnFrame.seed).toBe(9);
+    expect(drawnFrame.events.map((e) => [e.range, e.age])).toEqual([['high', 3], ['bass', 0.5]]);
+    expect(drawnFrame.gate).toBe(1);
+    expect(drawnFrame.push).toBeGreaterThan(0);
   });
 
   it('pushes a page on no further than the bound, however many onsets come together', () => {
@@ -268,7 +301,7 @@ describe('a frame', () => {
     let frames = 0;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
     // Sixteen full-strength onsets over the last 8 s: summed as they are, about eight pushes at once.
-    const many = Array.from({ length: 16 }, (_, i) => `low:${(0.5 + i * 0.5).toFixed(1)}:1`).join(',');
+    const many = Array.from({ length: 16 }, (_, i) => `bass:${(0.5 + i * 0.5).toFixed(1)}:1`).join(',');
     let push = 0;
     load(`?t=2026-06-21T12:00:00Z&events=${many}`).start({
       name: 'pushes', fps: 30,
@@ -336,10 +369,10 @@ describe('a frame', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => { if (frames++ < 1) f(0); return 0; });
     load('?t=2026-06-21T12:00:00Z').start({
       name: 'silent', fps: 30,
-      setup: (k: Record<string, (...a: unknown[]) => number>) => ({ draw: () => gates.push(...['low', 'mid', 'high', 'all'].map((g) => k.gate!(g, 0.4))) }),
+      setup: (k: Record<string, (...a: unknown[]) => number>) => ({ draw: () => gates.push(...['bass', 'mid', 'midHigh', 'high', 'all', 'intensity'].map((g) => k.gate!(g, 0.4))) }),
     });
     document.body.innerHTML = '';
-    expect(gates).toEqual([0, 0, 0, 0]);
+    expect(gates).toEqual([0, 0, 0, 0, 0, 0]);
   });
 });
 
@@ -347,7 +380,7 @@ describe("the kit's stars", () => {
   it('lights the four groups in turn, one onset each, and never by a sine', () => {
     // Four onsets 1.5 s apart (made-up events): the first lights group 0, the next 1, then 2, then 3.
     const at = 1_000_000;
-    const kit = load('?events=low:6:1,high:4.5:1,mid:3:1,low:1.5:1');
+    const kit = load('?events=bass:6:1,high:4.5:1,mid:3:1,bass:1.5:1');
     const v = kit.starsAt(at, 413).lift;
     // The latest (1.5 s old) lifted most, in group 3; the oldest, 6 s old, over.
     expect(v[3]!).toBeGreaterThan(v[2]!);
