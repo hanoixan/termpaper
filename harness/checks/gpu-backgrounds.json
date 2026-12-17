@@ -5491,6 +5491,95 @@
       }
     },
     {
+      "id": "page-starter",
+      "title": "The starter page (not installed; the guide's example): holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "dialog.answer",
+          "params": {
+            "path": "starter.html?gputime=1&probe=1&t=2026-12-21T23:00:00Z"
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".settings-page-browse"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "starter",
+            "sampleMs": 2000,
+            "want": {
+              "webgl2": true,
+              "underCap": true,
+              "holdsCap": true,
+              "moving": true,
+              "info.gl": "webgl2",
+              "info.error": null,
+              "targetMatches": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "page": "starter",
+            "sampleMs": 200,
+            "want": {
+              "info.probe.reacts.bass": true,
+              "info.probe.reacts.mid": true,
+              "info.probe.reacts.midHigh": true,
+              "info.probe.reacts.high": true,
+              "info.probe.settles": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": true,
+            "sampleMs": 1200,
+            "want": {
+              "drawn": 0,
+              "info.paused": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        },
+        {
+          "method": "background.stats",
+          "params": {
+            "hidden": false,
+            "sampleMs": 800,
+            "want": {
+              "moving": true
+            },
+            "timeoutMs": 15000
+          },
+          "expect": "\"matches\":true"
+        }
+      ],
+      "verify": "Behind the pane: soft ribbons of light in the window's own hue over a dark field, smooth and unbanded.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
       "id": "star-turns",
       "title": "Each star group lights in turn on the sound's onsets",
       "text": "The sky at night given four made-up onsets 0.6 s apart: each lit the next of the four seeded star groups, so the latest's group is brightest and each earlier one's dimmer. Without sound the groups are lit on a seeded schedule; no star brightens by a sine or a loop.",
