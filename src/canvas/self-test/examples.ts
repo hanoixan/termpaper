@@ -110,10 +110,11 @@ export async function exampleTiles(): Promise<SceneResult> {
 }
 
 /**
- * The glyph atlas (banner): a tinted texture cut as banner.py cuts it has coverage where the letter's pixels
- * are, in the cell's foreground color, and none in its space column or in a space. And each glyph stays in
- * its slot: with the shadow style, 'w' (slot 87) sits under 'g' (slot 71), whose bottom row (its
- * descender) is lit; the shadow of that row must not reach the top of 'w's texture, which is blank.
+ * The glyph atlas (banner): a tinted texture cut as banner.py cuts it has coverage where the letter is drawn
+ * (the page draws each letter in a typeface, centred in a box as wide as the shared face's glyph), in the
+ * cell's foreground color, and none in its space column or in a space. And each glyph stays in its slot:
+ * with the shadow style, 'w' (slot 87) sits under 'g' (slot 71), whose descender is lit; the shadow of that
+ * descender must not reach the top of 'w's texture, which is blank (above a lowercase letter).
  */
 export async function exampleBanner(): Promise<SceneResult> {
   const pane = await makeTestPane(40, 6);
@@ -130,30 +131,39 @@ export async function exampleBanner(): Promise<SceneResult> {
     await cut(73, 1, 73, 4);
     await cut(32, 1, 32, 2);
     await cut(219, 2, 119, 4);
-    // The top row of each block: 'I' is ### over .#. there; 'w' is ... over #.#
+    await cut(220, 2, 73, 4);
+    // The top row of each block: 'I's stroke runs through it; above a lowercase 'w' it is blank.
     await pane.feed(`\x1b[31m\x1b]1533;d;k=${k};t=73\x07I   \x1b]1533;d;k=${k};t=32\x07  \x1b]1533;d;k=${k}\x07\r\n`
-      + `\x1b]1533;d;k=${k};t=219\x07w\x1b]1533;d;k=${k}\x07\x1b[39m\r\n`);
+      + `\x1b]1533;d;k=${k};t=219\x07w\x1b]1533;d;k=${k}\x07\r\n`
+      + `\x1b]1533;d;k=${k};t=220\x07I\x1b]1533;d;k=${k}\x07\x1b[39m\r\n`);
     await pane.settle(800);
     const ink = (p: Rgba) => !near(p, BACKGROUND, 30) && p[0] > p[1] + 40;
     const blank = (p: Rgba) => near(p, BACKGROUND, 12);
-    const samples = {
-      topLeft: at(pane, 0, 0, 0.5, 0.25), bottomLeft: at(pane, 0, 0, 0.5, 0.75), bottomMiddle: at(pane, 1, 0, 0.5, 0.75),
-      space: at(pane, 3, 0), spaceGlyph: at(pane, 4, 0),
+    // The most-inked pixel over cells [c0, c1) of row r, scanned at several heights in the row.
+    const inkIn = (r: number, c0: number, c1: number): Rgba | null => {
+      const x0 = Math.floor(c0 * pane.cell.width), width = Math.floor((c1 - c0) * pane.cell.width);
+      for (const f of [0.2, 0.4, 0.6, 0.8]) {
+        const found = pane.row(Math.floor((r + f) * pane.cell.height), x0, width).find((p) => ink(p as Rgba));
+        if (found) return found as Rgba;
+      }
+      return null;
     };
+    const letter = inkIn(0, 0, 3);
+    const samples = { spaceColumn: at(pane, 3, 0), space: at(pane, 4, 0), spaceGlyph: at(pane, 5, 0) };
     // The top t pixels of 'w's block, where an unclipped shadow of 'g' would land (t as the page has it).
-    const t = Math.max(1, Math.round(U / 5));
+    const t = Math.max(1, Math.round(U / 4));
     const top = Math.round(pane.cell.height);
     let leak: number[] | null = null;
     for (let y = top; y < top + t && !leak; y++) {
       leak = pane.row(y, 0, Math.floor(4 * pane.cell.width)).find((p) => !blank(p)) ?? null;
     }
-    const shadow = at(pane, 0, 1, 0.5, 0.75);  // 'w's own pixel, under the shadow page: drawn
-    const glyphs = ink(samples.topLeft) && blank(samples.bottomLeft) && ink(samples.bottomMiddle) && blank(samples.space) && blank(samples.spaceGlyph);
-    const clipped = !leak && ink(shadow);
+    const shadowPage = inkIn(2, 0, 4);  // the shadow page draws its letters too
+    const glyphs = !!letter && blank(samples.spaceColumn) && blank(samples.space) && blank(samples.spaceGlyph);
+    const clipped = !leak && !!shadowPage;
     return {
       name: 'exampleBanner',
       passed: glyphs && clipped,
-      detail: `${Object.entries(samples).map(([n, p]) => `${n} ${shown(p)}`).join('; ')}; shadow page 'w' ${shown(shadow)}, above it ${leak ? `coverage ${shown(leak)}` : 'none'}`,
+      detail: `'I' ${letter ? shown(letter) : 'no ink'}; ${Object.entries(samples).map(([n, p]) => `${n} ${shown(p)}`).join('; ')}; shadow page 'I' ${shadowPage ? shown(shadowPage) : 'no ink'}, above 'w' ${leak ? `coverage ${shown(leak)}` : 'none'}`,
     };
   } finally {
     pane.dispose();
