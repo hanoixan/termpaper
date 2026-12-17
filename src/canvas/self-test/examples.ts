@@ -135,7 +135,7 @@ export async function exampleBanner(): Promise<SceneResult> {
     // The top row of each block: 'I's stroke runs through it; above a lowercase 'w' it is blank.
     await pane.feed(`\x1b[31m\x1b]1533;d;k=${k};t=73\x07I   \x1b]1533;d;k=${k};t=32\x07  \x1b]1533;d;k=${k}\x07\r\n`
       + `\x1b]1533;d;k=${k};t=219\x07w\x1b]1533;d;k=${k}\x07\r\n`
-      + `\x1b]1533;d;k=${k};t=220\x07I\x1b]1533;d;k=${k}\x07\x1b[39m\r\n`);
+      + `\x1b]1533;d;k=${k};t=220\x07I   \x1b]1533;d;k=${k}\x07\x1b[39m\r\n`);
     await pane.settle(800);
     const ink = (p: Rgba) => !near(p, BACKGROUND, 30) && p[0] > p[1] + 40;
     const blank = (p: Rgba) => near(p, BACKGROUND, 12);
@@ -157,7 +157,7 @@ export async function exampleBanner(): Promise<SceneResult> {
     for (let y = top; y < top + t && !leak; y++) {
       leak = pane.row(y, 0, Math.floor(4 * pane.cell.width)).find((p) => !blank(p)) ?? null;
     }
-    const shadowPage = inkIn(2, 0, 4);  // the shadow page draws its letters too
+    const shadowPage = inkIn(2, 0, 4);  // the shadow page draws its letters too (all four cells of 'I', as above)
     const glyphs = !!letter && blank(samples.spaceColumn) && blank(samples.space) && blank(samples.spaceGlyph);
     const clipped = !leak && !!shadowPage;
     return {
