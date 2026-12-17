@@ -317,11 +317,22 @@ const Kit = (() => {
   const STRENGTH_DB = 30;
   const amountOf = (s) => (s <= 0 ? 0 : Math.pow(10, -STRENGTH_DB * (1 - Math.min(1, s)) / 20));
   const amount = () => amountOf(strength());
-  /** The events of the last 10 s at `at` (local ms), oldest first, their strength by the page's. */
+  /**
+   * How strong an onset must be (0 to 1, as Termpaper found it) for the page to see it, at Sound strength
+   * `s`: none at full strength, rising as it falls (0.35 at half, 0.63 at 0.1), so a lower setting answers
+   * fewer hits, only the strongest, as well as more faintly: the difference shows at a glance.
+   */
+  const STRENGTH_FLOOR = 0.7;
+  const floorOf = (s) => Math.max(0, 1 - s) * STRENGTH_FLOOR;
+  /** The events of the last 10 s at `at` (local ms), oldest first: those over the floor, their strength by the page's. */
   const eventsAt = (at) => {
     const s = amount();
     if (s <= 0) return [];
-    return onsetsAt(at).filter((e) => e.t <= at && e.t > at - LIFE_MS).sort((a, b) => a.t - b.t).map((e) => ({ ...e, strength: e.strength * s }));
+    const floor = floorOf(strength());
+    return onsetsAt(at)
+      .filter((e) => e.t <= at && e.t > at - LIFE_MS && e.strength >= floor)
+      .sort((a, b) => a.t - b.t)
+      .map((e) => ({ ...e, strength: e.strength * s }));
   };
   /** The span of loudness over which a gate goes from shut to open, centered on its `over`. */
   const GATE_RAMP = 0.16;
