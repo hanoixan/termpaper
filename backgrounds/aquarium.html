@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aquarium</title>
-<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own color, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and freshwater tropical fish of the kinds the seed chose (twelve, each an original after a common aquarium fish: deep-bodied angels, discus, gouramis and barbs, torpedo-shaped tetras, danios, rasboras, rainbowfish, guppies and mollies, a slender pencilfish), schooling and wandering: each shaped by its kind, its scales catching the lamps and its silver mirroring the water, iridescent where its kind is, its own bars, stripes, spots and gradients, a lateral line, gill covers that work as it breathes, wet eyes whose pupils shift behind the cornea, fins of thin membrane on jointed rays that the light shines through, lit by the lamps and the caustics running over it; each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent and banking into its turns, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A bass onset in the sound makes the fish near a seeded point dart away, a mid one sways the plants (as the beat does a little on each beat), a high one sends a burst of bubbles from the airstone and a midHigh one a short fizz of fine ones, onsets push the schools along, and loudness kept up sets off a feeding frenzy. Settings: fish, kinds of fish, tank scale (the tank, its sand, rocks, plants, bubbles and feeding up to eight times larger round fish of the same size swimming at the same speed, so they take that much longer to cross it), light, plants, bubbles, light rays, depth of field (the fish's depths sharp, the near sand and the back of the tank soft, lights out of focus soft discs), sound strength.">
+<meta name="description" content="An aquarium seen close through its front glass, lit from above and shaded by the physics of light: sand of fine grains and gentle ripples, rocks, tape grass and sword plants under the caustics the lights make through the rippled surface; the surface seen from below, the lamps through its window and a mirror of the tank beyond it; light shafts and the water's own color, red absorbed first; bubbles that rise at their real speed, swelling, the larger zigzagging and wobbling, each ringed silver; and freshwater tropical fish of the kinds the seed chose (twelve, each an original after a common aquarium fish: deep-bodied angels, discus, gouramis and barbs, torpedo-shaped tetras, danios, rasboras, rainbowfish, guppies and mollies, a slender pencilfish), schooling and wandering: each shaped by its kind, its scales catching the lamps and its silver mirroring the water, iridescent where its kind is, its own bars, stripes, spots and gradients, a lateral line, gill covers that work as it breathes, wet eyes whose pupils shift behind the cornea, fins of thin membrane on jointed rays that the light shines through, lit by the lamps and the caustics running over it; each swimming by a wave that runs down its body to its tail, faster as it goes faster, bent and banking into its turns, its tail flexing after its body, its dorsal and anal fins rippling, its pectorals sculling as it hovers. Every 3 to 6 minutes, on a seeded schedule, they are fed: flakes tumble down from the surface, and each fish goes for its own, meets it and eats it, all worked out from the seed and the time. A bass onset in the sound bobs the large fish up and down, a mid one weaves the medium and small fish from side to side, a high one sends a burst of bubbles from the airstone and a midHigh one a short fizz of fine ones, and on each beat of the bar one of four groups of fish surges forward, easing back over the next three. Settings: fish, kinds of fish, tank scale (the tank, its sand, rocks, plants, bubbles and feeding up to eight times larger round fish of the same size swimming at the same speed, so they take that much longer to cross it), light, plants, bubbles, light rays, depth of field (the fish's depths sharp, the near sand and the back of the tank soft, lights out of focus soft discs), sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0b3a4c}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -2496,17 +2496,28 @@ Kit.start({
         // draws its part of the same tank with the same fish; a tier changes only how finely each is drawn)
         const count = Math.min(MAX_FISH, Math.round(k.num('fish', 30, 4, 80)));
         const varieties = Math.round(k.num('kinds', 5, 1, 8));
-        // Onsets: bass ones make the fish near a point the seed places dart away; mid ones sway the plants
-        // (and the beat sways them a little on each beat); high ones send a burst of bubbles from the
-        // airstone, midHigh ones a short fizz of fine ones; every onset pushes the schools along their
-        // paths (slowly back); loudness kept up sets off a feeding frenzy among the fish already there.
-        const push = 3 * k.pushes({ rise: 0.3, life: 9 });
-        const startles = [], bursts = [];
+        // Onsets: bass ones bob the large fish up and down, mid ones weave the medium and small fish from side
+        // to side; high ones send a burst of bubbles from the airstone, midHigh ones a short fizz of fine ones.
+        // The beat: each fish is in one of four groups, and on each beat of the bar (the beat's count, four to
+        // a bar) its group surges forward, quickening and easing within that beat, and drifts back over the
+        // three beats that follow, so the tank pulses group by group in time.
+        const bursts = [];
+        let bob = 0, weave = 0;
         for (const e of k.events()) {
-          if (e.range === 'bass') startles.push({ at: [(k.rand(k.seed, Math.round(e.t), 'x') * 2 - 1) * 0.7 * S, (0.3 + 0.5 * k.rand(k.seed, Math.round(e.t), 'y')) * S, -0.35 * S], amount: e.strength * k.env.push(e.age, { rise: 0.15, life: 4 }) });
+          if (e.range === 'bass') bob += e.strength * k.env.push(e.age, { rise: 0.1, life: 1.6, rock: 1.5 });
+          if (e.range === 'mid') weave += e.strength * Math.sin(e.age * 2 * Math.PI * 1.6) * k.env.push(e.age, { rise: 0.08, life: 1.4 });
           if (e.range === 'high' || e.range === 'midHigh') bursts.push(e);
         }
-        const frenzy = k.gate('all', 0.45);
+        bob = k.bounded(bob);
+        weave = k.bounded(weave);
+        const bt = k.beat();
+        const beating = bt.bpm > 0 ? bt.confidence * k.strength : 0;
+        const ease = (x) => x * x * (3 - 2 * x);
+        /** A group's surge now (0 to 1): up over its own beat, back down over the three after. */
+        const surgeOf = (g) => {
+          const d = ((bt.count - g) % 4 + 4) % 4;
+          return d === 0 ? ease(bt.phase) : 1 - ease((d - 1 + bt.phase) / 3);
+        };
         // Feeding: every 3 to 6 minutes, at a seeded time in each 4.5-minute slot (within 45 s of its
         // middle); flakes drift down from the surface, each fish but some going for its own flake,
         // meeting it, eating it.
@@ -2526,7 +2537,7 @@ Kit.start({
           const pos = [f.x + (r('x') - 0.5) * 0.25 * S + 0.05 * Math.sin(age * 1.3 + j), H - 0.01 - Math.min(H - 0.08 * S, age * (0.02 + 0.02 * r('v'))), f.z + (r('z') - 0.5) * 0.15 * S];
           flakes.push({ f, j, pos, age, eatenAt: Infinity });
         }
-        // The fish: each its species, school, place on its path; going for food; startled.
+        // The fish: each its species, school, place on its path; going for food; moved by the sound.
         const fish = [];
         for (let i = 0; i < count; i++) {
           const sp = kinds[i % varieties];
@@ -2539,8 +2550,11 @@ Kit.start({
           // burst and a coast, never backward), pushed on by onsets.
           const pace = 0.5 + 0.3 * r('pace');
           const T = 2.5 + 2.5 * r('rhythm');
-          const st = t * pace + pace * 0.3 * T / (2 * Math.PI) * Math.sin(k.phase(T) + r('rhythmAt') * 6.28) + push;
-          const speed = 1 + 0.3 * Math.cos(k.phase(T) + r('rhythmAt') * 6.28) + push / 3;
+          const group = Math.floor(r('group') * 4);
+          const surge = beating * surgeOf(group);
+          const surging = beating * (((bt.count - group) % 4 + 4) % 4 === 0 ? 6 * bt.phase * (1 - bt.phase) : 0);
+          const st = t * pace + pace * 0.3 * T / (2 * Math.PI) * Math.sin(k.phase(T) + r('rhythmAt') * 6.28) + 0.6 * surge;
+          const speed = 1 + 0.3 * Math.cos(k.phase(T) + r('rhythmAt') * 6.28) + surging;
           let pos = swimAt(key, i, spec.school, st, S);
           const ahead = swimAt(key, i, spec.school, st + 0.3, S);
           let dir = ahead.map((v, q) => v - pos[q]);
@@ -2549,7 +2563,6 @@ Kit.start({
           const d2 = further.map((v, q) => v - ahead[q]);
           const yaw1 = Math.atan2(-dir[2], dir[0]), yaw2 = Math.atan2(-d2[2], d2[0]);
           const turn = ((yaw2 - yaw1 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
-          let darting = 0;
           // Food: fish i goes for flake i (if there is one): turning to it, meeting it, eating it.
           const flake = i < MAX_FLAKES && flakes.find((fl) => fl.j === i);
           if (flake) {
@@ -2564,30 +2577,24 @@ Kit.start({
             pos = pos.map((v, q) => v + (goal[q] - v) * sm * (a < meet ? clamp((a - react) / (meet - react), 0, 1) : 1));
             if (sm > 0.1 && a < meet + 0.5) dir = goal.map((v, q) => v - pos[q] + dir[q] * 0.2);
           }
-          // Startled: darting away from the point, then back to its path.
-          for (const s2 of startles) {
-            const away = pos.map((v, q) => v - s2.at[q]);
-            const dl = Math.hypot(...away) || 1;
-            const near = s2.amount * Math.max(0, 1 - dl / 0.6);
-            pos = pos.map((v, q) => v + away[q] / dl * 0.3 * near);
-            darting = Math.max(darting, near);
-          }
-          // A frenzy: rushing up toward the surface and darting round there, each on its own quick loop.
-          if (frenzy > 0.01) {
-            const a = k.phase(2.3 + 1.7 * r('loop')) + r('phase') * 6.28;
-            const goal = [(r('fx') - 0.5) * 1.2 * S + 0.18 * Math.cos(a), H * 0.78 + 0.06 * Math.sin(a * 2), -D * 0.5 + (r('fz') - 0.5) * 0.4 * S + 0.12 * Math.sin(a)];
-            pos = pos.map((v, q) => v + (goal[q] - v) * frenzy);
-            dir = dir.map((v, q) => v * (1 - frenzy) + [-Math.sin(a), Math.cos(a * 2) * 0.3, Math.cos(a)][q] * frenzy);
+          // The bass's bob (the large fish) and the mid's weave across the way it swims (the others).
+          const large = spec.len >= 0.09;
+          if (large && bob !== 0) pos[1] += 0.05 * S * bob;
+          if (!large && weave !== 0) {
+            const hl = Math.hypot(dir[0], dir[2]) || 1;
+            const side = 0.04 * S * weave * (r('weave') < 0.5 ? -1 : 1);
+            pos[0] += -dir[2] / hl * side;
+            pos[2] += dir[0] / hl * side;
           }
           pos = [clamp(pos[0], -W + 0.08, W - 0.08), clamp(pos[1], 0.12 * S, H - 0.06), clamp(pos[2], -D + 0.08, -0.08)];
           const yaw = Math.atan2(-dir[2], dir[0]);
           const pitch = clamp(Math.atan2(dir[1], Math.hypot(dir[0], dir[2])), -0.5, 0.5);
           // Its beat: the body's wave's phase, from how far it has gone (so it beats faster as it goes
-          // faster, and never jumps), harder in a burst, a dart or a frenzy; its pectorals scull at a pace
+          // faster, and never jumps), harder in a burst or a surge; its pectorals scull at a pace
           // of their own, more as it hovers.
           const beats = spec.beat * 7.5;
           const phase = ((st * beats + r('beat') * 6.28) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-          const amp = clamp(0.55 + 0.35 * (speed - 1) + 1.2 * darting + 0.6 * frenzy, 0.3, 1.8);
+          const amp = clamp(0.55 + 0.35 * (speed - 1), 0.3, 1.8);
           const hover = clamp(1.2 - speed, 0, 1);
           // Its breath: its gill covers working, at a pace of its own.
           const breath = k.phase(0.5 + 0.4 * r('breath')) + r('breathAt') * 6.28;
@@ -2651,7 +2658,7 @@ Kit.start({
         // lists the same (the harness compares two windows' in screen space).
         const heardFrom = Math.floor((k.now() - 5000) / 4000) * 4000;
         const heardList = k.events().filter((e) => e.t >= heardFrom && e.t < heardFrom + 4000).map((e) => [e.range, Math.round(e.t), +e.strength.toFixed(3)]);
-        shown = { plan: (plan >>> 0).toString(16), heard: { from: heardFrom, events: heardList, any: heardList.length > 0 }, crossing, fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, startled: startles.length, bursts: bursts.length, frenzy: +frenzy.toFixed(2) };
+        shown = { plan: (plan >>> 0).toString(16), heard: { from: heardFrom, events: heardList, any: heardList.length > 0 }, crossing, fish: count, kinds: kinds.slice(0, varieties).map((x) => SPECIES[x].name), feeding: feeds.length > 0, flakes: flakes.length, eaten, bob: +bob.toFixed(2), weave: +weave.toFixed(2), bursts: bursts.length };
         // The camera: just outside the front glass, the glass filling the view (its frame out of it),
         // drifting a little.
         const aspect = k.width / k.height;
@@ -2708,7 +2715,7 @@ Kit.start({
           gl.uniformMatrix4fv(plants.u.uViewProj, false, vp);
           gl.uniform3fv(plants.u.uEye, eye);
           gl.uniform4f(plants.u.uSway, k.phase(6.3), k.phase(9.1), k.phase(4.4), 0);
-          gl.uniform1f(plants.u.uPush, k.pushes({ rise: 0.12, life: 4, rock: 1.5 }, (e) => e.range === 'mid' || e.range === 'bass') + 0.25 * Math.min(1, k.beatPulse({ rise: 0.1, life: 0.8, rock: 1 })));
+          gl.uniform1f(plants.u.uPush, 0);
           gl.bindVertexArray(null);
           // (more for each first tank's worth of floor, in clumps with open sand between, 240 at most)
           gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 48, Math.min(Math.round(PLANTS + 8 * (S * S - 1)), 240) * LEAVES);
