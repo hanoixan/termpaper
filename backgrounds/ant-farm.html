@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ant farm</title>
-<meta name="description" content="A side view through the glass of a formicarium on a desk: a thin slab of soil between two panes, the colony's tunnels and chambers dug into it, the queen among her eggs, larvae and pupae, workers resting, tending the brood, digging and carrying soil to the mound, and foragers going up to the food on the surface and back. The colony grows by its own clock (60 times real time by default): founded by one queen, its first small workers after about eight weeks, then hundreds, its nest dug wider as it grows; when its queen dies it dwindles and a new colony is founded. Its history is planned from the seed and the colony's age, and every ant walks a path along that plan at an ant's pace, its legs in a tripod gait. Bass onsets in the sound make the ants of a tunnel scatter and regroup, mid-high and high ones set off a relay of foragers, mid ones a relay through the nest, and kept-up loudness or a long build brings a swarm of workers out onto the surface, stepping with the beat. Settings: colony growth rate, soil, glass tint, sound strength.">
+<meta name="description" content="A side view through the glass of a formicarium on a desk: a thin slab of soil between two panes, the colony's tunnels and chambers dug into it, the queen among her eggs, larvae and pupae, workers resting, tending the brood, digging and carrying soil to the mound, and foragers going up to the food on the surface and back. The colony grows by its own clock (60 times real time by default): founded by one queen, its first small workers after about eight weeks, then hundreds, its nest dug wider as it grows; when its queen dies it dwindles and a new colony is founded. Its history is planned from the seed and the colony's age, and every ant walks a path along that plan at an ant's pace, its legs in a tripod gait. Kept-up loudness in the sound or a long build brings a swarm of workers out onto the surface, stepping with the beat. Settings: colony growth rate, soil, glass tint, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#2a2119}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -2707,19 +2707,6 @@ Kit.start({
           }
           return Kit.rand(seed, 'face', j, Math.floor((kk - 6) / 6)) * TAU;
         };
-        // The sound: bass onsets scatter the ants round a point of a tunnel; high and mid-high ones send a
-        // relay of foragers on (one after another; the highs a longer one), mid ones a relay through the nest
-        // from the brood; each a push that eases back.
-        const events = k.events();
-        const scatters = [], relays = [];
-        for (const e of events) {
-          const rr = (key) => k.rand(seed, Math.round(e.t), key);
-          if (e.range === 'bass') {
-            const cand = plan.nodes.filter((q) => q.deg > 0);
-            const q = cand.length ? cand[Math.floor(clamp(rr('n'), 0, 0.999) * cand.length)] : ent;
-            scatters.push({ x: q.x, y: q.y, push: e.strength * k.env.push(e.age, { rise: 0.15, life: 5 }), t: e.t });
-          } else relays.push({ up: e.range !== 'mid', size: e.range === 'midHigh' ? 6 : 10, age: e.age, strength: e.strength, t: e.t });
-        }
         // The workers alive now, those shown (a share of them where the quality asks for fewer).
         const alive = [];
         for (let j = 0; j < plan.n; j++) if (plan.survive[j] && plan.born[j] <= day && plan.dies[j] > day) alive.push(j);
@@ -2734,35 +2721,11 @@ Kit.start({
           const at = along(trip, tau);
           ants.push({ j, trip, at, tau, kk, S, phi });
         }
-        // Relays: the ants nearest the entrance (mid-high, high) or the brood (mid), in turn.
-        const relayPush = new Map();
-        for (const rl of relays) {
-          const target = rl.up ? [ent.x, surfAt(ent.x)] : (() => { const room = roles.larvae >= 0 ? roles.larvae : roles.queen; return room >= 0 ? [plan.nodes[plan.elems[room].node].x, plan.nodes[plan.elems[room].node].y] : [ent.x, ent.y]; })();
-          const ranked = ants.map((a) => { const p = pointAt(a.trip, a.at.s).p; return { a, d: Math.hypot(p[0] - target[0], p[1] - target[1]) + (rl.up && a.trip.role !== 'forager' ? 4 : 0) }; }).sort((x, y) => x.d - y.d).slice(0, rl.size);
-          ranked.forEach((r, i) => {
-            const v = rl.strength * k.env.push(rl.age - i * 0.22, { rise: 0.1, life: Math.min(9.5, 5 + i * 0.22) });
-            relayPush.set(r.a.j, (relayPush.get(r.a.j) || 0) + v);
-          });
-        }
-        let scattered = 0, relayed = relayPush.size;
         for (const a of ants) {
           const j = a.j;
-          let s = a.at.s;
-          const rp = relayPush.get(j) || 0;
-          s += 1.6 * rp;
-          let pos = pointAt(a.trip, s).p.slice();
-          let dir = heading(a.trip, s);
-          // Scatter: away along its path, or (resting) away from the point; then back.
-          for (const sc of scatters) {
-            const dd = Math.hypot(pos[0] - sc.x, pos[1] - sc.y);
-            if (dd > 3.2 || sc.push <= 0) continue;
-            const w = sc.push * (1 - dd / 3.2);
-            const sign = k.rand(seed, j, Math.round(sc.t), 'way') < 0.5 ? -1 : 1;
-            if (a.trip.total > 1) { s = clamp(s + sign * 1.5 * w, 0, a.trip.total); pos = pointAt(a.trip, s).p.slice(); dir = heading(a.trip, s); }
-            else { const ux = (pos[0] - sc.x) / (dd || 1), uy = (pos[1] - sc.y) / (dd || 1); pos[0] += ux * 0.55 * w; pos[1] += uy * 0.55 * w; if (dd > 0.01) dir = Math.atan2(uy, ux); }
-            scattered++;
-          }
-          const moving = a.at.moving || rp > 0.02;
+          const s = a.at.s;
+          const pos = pointAt(a.trip, s).p.slice();
+          const dir = heading(a.trip, s);
           // Heading: along its way; standing, the way it came in (the last trip that went anywhere), turning
           // toward its way as it sets off; and standing a while, turning about a little.
           const came = arrival(j, a.kk, a.S, a.phi);
@@ -2812,10 +2775,8 @@ Kit.start({
         let queenAt = null;
         if (queenAlive) {
           const qp = qroom >= 0 ? spotIn(plan, qroom, 0.5 + 0.08 * Math.sin(T * 0.013 + 1), 0.25) : [ent.x, ent.y - 1];
-          let qx = qp[0], qy = qp[1];
-          let qh = (Kit.rand(seed, 'qh', loop) < 0.5 ? 0 : Math.PI) + 0.25 * Math.sin(T * 0.05);
-          for (const sc of scatters) { const dd = Math.hypot(qx - sc.x, qy - sc.y); if (dd < 4) { qx += (qx - sc.x) / (dd || 1) * 0.3 * sc.push; qh += 0.6 * sc.push; } }
-          for (const rl of relays) qh += 0.5 * rl.strength * k.env.push(rl.age, { rise: 0.1, life: 4 }) * (rl.up ? 1 : -1);
+          const qx = qp[0], qy = qp[1];
+          const qh = (Kit.rand(seed, 'qh', loop) < 0.5 ? 0 : Math.PI) + 0.25 * Math.sin(T * 0.05);
           queenAt = [qx, qy];
           put(qx, qy, qh, sp.queen, 1, 0, 0, Math.sin(T * 0.9) * 0.4, 0, 0, 1, 0);
         }
@@ -2892,9 +2853,9 @@ Kit.start({
           species: sp.name, loop, day: +day.toFixed(2), life, share: +(day / life).toFixed(4), rate, rateChange,
           queen: queenAlive, workers: alive.length, drawn: ants.length, brood, eaten: plan.feeds.filter((f) => f.at + f.lasts <= day).length,
           food: feedsAt(day).length, tunnel: +tunnelLength.toFixed(1), chambers, pieces: st.done, exits: ground.exits.length, stored: storedNow, dead,
-          scattered, relayed, swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,
+          swarm: +swarm.toFixed(2), swarming, sprites: ns, plan: plan.grows,
           // Whether the sound's events and gate reach the ants (the harness's reading, with made-up sound).
-          reacting: { scatter: scattered > 0, relay: relayed > 0, swarm: swarming > 0 },
+          reacting: { swarm: swarming > 0 },
         };
 
         // ---- The mask.

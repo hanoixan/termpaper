@@ -5225,8 +5225,8 @@
     },
     {
       "id": "page-ant-farm",
-      "title": "Ant farm: holds its frame rate cap on WebGL2, answers each range's onset, and pauses when hidden",
-      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds each group's onset changes the picture within 100 ms, and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
+      "title": "Ant farm: holds its frame rate cap on WebGL2, answers no onset (only the beat and the gate), and pauses when hidden",
+      "text": "The page picked through Browse... at a forced moment, at the default quality (50%): its runtime says it ran, its canvas is WebGL2, its render target is the window's size by the device's pixels and the quality (a fixed grid for the pixel-art pages), it draws at its frame rate cap (at least 80% of it, and not over), with the time its GPU takes in its info. Its probe (the kit draws the moment with an onset of each group 50 ms old, and with one of each 10.5 s old) finds no group's onset changes the picture (the ant farm answers only the beat and the gate), and the picture back to its no-sound look 10 s after the last. It draws nothing while the window is hidden, and again once it shows.",
       "kind": "auto",
       "run": [
         {
@@ -5271,10 +5271,10 @@
             "page": "ant-farm",
             "sampleMs": 200,
             "want": {
-              "info.probe.reacts.bass": true,
-              "info.probe.reacts.mid": true,
-              "info.probe.reacts.midHigh": true,
-              "info.probe.reacts.high": true,
+              "info.probe.reacts.bass": false,
+              "info.probe.reacts.mid": false,
+              "info.probe.reacts.midHigh": false,
+              "info.probe.reacts.high": false,
               "info.probe.settles": true
             },
             "timeoutMs": 15000
@@ -12468,7 +12468,7 @@
     {
       "id": "ant-farm-colony",
       "title": "The ant farm's colony grows with its age, and the sound reaches its ants",
-      "text": "The ant farm at a forced moment, its colony held at 45% of its life (`age`): its plan says that through its life, from 12% to 50% of it, the tunnels dug grow longer and the workers more (`plan.ok`), and its queen lives. Then with made-up sound (an onset in the bass, one in the middle and one in the highs, and the loudness gate open): a bass onset scatters the ants round a point of a tunnel, the high and middle ones send a relay of ants on, and the gate brings a swarm of workers out of the entrance onto the surface.",
+      "text": "The ant farm at a forced moment, its colony held at 45% of its life (`age`): its plan says that through its life, from 12% to 50% of it, the tunnels dug grow longer and the workers more (`plan.ok`), and its queen lives. Then with made-up sound (an onset in the bass, one in the middle and one in the highs, and the loudness gate open) the onsets move no ant (the colony answers only the beat and the gate), and the gate brings a swarm of workers out of the entrance onto the surface.",
       "kind": "auto",
       "run": [
         {
@@ -12527,8 +12527,6 @@
             "page": "ant-farm",
             "sampleMs": 400,
             "want": {
-              "info.extra.reacting.scatter": true,
-              "info.extra.reacting.relay": true,
               "info.extra.reacting.swarm": true
             },
             "timeoutMs": 20000
@@ -12876,7 +12874,7 @@
     {
       "id": "by-hand-sound",
       "title": "By hand: the sound-reactive pages follow the system's own sound",
-      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the bass, the middle, the upper middle or the highs) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a kick scatters the ants of a tunnel, which gather again, and a hi-hat sends a relay of foragers on; a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is leveled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
+      "text": "Turn on Backgrounds may react to sound, play music with a clear beat on this machine, and pick each page in turn (the harness's made-up sound is off: with nothing playing, every page hears silence) (docs/termpaper-usage.md says what each does with sound). Each beat (an onset: a sudden rise in the bass, the middle, the upper middle or the highs) sets off that page's event within a moment, a kick and a hi-hat different ones; the motion is pushed on and settles back; a long loud or bass-heavy passage opens the page's extra (a second flock, the drones, the ray and so on) after a second or two, and it fades a couple of seconds after it ends. Loudness alone brightens nothing. The oscilloscope's trace follows the music itself. The fireflies flash together on the beat and drift apart after it; the murmuration splits in two on a long bass passage and comes together again, never losing a bird; each star group lights in turn on the beats. In the ant farm a long loud passage brings a swarm of workers out onto the surface, going back in as it ends. In civilization a beat lights a district and sends a surge of traffic through it; a long loud passage brings lanterns and fireworks over the city (bonfires before the age of gunpowder). Play the same music very quietly, then loud: after a few seconds each page reacts about as much to the one as to the other (the sound is leveled before its bands are made). Lower a page's Sound strength from 1 a step at a time: each step looks about as much weaker as the one before, down to faint at 0.1; at 0 it stops reacting. Pause the music: within 10 s every page is back to its look without sound. Turn the setting off: nothing more is captured (on the Mac, the screen recording indicator goes).",
       "kind": "manual",
       "run": [
         {

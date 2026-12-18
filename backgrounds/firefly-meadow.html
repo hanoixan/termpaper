@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Firefly meadow</title>
-<meta name="description" content="Night grass swaying under a moon, and tens of thousands of fireflies placed from the seed and the time by noise along a loop through the air, each in a loop of its own: lit for a moment, then dark, from a seeded offset that the sync draws together. A kick or voice in the sound draws their loops together while its envelope lasts (the sync becomes the setting plus what is left of it times Sound strength times the envelope), so they flash together; a quarter of them flash on each beat, hats make a few twinkle, a long build warms the grass's glow, onsets push them along on the air, and kept-up mids lift some into a rising swirl. Settings: firefly count, sync, lit and dark durations, grass height, moon, color, sound strength.">
+<meta name="description" content="Night grass swaying under a moon, and tens of thousands of fireflies placed from the seed and the time by noise along a loop through the air, each in a loop of its own: lit for a moment, then dark, from a seeded offset that the sync draws together. A kick or voice in the sound draws their loops together while its envelope lasts (the sync becomes the setting plus what is left of it times Sound strength times the envelope), so they flash together; a quarter of them flash on each beat, hats make a few twinkle, and onsets push them along on the air. Settings: firefly count, sync, lit and dark durations, grass height, moon, color, sound strength.">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#050a14}</style>
 <!-- The page's settings, which Termpaper shows under its address; each is also a query parameter. -->
 <script type="application/termpaper-params">
@@ -1422,7 +1422,7 @@ void main() { o = vec4(haze(vCol, vDist), 1.0); }`;
 // A firefly: placed from its id by noise along a loop through the air (no state: the same id, the same
 // time, the same place), blinking on its own loop of lit then dark, which the sync and the onsets draw
 // toward the others'; a quarter of them also flash on each beat (uBeat) and a tenth twinkle at a hat
-// (uSpark); kept-up mids lift some into a rising swirl.
+// (uSpark). (uSwirl, a rising swirl of some of them, is kept at 0: the sound no longer opens it.)
 const FLY_VS = `
 uniform mat4 uView, uProj;
 uniform float uPx, uAir, uDrift, uSwirl, uSwirlLoop;
@@ -1491,7 +1491,7 @@ Kit.start({
         // The blinking: each firefly's own loop of lit then dark, drawn toward the others' by the sync.
         // Outside the music the sync is the setting's; a kick's or a voice's (bass, mid) envelope raises it
         // by the onset's strength (a midHigh one less, a high one a little), a hat (high, midHigh) makes a tenth twinkle,
-        // each beat flashes a quarter of them together, and a long build (intensity) warms the grass's glow.
+        // and each beat flashes a quarter of them together.
         const lit = k.num('lit', 0.6, 0.1, 3), darkFor = k.num('dark', 3, 0.3, 10);
         const own = k.num('sync', 0.15, 0, 1);
         // sync = setting + (1 - setting) x the onsets' envelope, each by its strength (Sound strength in it already).
@@ -1502,10 +1502,8 @@ Kit.start({
           if (e.range === 'high' || e.range === 'midHigh') spark = Math.max(spark, e.strength * k.env.flash(e.age, 0.2, 0.8));
         }
         const onBeat = k.beatPulse({ rise: 0.05, life: 0.35 });
-        const build = k.gate('intensity', 0.6);
         const sync = own + (1 - own) * Math.min(1, beat);
-        const swirl = k.gate('mid', 0.4);
-        shown = { plan: `${flies}`, flies, lit, dark: darkFor, swirl: +swirl.toFixed(2), sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
+        shown = { plan: `${flies}`, flies, lit, dark: darkFor, sync: +sync.toFixed(3), syncUp: sync > own + 0.05 };
         const eye = [Math.sin(k.phase(209)) * 1.5, 1.1, 8];
         const at = [0, 1.0, -10];
         const aspect = k.width / k.height;
@@ -1538,7 +1536,7 @@ Kit.start({
         gl.uniformMatrix4fv(grass.u.uProj, false, proj);
         gl.uniform1f(grass.u.uSway, k.phase(5.71));
         gl.uniform1f(grass.u.uGust, k.phase(100));
-        gl.uniform1f(grass.u.uGlow, (0.5 + 0.5 * Math.sin(k.phase(31.4))) * (1 + 0.6 * build));
+        gl.uniform1f(grass.u.uGlow, 0.5 + 0.5 * Math.sin(k.phase(31.4)));
         gl.uniform1f(grass.u.uTall, k.num('grass', 1, 0.3, 2));
         gl.uniform1f(grass.u.uMoon, moon);
         gl.bindVertexArray(null);
@@ -1557,7 +1555,7 @@ Kit.start({
         gl.uniform1f(fly.u.uSync, sync);
         gl.uniform1f(fly.u.uBeat, onBeat);
         gl.uniform1f(fly.u.uSpark, k.strength * spark);
-        gl.uniform1f(fly.u.uSwirl, swirl);
+        gl.uniform1f(fly.u.uSwirl, 0);
         gl.uniform1f(fly.u.uSwirlLoop, k.loop(12));
         gl.uniform3fv(fly.u.uColor, k.color('color', '#d9ff59'));
         gl.drawArrays(gl.POINTS, 0, flies);
