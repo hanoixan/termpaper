@@ -16,6 +16,8 @@
  * keys/clipboard-keys.ts, keys/pane-keys.ts, window/actions.ts and the pages' runtime) asks here.
  */
 import { keyPlatform, type KeyPlatform } from './clipboard-keys';
+import { isExperimentalEnabled } from '../experimental';
+import type { ExperimentalId } from '../generated/contract';
 
 export type ActionId =
   | 'openSettings' | 'openPaneSettings' | 'openWindowSets' | 'paneMenu'
@@ -25,12 +27,15 @@ export type ActionId =
   | 'splitRight' | 'splitDown' | 'closePane'
   | 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
   | 'resizeLeft' | 'resizeRight' | 'resizeUp' | 'resizeDown'
-  | 'toggleMaximized';
+  | 'toggleMaximized'
+  | 'previousBlock' | 'nextBlock' | 'copyBlockOutput' | 'copyBlockCommand' | 'foldBlock';
 
 export interface ActionDef {
   id: ActionId;
   label: string;
-  group: 'Settings' | 'Font' | 'Clipboard' | 'Tabs and windows' | 'Panes';
+  group: 'Settings' | 'Font' | 'Clipboard' | 'Tabs and windows' | 'Panes' | 'Command blocks';
+  /** The experimental feature it belongs to (experimental.ts): absent while that is off. */
+  experimental?: ExperimentalId;
   /** Its default chords on each platform. */
   defaults: (platform: KeyPlatform) => string[];
   /** Said of the defaults where their chords do not say it all (the number pad's keys, a chord of arrows). */
@@ -90,9 +95,19 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'resizeRight', label: 'Grow the pane right', group: 'Panes', defaults: () => ['Alt+Shift+ArrowRight'] },
   { id: 'resizeUp', label: 'Grow the pane up', group: 'Panes', defaults: () => ['Alt+Shift+ArrowUp'] },
   { id: 'resizeDown', label: 'Grow the pane down', group: 'Panes', defaults: () => ['Alt+Shift+ArrowDown'] },
+  { id: 'previousBlock', label: 'Previous command block', group: 'Command blocks', experimental: 'commandBlocks', defaults: both(['Ctrl+Shift+ArrowUp'], ['Cmd+ArrowUp']) },
+  { id: 'nextBlock', label: 'Next command block', group: 'Command blocks', experimental: 'commandBlocks', defaults: both(['Ctrl+Shift+ArrowDown'], ['Cmd+ArrowDown']) },
+  { id: 'copyBlockOutput', label: "Copy a command block's output", group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
+  { id: 'copyBlockCommand', label: "Copy a command block's command", group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
+  { id: 'foldBlock', label: 'Fold or unfold a command block', group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
 ];
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
+
+/** The actions in force this run: those of an experimental feature only while it is on. */
+export function activeActions(): readonly ActionDef[] {
+  return ACTIONS.filter((a) => !a.experimental || isExperimentalEnabled(a.experimental));
+}
 
 /** Action `id`'s definition. */
 function actionDef(id: ActionId): ActionDef {
@@ -206,7 +221,7 @@ export class Bindings {
    * The action among `ids` whose chord `e` is, or null. Copy's Ctrl+C is left out: it is Termpaper's only
    * while text is selected (keys/clipboard-keys.ts decides it), the program's otherwise.
    */
-  actionOf(e: KeyEventLike, ids: readonly ActionId[] = ACTIONS.map((a) => a.id)): ActionId | null {
+  actionOf(e: KeyEventLike, ids: readonly ActionId[] = activeActions().map((a) => a.id)): ActionId | null {
     const chord = chordOf(e);
     if (chord === null) return null;
     return ids.find((id) => this.chords(id).includes(chord) && !onlyWithSelection(id, chord)) ?? null;
@@ -214,17 +229,17 @@ export class Bindings {
 
   /** The action whose chord `chord` is, or null (Copy's Ctrl+C left out, as in `actionOf`). */
   actionOfChord(chord: string): ActionId | null {
-    return ACTIONS.find((a) => this.chords(a.id).includes(chord) && !onlyWithSelection(a.id, chord))?.id ?? null;
+    return activeActions().find((a) => this.chords(a.id).includes(chord) && !onlyWithSelection(a.id, chord))?.id ?? null;
   }
 
   /** The action other than `except` that has `chord`, or null: a clash between Termpaper's own keys. */
   holder(chord: string, except?: ActionId): ActionId | null {
-    return ACTIONS.find((a) => a.id !== except && this.chords(a.id).includes(chord))?.id ?? null;
+    return activeActions().find((a) => a.id !== except && this.chords(a.id).includes(chord))?.id ?? null;
   }
 
   /** Every chord always Termpaper's, for the pages' runtime (keys a page leaves to Termpaper). */
   allChords(): string[] {
-    return [...new Set(ACTIONS.flatMap((a) => this.chords(a.id).filter((c) => !onlyWithSelection(a.id, c))))];
+    return [...new Set(activeActions().flatMap((a) => this.chords(a.id).filter((c) => !onlyWithSelection(a.id, c))))];
   }
 
   /** The user's bindings with `chord` added to `id`'s list (at its end). */

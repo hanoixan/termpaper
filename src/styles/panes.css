@@ -297,3 +297,20 @@ html.tp-background-image .xterm-viewport { background-color: transparent !import
    mini split's clear strip: the pane's own text stops where the strip begins (mini-split.ts). */
 html.tp-background-page .xterm-viewport { background-color: transparent !important; }
 html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--tp-mini-split-clip, 0px) 0); }
+
+/* Command blocks (experimental: command-block-view.ts): a thin mark at each finished command's row, by its exit. */
+.command-block-decoration { pointer-events: none; overflow: visible; }
+.command-block-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 3px;
+  height: 100%;
+  border-radius: 1px;
+  pointer-events: auto;
+  cursor: pointer;
+  background: var(--tp-subtext0);
+}
+.command-block-mark.command-block-ok { background: var(--tp-block-ok); }
+.command-block-mark.command-block-failed { background: var(--tp-red); }
+.command-block-mark.command-block-folded { box-shadow: 0 0 0 1px currentColor; height: 140%; }

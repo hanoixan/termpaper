@@ -20,6 +20,7 @@ import { arrowToDirection, type NavigationDirection } from './pane-navigator';
 import { isPaneMenuKey } from './pane-right-click';
 import { pasteChecked } from './paste-warning';
 import type { ViewLeaf } from './split-view-types';
+import type { CommandBlockView } from './command-block-view';
 
 /** Termpaper's actions a pane's key may do that are the window's or the app's (app-actions.ts), and Pane Settings. */
 const APP_ACTIONS = ['openSettings', 'openPaneSettings', 'openWindowSets', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'newWindow'] as const satisfies readonly ActionId[];
@@ -67,6 +68,22 @@ export function handleMiniSplitKey(host: PaneKeyHost, event: KeyboardEvent, leaf
   return handleKeyAccelerator(host, event, leaf);
 }
 
+/** Command blocks' actions (experimental `commandBlocks`). */
+const BLOCK_ACTIONS = ['previousBlock', 'nextBlock', 'copyBlockOutput', 'copyBlockCommand', 'foldBlock'] as const satisfies readonly ActionId[];
+
+/** Does a command block action: jump, copy the target block's output or command, or fold it. */
+export function runBlockAction(view: CommandBlockView, action: (typeof BLOCK_ACTIONS)[number]): void {
+  if (action === 'previousBlock') { view.jump(-1); return; }
+  if (action === 'nextBlock') { view.jump(1); return; }
+  const block = view.target();
+  if (!block) return;
+  if (action === 'foldBlock') view.toggleFold(block);
+  else {
+    const text = action === 'copyBlockOutput' ? view.blocks.outputText(block) : block.command;
+    if (text) copyText(text, 'copy a command block');
+  }
+}
+
 /** A key in a pane's terminal: true when it was one of the pane's own and goes no further (not to its program). */
 export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, leaf: ViewLeaf): boolean {
   const keys = bindings();
@@ -93,6 +110,17 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
         if (app === 'openPaneSettings') { if (!focusPaneConfigIn(leaf.container)) host.openPaneSettings(leaf); }
         else runAppAction(app);
       }
+    }
+    return true;
+  }
+
+  // Command blocks' keys (experimental: command-block-view.ts): only while the pane has them.
+  const blocks = leaf.commandBlocks;
+  const blockAction = blocks ? keys.actionOf(event, BLOCK_ACTIONS) : null;
+  if (blocks && blockAction) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      runBlockAction(blocks, blockAction as (typeof BLOCK_ACTIONS)[number]);
     }
     return true;
   }

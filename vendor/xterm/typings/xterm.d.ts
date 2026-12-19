@@ -470,6 +470,23 @@ declare module '@xterm/xterm' {
   }
 
   /**
+   * Termpaper (patch 40): rows of the scrollback hidden from the display,
+   * still in the buffer. Disposing it unfolds them. It disposes itself when its
+   * marker is disposed (its first row trimmed), when a line is inserted into or
+   * deleted from its rows, on a reset or a clear, on a reflow (a change of
+   * columns), and when a resize leaves its rows out of the scrollback.
+   */
+  export interface IFold extends IDisposable {
+    /** The first folded row. */
+    readonly marker: IMarker;
+    /** The number of folded rows. */
+    readonly count: number;
+    readonly isDisposed: boolean;
+    /** Fires once, when the fold is undone. */
+    onDispose: IEvent<void>;
+  }
+
+  /**
    * Represents a specific line in the terminal that is tracked when scrollback
    * is trimmed and lines are added or removed. This is a single line that may
    * be part of a larger wrapped line.
@@ -990,6 +1007,11 @@ declare module '@xterm/xterm' {
     onWriteParsed: IEvent<void>;
 
     /**
+     * Termpaper (patch 40): fires when a fold is made or undone.
+     */
+    onFoldsChanged: IEvent<void>;
+
+    /**
      * Adds an event listener for when the terminal is resized. The event value
      * contains the new size.
      * @returns an `IDisposable` to stop listening.
@@ -1159,6 +1181,18 @@ declare module '@xterm/xterm' {
      * @returns The new marker or undefined.
      */
     registerMarker(cursorYOffset?: number): IMarker;
+
+    /**
+     * Termpaper (patch 40): hides `count` rows from `start.line` from the
+     * display (scrolling, rendering, mouse and selection coordinates), keeping
+     * them in the buffer (`buffer.active.getLine`, serialization and search
+     * still see them). Only rows of the normal buffer's scrollback can be
+     * folded: undefined on the alternate buffer, for a count below 1, when a row
+     * is at or below `buffer.active.baseY`, or when the rows overlap another fold.
+     * @param start A marker on the first row to fold.
+     * @param count The number of rows to fold.
+     */
+    registerFold(start: IMarker, count: number): IFold | undefined;
 
     /**
      * (EXPERIMENTAL) Adds a decoration to the terminal using

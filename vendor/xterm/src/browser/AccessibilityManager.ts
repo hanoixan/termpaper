@@ -177,10 +177,10 @@ export class AccessibilityManager extends Disposable {
     const buffer: IBuffer = this._terminal.buffer;
     const setSize = buffer.lines.length.toString();
     for (let i = start; i <= end; i++) {
-      const line = buffer.lines.get(buffer.ydisp + i);
+      const line = buffer.lines.get(buffer.viewportLine(i));  // Termpaper (patch 40)
       const columns: number[] = [];
       const lineData = line?.translateToString(true, undefined, undefined, columns) || '';
-      const posInSet = (buffer.ydisp + i + 1).toString();
+      const posInSet = (buffer.viewportLine(i) + 1).toString();
       const element = this._rowElements[i];
       if (element) {
         if (lineData.length === 0) {

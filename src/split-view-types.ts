@@ -19,6 +19,8 @@ import { shellCommandOf } from './shell-picker';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import type { CommandBlockView } from './command-block-view';
+import { serializedFirstRow } from './command-blocks';
 import { PaneBackdrop } from './pane-backdrop';
 import type { PaneBackground } from './layout';
 import type { PaneLayout } from './layout';
@@ -87,6 +89,8 @@ export interface ViewLeaf extends PaneMeta {
   lastCommand: LastCommand;
   /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
   commandHistory: CommandHistory;
+  /** Its commands as blocks (experimental `commandBlocks`, command-block-view.ts); absent while the flag is off. */
+  commandBlocks?: CommandBlockView;
   /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
   backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
@@ -190,9 +194,17 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
  * the history it was restored with, without the notice of what failed (its
  * shell is retried at each start, and the notices would pile up).
  */
-export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> }): string | null {
+export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> } & Parameters<typeof blocksTrailer>[0]): string | null {
   if (leaf.keptScrollback !== undefined) return leaf.keptScrollback;
-  return leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+  const text = leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+  return text + blocksTrailer(leaf);
+}
+
+/** A pane's command blocks to save after its serialized history (command-blocks.ts), or ''. */
+export function blocksTrailer(leaf: { commandBlocks?: CommandBlockView; terminal?: { rows: number; buffer?: { normal: { length: number } } } }): string {
+  const terminal = leaf.terminal;
+  if (!leaf.commandBlocks || !terminal?.buffer) return '';
+  return leaf.commandBlocks.blocks.savedTrailer(serializedFirstRow({ rows: terminal.rows, buffer: terminal.buffer }, SCROLLBACK_LINES));
 }
 
 /** A pane as session and preset files save it: what a restart of the app keeps of it (`captureLayout`). */

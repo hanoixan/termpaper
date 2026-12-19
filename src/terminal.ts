@@ -12,6 +12,7 @@ import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { log } from './log';
 import { TEXT_GUTTER_PX } from './scroll-bar';
 import { timed } from './frame-trace';
+import { isExperimentalEnabled } from './experimental';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -116,6 +117,8 @@ export function createTerminal(
     // (vendor/xterm PATCHES.md 26).
     macOptionClickForcesSelection: true,
     ...terminalOptions(conptyBuild),
+    // Command blocks' marks and folds (experimental) use xterm's decorations and folds, which it calls proposed.
+    ...(isExperimentalEnabled('commandBlocks') ? { allowProposedApi: true } : {}),
   });
 
   const fitAddon = new FitAddon();

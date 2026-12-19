@@ -165,6 +165,11 @@ export class Terminal extends CoreTerminal implements ITerminal {
     // Setup InputHandler listeners
     this.register(this._inputHandler.onRequestBell(() => this._onBell.fire()));
     this.register(this._inputHandler.onRequestRefreshRows((start, end) => this.refresh(start, end)));
+    // Termpaper (patch 40): a fold changes which rows the viewport shows, and the scroll area's height.
+    this.register(this.onFoldsChanged(() => {
+      this.refresh(0, this.rows - 1);
+      this.viewport?.syncScrollArea(true);
+    }));
     this.register(this._inputHandler.onRequestSendFocus(() => this._reportFocus()));
     this.register(this._inputHandler.onRequestReset(() => this.reset()));
     this.register(this._inputHandler.onRequestWindowsOptionsReport(type => this._reportWindowsOptions(type)));
@@ -251,15 +256,18 @@ export class Terminal extends CoreTerminal implements ITerminal {
   /** Termpaper canvas mode (RFC 9.11): the buffer cell under a viewport point, or undefined. */
   public cellAt(clientX: number, clientY: number): ICellHit | undefined {
     if (!this.screenElement || !this._renderService || !this._charSizeService?.hasValidSize) return undefined;
-    return cellAtPoint(
+    const hit = cellAtPoint(
       this.screenElement.getBoundingClientRect(),
       this._renderService.dimensions.css.cell,
       this.cols,
       this.rows,
-      this.buffer.ydisp,
+      0,
       clientX,
       clientY,
     );
+    // Termpaper (patch 40): the viewport row's buffer line, through the folds
+    if (hit) hit.line = this.buffer.viewportLine(hit.line);
+    return hit;
   }
 
   /**

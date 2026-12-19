@@ -20,6 +20,9 @@ import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import { CommandBlocks } from './command-blocks';
+import { CommandBlockView } from './command-block-view';
+import { isExperimentalEnabled } from './experimental';
 import { PaneBackdrop } from './pane-backdrop';
 import { StartupInput } from './startup-input';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
@@ -213,6 +216,10 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
   // The commands typed at its prompt, while Settings' Remember previous commands is on.
   const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
+  // Each command as a block (experimental: command-blocks.ts): absent while its flag is off.
+  const commandBlocks = isExperimentalEnabled('commandBlocks')
+    ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
+    : undefined;
 
   // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
   // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.
@@ -372,6 +379,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     outputPlace: () => output.place(),
     lastCommand,
     commandHistory,
+    ...(commandBlocks ? { commandBlocks } : {}),
     backdrop,
     ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
     header,
@@ -417,6 +425,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     xtversion,
     lastCommand,
     commandHistory,
+    ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
     backdrop,
     protocol,
     services.dprWatch,
@@ -510,7 +519,10 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   // The pane's first size goes at once: the shell starts at 80x24 until then.
   resizer.now();
 
+  // A restored history brings its blocks back (command-blocks.ts), taken only while it is parsed.
+  if (commandBlocks && startup.write.length) commandBlocks.blocks.restoring = true;
   for (const data of startup.write) terminal.write(data);
+  if (commandBlocks && startup.write.length) terminal.write('', () => { commandBlocks.blocks.restoring = false; });
   // Before the session's output: it came after this. A pane that still has to answer asks again here.
   if (opts.carriedHeld) {
     protocol.feed(decodeBase64(opts.carriedHeld));
