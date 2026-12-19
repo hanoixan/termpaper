@@ -1,0 +1,65 @@
+{
+  "name": "ssh-hosts",
+  "title": "SSH hosts (experimental)",
+  "description": "Experimental SSH hosts: off by default, no SSH heading; on (Settings > Experimental, at the next start), the hosts in the ssh config are listed under SSH in the launch window, a host's first pane asks once about prompt marks and keeps the answer in the shells file, and a connection that fails (ssh exits with 255) offers Reconnect.",
+  "watches": ["src/ssh/**", "src-tauri/src/ssh_hosts.rs", "src-tauri/src/shell_config.rs", "src-tauri/src/shell.rs", "src/launch-popup.ts", "src/shell-picker.ts", "src/pane-config.ts", "src/tab-manager.ts", "src/consent-prompt.ts"],
+  "dependsOn": ["settings", "pane-core", "app-shell", "rust-core"],
+  "env": { "TERMPAPER_SSH_CONFIG": "ssh_config" },
+  "steps": [
+    {
+      "id": "off-by-default",
+      "title": "Off by default: no SSH heading",
+      "text": "The launch window lists no SSH hosts while the flag is off, though the ssh config names one.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"sshHosts\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "Set-Content -Encoding ascii -Path '{{profile}}\\data\\ssh_config' -Value \"# test`nHost tp-closed-{{run}} *.wild`n  HostName 127.0.0.1`n  Port 1`n  ConnectTimeout 5\"; echo written-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^written-{{run}}", "timeoutMs": 10000 } },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": false } }, "expect": "\"sshHosts\":false" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.query", "params": { "selector": ".launch-group" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "The launch window has no SSH heading."
+    },
+    {
+      "id": "listed-asked-reconnect",
+      "title": "On: the host under SSH; it asks about prompt marks; a failed connection offers Reconnect",
+      "text": "Turn SSH hosts on and start again. The launch window lists the host under an SSH heading; its pane asks once about prompt marks, and as nothing answers on its port, ssh exits with 255 and the pane offers Reconnect.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": true } }, "expect": "\"sshHosts\":true" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-group", "timeoutMs": 15000 } },
+        { "method": "ui.query", "params": { "selector": ".launch-shells .launch-group, .launch-shells .launch-button" }, "expect": "\"text\":\"SSH\".*\"text\":\"tp-closed-{{run}}\"" },
+        { "method": "harness.shot", "params": { "name": "launch" } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-button", "text": "tp-closed-{{run}}" } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-marks-bar", "timeoutMs": 15000 } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-reconnect-bar", "timeoutMs": 20000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "Connection refused", "timeoutMs": 5000 } },
+        { "method": "harness.shot", "params": { "name": "bars" } },
+        { "method": "ui.click", "params": { "selector": ".ssh-marks-bar button", "text": "No" } },
+        { "method": "ui.query", "params": { "selector": ".ssh-marks-bar" }, "expect": "^\\[\\]$" },
+        { "method": "ui.click", "params": { "selector": ".ssh-reconnect-bar button", "text": "Reconnect" } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-reconnect-bar", "timeoutMs": 20000 } },
+        { "method": "ui.query", "params": { "selector": ".ssh-marks-bar" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "SSH heads the host's button; the pane asked about prompt marks once (not again after No and a reconnect); Reconnect tried again and offered Reconnect again when it failed."
+    },
+    {
+      "id": "cleanup",
+      "title": "SSH hosts off again",
+      "text": "The flag back off for the checks after this one.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": false } }, "expect": "\"sshHosts\":false" },
+        { "method": "harness.restart" }
+      ],
+      "verify": "SSH hosts are off."
+    }
+  ]
+}

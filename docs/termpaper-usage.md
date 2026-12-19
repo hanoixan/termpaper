@@ -634,6 +634,14 @@ With **Hints** on in Settings > Experimental (it applies at the next start), **C
 
 Hold Shift with the label to copy any match instead. Escape, or a key that is no label, leaves without acting. Add patterns of your own in settings.json as `hintPatterns`, each `{ "pattern": "<regular expression>", "action": "open" | "copy" | "editor" | "preview" }`; they are matched before the built-in ones.
 
+#### SSH hosts (experimental)
+
+With **SSH hosts** on in Settings > Experimental (it applies at the next start), the hosts your `~/.ssh/config` names on its `Host` lines (patterns with `*`, `?` or `!` left out; `Include` is not followed) are listed as shells under an **SSH** heading, in the launch window and the shell pickers. Each starts `ssh <host>` in the pane; it is offered only where `ssh` is on your PATH. Hide one, or change it, in your shells file by its id, `ssh-<host>`.
+
+- **Prompt marks over ssh.** A host's first pane asks whether to show command blocks and prompt marks there. Yes sends Termpaper's bash prompt hook as the remote command at login (`exec bash -l` with it in `PROMPT_COMMAND`); nothing is written on the host. The answer is kept in your shells file as `sshMarks` and applies from the next connection; change it in Pane Settings (Prompt marks over ssh). It needs bash on the host.
+- **A tmux session per pane.** Pane Settings' tmux session per pane (`sshTmux` in the shells file) starts the host in `tmux new -A -s termpaper-<pane id>`, so a reconnect attaches the same session again.
+- **Reconnect.** When ssh exits with 255 (the connection failed or dropped), the pane offers **Reconnect**, which starts the same host again in the same pane.
+
 #### Clipboard
 
 | Shortcut | Action |

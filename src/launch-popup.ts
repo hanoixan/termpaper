@@ -97,7 +97,16 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     const shells = document.createElement('div');
     shells.className = 'launch-shells';
     let first: HTMLButtonElement | null = null;
+    let group: string | null = null;
     for (const shell of o.shells) {
+      // A group's shells (SSH hosts) on a line of their own, under its heading.
+      if (shell.group && shell.group !== group) {
+        const head = document.createElement('div');
+        head.className = 'launch-group';
+        head.textContent = shell.group;
+        shells.appendChild(head);
+      }
+      group = shell.group ?? null;
       const b = button(shell.name, 'launch-button', () => finish({ kind: 'shell', shell }));
       b.prepend(shellIcon(shell));
       b.title = shell.path;

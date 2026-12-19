@@ -16,6 +16,7 @@ mod background_files;
 mod background_page;
 mod bar_cover;
 mod preview;
+mod ssh_hosts;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
 #[cfg(all(feature = "dev-harness", target_os = "linux"))]
@@ -271,6 +272,7 @@ async fn create_session(
     spawns: tauri::State<'_, spawn::app::Spawns>,
 ) -> Result<serde_json::Value, String> {
     let session_id = uuid::Uuid::new_v4().to_string();
+    let ssh_pane = pane_id.clone().unwrap_or_default();
     let env = spawn::app::pane_variables(pane_id, window.label());
     // Changed only on Windows, where a handed console is taken out of it.
     #[cfg_attr(not(windows), allow(unused_mut))]
@@ -314,7 +316,14 @@ async fn create_session(
                     .as_ref()
                     .map(|l| l.command.clone())
                     .unwrap_or_else(shell::detect_shell);
-                let shell_args = launch.as_ref().map(|l| l.args.clone()).unwrap_or_default();
+                // An SSH host's args are made for this pane (ssh_hosts.rs): its marks and tmux session.
+                let shell_args = launch
+                    .as_ref()
+                    .map(|l| match &l.ssh {
+                        Some(ssh) => ssh_hosts::args(ssh, &ssh_pane, &pty::remote_bash_hook()),
+                        None => l.args.clone(),
+                    })
+                    .unwrap_or_default();
                 // The pane's folder first (restored, or its split's); else the shell's own.
                 let cwd = cwd.or_else(|| launch.as_ref().and_then(|l| l.cwd.clone()));
                 // The shell's variables, then the pane's, which are Termpaper's and win.
@@ -810,6 +819,11 @@ fn list_shells(app: tauri::AppHandle) -> Vec<serde_json::Value> {
         .map(|s| {
             serde_json::json!({
                 "id": s.id, "name": s.name, "path": s.reference, "command": s.command,
+                // Its heading (`SSH` for ssh_hosts.rs's), and an SSH host's options.
+                "group": s.group,
+                "sshHost": s.ssh.as_ref().map(|x| x.host.clone()),
+                "sshMarks": s.ssh.as_ref().and_then(|x| x.marks),
+                "sshTmux": s.ssh.as_ref().map(|x| x.tmux),
                 // Its icon as a data: URL (shell.rs `icon_data_url`): its own, else the one made for it
                 // (`made_icons`); null when neither can be read.
                 "iconUrl": s.icon_file.as_deref().and_then(shell::icon_data_url),
@@ -1416,6 +1430,7 @@ fn app_commands() -> (
         pick_image_file,
         read_image_base64,
         preview::read_preview_text,
+        ssh_hosts::set_ssh_host_option,
         background_page::background_page_open,
         background_page::background_page_close,
         background_page::background_page_manifest,

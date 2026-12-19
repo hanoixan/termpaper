@@ -130,6 +130,7 @@
       "pick_image_file",
       "read_image_base64",
       "read_preview_text",
+      "set_ssh_host_option",
       "background_page_open",
       "background_page_close",
       "background_page_manifest",

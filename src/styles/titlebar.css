@@ -259,6 +259,14 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
   min-width: 80px;
   color: var(--tp-overlay0);
 }
+.shell-picker-group {
+  padding: 6px 14px 2px;
+  color: var(--tp-overlay0);
+  font-family: var(--tp-font-ui);
+  font-size: 11px;
+  border-top: 1px solid var(--tp-surface1);
+}
+
 .shell-picker-title {
   padding: 4px 14px 6px;
   color: var(--tp-overlay0);
