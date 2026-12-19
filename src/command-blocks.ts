@@ -17,7 +17,7 @@
 import type { IBuffer, IMarker } from '@xterm/xterm';
 import { typedSince } from './command-history';
 
-/** The private OSC the saved blocks ride in, after a pane's saved history. */
+/** The private OSC the saved blocks ride in, after a pane's saved history. @internal Exported for its tests. */
 export const BLOCKS_OSC = 1341;
 
 /** A pane keeps at most this many blocks, the oldest dropped first. */

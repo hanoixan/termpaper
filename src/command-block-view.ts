@@ -14,7 +14,7 @@ interface FoldHandle extends IDisposable {
 }
 type FoldingTerminal = Terminal & { registerFold?(start: IMarker, count: number): FoldHandle | undefined };
 
-/** What a block's mark says on hover. */
+/** What a block's mark says on hover. @internal Exported for its tests. */
 export function blockTitle(block: CommandBlock): string {
   const lines = [block.command ?? '(command not known)'];
   if (block.cwd) lines.push(`in ${block.cwd}`);
@@ -23,7 +23,7 @@ export function blockTitle(block: CommandBlock): string {
   return lines.join('\n');
 }
 
-/** `ms` as people say it: 0.25 s, 12 s, 3 min 4 s, 1 h 2 min. */
+/** `ms` as people say it: 0.25 s, 12 s, 3 min 4 s, 1 h 2 min. @internal Exported for its tests. */
 export function formatDuration(ms: number): string {
   if (ms < 10_000) return `${Math.round(ms / 10) / 100} s`;
   const s = Math.round(ms / 1000);
@@ -32,7 +32,7 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
-/** The mark's class for `block`'s exit. */
+/** The mark's class for `block`'s exit. @internal Exported for its tests. */
 export function exitClass(block: CommandBlock): string {
   return block.exit === null ? 'command-block-unknown' : block.exit === 0 ? 'command-block-ok' : 'command-block-failed';
 }
