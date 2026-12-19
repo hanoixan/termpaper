@@ -1,0 +1,79 @@
+{
+  "name": "command-blocks",
+  "title": "Command blocks (experimental)",
+  "description": "Experimental Command blocks: off by default, a pane keeps none; on (Settings > Experimental, at the next start), each command the shell marks (OSC 133, Termpaper's own prompt hook) is a block with a gutter mark colored by its exit; a block's output and command are copied, it folds to its command line and unfolds, the keys jump between blocks, and the blocks come back after a restart with the pane's history.",
+  "watches": ["src/command-blocks.ts", "src/command-block-view.ts", "src/split-view-keys.ts", "src/split-view-menu.ts", "src/split-view-leaf.ts", "src/split-view-types.ts", "src/keys/bindings.ts", "src/experimental.ts", "src/dev-harness/bridge.ts", "vendor/xterm/src/**", "src/styles/panes.css"],
+  "dependsOn": ["settings", "keys", "xterm", "pane-core", "app-shell"],
+  "steps": [
+    {
+      "id": "off-by-default",
+      "title": "Off by default: no blocks",
+      "text": "From the launch window, a tab in the Default shell. The flag is off, and a command run makes no block and no mark.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"commandBlocks\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "echo off-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^off-{{run}}", "timeoutMs": 10000 } },
+        { "method": "pane.commandBlocks", "expect": "^\\{\"blocks\":null\\}$" }
+      ],
+      "verify": "No mark shows at the command's row."
+    },
+    {
+      "id": "blocks-on",
+      "title": "On: each command a block, marked by its exit",
+      "text": "Turn Command blocks on and start again; run a command that succeeds and one that fails. Each is a block with its command and exit, and each has a mark.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "commandBlocks": true } }, "expect": "\"commandBlocks\":true" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "echo good-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^good-{{run}}", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "cmd /c exit 3" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo good-{{run}}\",\"exit\":0,\"folded\":false,\"row\":\\d+,\"output\":\"good-{{run}}\",\"marked\":true\\}.*\"command\":\"cmd /c exit 3\",\"exit\":[1-9]" },
+        { "method": "pane.commandBlocks", "expect": "\"marks\":[2-9]" }
+      ],
+      "verify": "A green mark at the echo's row and a red one at the failing command's; hovering a mark shows its command, folder, time and exit."
+    },
+    {
+      "id": "fold-and-jump",
+      "title": "Fold, unfold and jump",
+      "text": "Fold the latest block, unfold it, and jump to the previous block: the view scrolls to its row.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "echo fold-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^fold-{{run}}", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "pane.blockAction", "params": { "action": "foldBlock" } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo fold-{{run}}\",\"exit\":0,\"folded\":true" },
+        { "method": "harness.shot", "params": { "name": "folded" } },
+        { "method": "pane.blockAction", "params": { "action": "foldBlock" } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo fold-{{run}}\",\"exit\":0,\"folded\":false" },
+        { "method": "pane.blockAction", "params": { "action": "previousBlock" }, "expect": "\"viewportY\":\\d+" }
+      ],
+      "verify": "Folded, the echo's output row is gone from view and its mark is ringed; unfolded, it is back."
+    },
+    {
+      "id": "restored",
+      "title": "Blocks come back after a restart",
+      "text": "Start Termpaper again and reopen the last windows: the pane's blocks are back with its history.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "pattern": "restored", "timeoutMs": 20000 } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo good-{{run}}\",\"exit\":0" },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "commandBlocks": false } }, "expect": "\"commandBlocks\":false" }
+      ],
+      "verify": "The restored pane shows the marks of the commands run before."
+    }
+  ]
+}

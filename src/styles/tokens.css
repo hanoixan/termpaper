@@ -63,6 +63,8 @@
   --tp-chrome-text-hover: var(--tp-subtext1);
   --tp-chrome-focus: var(--tp-faint);
   /* The selection cursor and a rectangle selection (selection-cursor.ts) */
+  /* A command block's mark: succeeded (command-block-view.ts) */
+  --tp-block-ok: #a6e3a1;
   --tp-selection-cursor: yellow;
   --tp-selection-rect: rgba(255, 255, 0, 0.25);
   /* A pane's edge handle, and the new pane a pull from it previews (edge-split.ts) */
@@ -108,6 +110,7 @@
   --tp-content-button-border: rgba(76, 79, 105, 0.25);
   --tp-page-focus: rgba(30, 102, 245, 0.9);
   --tp-speaker: rgba(239, 241, 245, 0.9);
+  --tp-block-ok: #40a02b;
   --tp-selection-cursor: #df8e1d;
   --tp-selection-rect: rgba(223, 142, 29, 0.25);
   --tp-edge-pull: rgba(30, 102, 245, 0.3);

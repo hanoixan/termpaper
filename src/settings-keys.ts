@@ -13,7 +13,7 @@
  * the keyboard as with the mouse: each row's buttons are in the Tab order and the arrows' (settings-keynav.ts),
  * and a question takes the keyboard with its first answer.
  */
-import { ACTIONS, Bindings, chordNote, chordOf, onlyWithSelection, programUse, shownChord, type ActionDef, type ActionId, type KeyBindings } from './keys/bindings';
+import { ACTIONS, activeActions, Bindings, chordNote, chordOf, onlyWithSelection, programUse, shownChord, type ActionDef, type ActionId, type KeyBindings } from './keys/bindings';
 import { keyPlatform, type KeyPlatform } from './keys/clipboard-keys';
 
 /**
@@ -61,13 +61,13 @@ export class KeyboardSettings {
       + 'programs commonly use is added only once you confirm. The keys that open Settings, Pane Settings and Window '
       + 'Sets only open them: Esc closes them.';
     section.appendChild(hint);
-    for (const def of ACTIONS) section.appendChild(this.row(def));
+    for (const def of activeActions()) section.appendChild(this.row(def));
     const all = document.createElement('button');
     all.type = 'button';
     all.className = 'settings-key-reset-all';
     all.textContent = 'Reset all keys';
     all.addEventListener('click', () => this.ask((q) => all.after(q), 'Put back the default keys of every action?',
-      ['Put back all the defaults', () => this.commit({})], () => this.rows.get(ACTIONS[0]!.id)?.add));
+      ['Put back all the defaults', () => this.commit({})], () => this.rows.get(activeActions()[0]!.id)?.add));
     section.appendChild(all);
     this.resetAll = all;
     this.refresh();
@@ -120,7 +120,7 @@ export class KeyboardSettings {
   /** Each row's keys as in force, each with its −; ↺ only where the keys are not the defaults. */
   private refresh(): void {
     const b = this.bindings;
-    for (const def of ACTIONS) {
+    for (const def of activeActions()) {
       const row = this.rows.get(def.id)!;
       const chords = b.chords(def.id);
       const lines: HTMLElement[] = chords.map((chord) => {

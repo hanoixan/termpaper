@@ -67,6 +67,7 @@ import { appMenuCheck } from './app-menu-check';
 import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
 import { freezesMade } from '../freeze';
+import { runBlockAction } from '../split-view-keys';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1574,6 +1575,24 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'pane.commandHistory':
       // What the pane keeps for Previous Commands, and what its next layout save would write of it.
       return { commands: [...leafOf(tabs, params).commandHistory.commands] };
+    case 'pane.commandBlocks': {
+      // The pane's command blocks (experimental: command-block-view.ts); null while the flag is off.
+      const view = leafOf(tabs, params).commandBlocks;
+      if (!view) return { blocks: null };
+      return {
+        blocks: view.blocks.blocks.map((b) => ({
+          command: b.command, exit: b.exit, folded: b.folded, row: b.head.line,
+          output: view.blocks.outputText(b), marked: !!b.end,
+        })),
+        marks: leafOf(tabs, params).container.querySelectorAll('.command-block-mark').length,
+      };
+    }
+    case 'pane.blockAction': {
+      const view = leafOf(tabs, params).commandBlocks;
+      if (!view) throw new Error('no command blocks in this pane');
+      runBlockAction(view, textOf(params, 'action') as Parameters<typeof runBlockAction>[1]);
+      return { viewportY: leafOf(tabs, params).terminal.buffer.active.viewportY };
+    }
     case 'pane.headerText':
       return paneHeaderText(leafOf(tabs, params));
     case 'pane.glyph':

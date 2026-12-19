@@ -591,6 +591,10 @@ These shortcuts work wherever the keyboard is: a pane, a page in it, the tab str
 
 Between **Updates** and **About Termpaper**, **Experimental** lists features still being built, each with a checkbox, all off at first: **Command blocks**, **Recipes**, **Hints**, **SSH hosts** and **Themes**. A change takes effect when Termpaper next starts. They are saved in settings.json under `experimental`. A feature that is off is absent: none of its menu items, keys or settings show.
 
+#### Command blocks (experimental)
+
+With **Command blocks** on, each command the shell marks (its prompt marks, OSC 133: Termpaper's own prompt hook in bash, zsh and PowerShell, or the shell's own integration) is a block. A thin mark at the left of the command's row shows how it ended: green when it succeeded, red when it failed, gray when the shell did not say. Hovering the mark shows the command, its folder, how long it took and its exit status; clicking it folds the command's output to its command line, or unfolds it. Folded rows stay in the buffer: copying and saving still have them. The pane menu offers **Copy Command Output**, **Copy Command** and **Fold Command Output** for the block under the click (else the latest). **Ctrl+Shift+↑** and **Ctrl+Shift+↓** (**Cmd+↑** and **Cmd+↓** on the Mac) jump to the previous and next block; copying and folding by key can be bound in Settings > Keyboard. A pane's blocks are saved with its history and come back with it. cmd.exe, and a shell over ssh without Termpaper's hook, have none.
+
 ### Settings > Keyboard
 
 Settings' **Keyboard** section has **Key bindings**, closed at first (click it, or press Enter on it, to open it; a search opens it to show what it finds). It lists each of Termpaper's own actions with its list of keys, none, one or more: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. Each is shown as

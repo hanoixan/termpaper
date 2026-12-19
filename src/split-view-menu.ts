@@ -9,6 +9,8 @@ import { hidePaneMenu, showPaneMenu, type MenuPlace } from './pane-menu';
 import { getSettings } from './settings';
 import { copyFrom, pasteInto, typeCommand } from './split-view-keys';
 import type { ViewLeaf } from './split-view-types';
+import { copyText } from './clipboard';
+import type { CommandBlock } from './command-blocks';
 
 /** What the pane menu does in the tree (split-view.ts). */
 interface LeafMenuHost {
@@ -22,6 +24,17 @@ interface LeafMenuHost {
   onSaveTemplate: ((x: number, y: number) => void) | null;
   /** "Save Window as Preset…" chosen at (x, y); none, not offered. */
   onSavePreset: ((x: number, y: number) => void) | null;
+}
+
+/** The command block on the row a click at `place` was over, or null (a key's menu, or no block there). */
+function blockAtPlace(leaf: ViewLeaf, place: MenuPlace): CommandBlock | null {
+  if (!leaf.commandBlocks || !('at' in place)) return null;
+  const screen = leaf.terminal.element?.querySelector('.xterm-screen');
+  if (!screen) return null;
+  const box = screen.getBoundingClientRect();
+  if (place.at.y < box.top || place.at.y >= box.bottom || box.height <= 0) return null;
+  const row = Math.floor(((place.at.y - box.top) / box.height) * leaf.terminal.rows) + leaf.terminal.buffer.active.viewportY;
+  return leaf.commandBlocks.blocks.blockAt(row);
 }
 
 /**
@@ -42,6 +55,17 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
     // Its previous commands (Settings' Remember previous commands): one chosen is pasted at the prompt, never run.
     if (getSettings().rememberCommands) {
       menu.dropdown('Previous Commands', leaf.commandHistory.commands.map((command) => [command, () => typeCommand(leaf, command)]), 'None yet');
+    }
+
+    // The command block under the click, else the latest (experimental: command-block-view.ts).
+    const blocks = leaf.commandBlocks;
+    const block = blocks ? blockAtPlace(leaf, place) ?? blocks.target() : null;
+    if (blocks && block) {
+      menu.divider();
+      const output = blocks.blocks.outputText(block);
+      if (output) menu.item('Copy Command Output', () => copyText(output, 'copy a command block'));
+      if (block.command) menu.item('Copy Command', () => copyText(block.command!, 'copy a command block'));
+      if (output || block.folded) menu.item(block.folded ? 'Unfold Command Output' : 'Fold Command Output', () => { blocks.toggleFold(block); });
     }
 
     menu.divider();
