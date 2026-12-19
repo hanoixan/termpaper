@@ -138,10 +138,10 @@ export class SettingsPanel {
     buildAdvancedSection(ctx);
     // Where Termpaper updates itself.
     if (platform.updates) buildUpdatesSection(ctx, platform.updates);
+    // The experimental features (experimental.ts), between Updates and About; none declared, no section.
+    const experimental = buildExperimentalSection(ctx);
     // Termpaper's version and licenses (the macOS menu bar's About Termpaper opens here: openAbout).
     buildAboutSection(ctx);
-    // The experimental features (experimental.ts), at the very bottom; none declared, no section.
-    const experimental = buildExperimentalSection(ctx);
     this.loaders = { experimental, panes, font, colors, window: windowSection, startup };
 
     // Said while a search finds nothing.

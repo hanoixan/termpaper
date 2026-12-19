@@ -2,8 +2,8 @@
 
 The owner's request ("Feature flags", in the project's private task list): a feature can call itself experimental, so that it can be
 turned on or off in the config, read at the next start. Experimental features sit in an `experimental`
-section and are off by default. The section shows in settings.json and, at the bottom of the Settings
-panel, as Experimental.
+section and are off by default. The section shows in settings.json and, in the Settings panel between
+Updates and About Termpaper, as Experimental.
 
 ## Mechanism
 
@@ -17,7 +17,7 @@ the file the two sides already share. Each flag is:
 `build.rs` checks each flag: the id is camelCase and used once, the label and description are not empty,
 and the sides are `"ts"` and/or `"rust"`. It then writes `EXPERIMENTAL_FLAGS` for both sides,
 `crate::contract::EXPERIMENTAL_FLAGS` and `src/generated/contract.ts`, the latter with an `ExperimentalId`
-type of the ids. A `cargo check` brings the generated file up to date. No flag ships today.
+type of the ids. A `cargo check` brings the generated file up to date. Declared today (2026-12-19), all off: `commandBlocks`, `recipes`, `hints`, `sshHosts` and `themes`, the five picks of the competitor audit.
 
 **settings.json.** The key is `experimental.<id>`, a boolean in the `experimental` object:
 
@@ -43,7 +43,7 @@ in Settings says "Takes effect when Termpaper next starts." The flags turned on 
 | TS | `experimentalFlags()` | The declared flags, in contract order (the Settings section). |
 | Rust | `experimental::enabled(id)` | The run's value. In debug builds it asserts that the flag declares `"rust"`. |
 
-**Settings.** `SettingsPanel.addExperimental` adds the Experimental group last, after Updates. It has one
+**Settings.** `SettingsPanel.addExperimental` adds the Experimental group after Updates and before About Termpaper (the owner's placement, 2026-12-19). It has one
 checkbox per flag (`data-setting="experimental.<id>"`), the flag's description, and the restart note.
 Search finds a row by its label and by "Experimental". With no flags declared, the group and its
 table-of-contents entry are not made. The checkboxes show the saved values, which may differ from the
