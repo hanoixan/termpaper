@@ -314,3 +314,59 @@ html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--
 .command-block-mark.command-block-ok { background: var(--tp-block-ok); }
 .command-block-mark.command-block-failed { background: var(--tp-red); }
 .command-block-mark.command-block-folded { box-shadow: 0 0 0 1px currentColor; height: 140%; }
+
+/* A recipe's form over its pane (experimental: recipes/recipe-form.ts). */
+.recipe-form {
+  position: absolute;
+  top: 28px;
+  right: 12px;
+  z-index: 40;
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100% - 40px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  background: var(--tp-mantle);
+  color: var(--tp-text);
+  font: 12px system-ui, sans-serif;
+  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+}
+.recipe-form-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.recipe-form-description { color: var(--tp-subtext0); margin-bottom: 8px; white-space: pre-wrap; }
+.recipe-form-param { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.recipe-form-param-name { flex: 0 0 30%; overflow: hidden; text-overflow: ellipsis; }
+.recipe-form-input {
+  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 3px;
+  background: var(--tp-base);
+  color: var(--tp-text);
+  font: 12px ui-monospace, monospace;
+}
+.recipe-save-form .recipe-form-input { margin: 4px 0; }
+.recipe-form-steps {
+  margin: 8px 0;
+  padding: 6px 8px;
+  border-radius: 3px;
+  background: var(--tp-base);
+  font: 12px ui-monospace, monospace;
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow: auto;
+}
+.recipe-form-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+.recipe-form-button {
+  padding: 3px 12px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 3px;
+  background: var(--tp-surface0);
+  color: var(--tp-text);
+  font: 12px system-ui, sans-serif;
+  cursor: pointer;
+}
+.recipe-form-button:disabled { opacity: 0.5; cursor: default; }

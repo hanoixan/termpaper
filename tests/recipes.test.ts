@@ -1,0 +1,148 @@
+// @vitest-environment node
+import { describe, it, expect } from 'vitest';
+import { Terminal } from '@xterm/headless';
+import { parseRecipe, fillStep, stepShellOf, stepsFor, recipeFileName, recipeText } from '../src/recipes/recipe';
+import { RecipeRunner, linesOf } from '../src/recipes/runner';
+import { installLibrary, RecipeStore, type RecipeFiles } from '../src/recipes/store';
+import { libraryFor } from '../src/recipes/library';
+import { runNotice } from '../src/recipes/pane-recipes';
+
+const RECIPE = `# Deploy a branch
+
+Builds {{branch}} and ships it.
+
+\`\`\`sh
+git switch {{branch}}
+make deploy ENV={{env:staging}}
+\`\`\`
+
+Some notes.
+
+\`\`\`pwsh
+git switch {{branch}}
+./deploy.ps1 -Env {{env}}
+\`\`\`
+
+\`\`\`text
+not a step {{nope}}
+\`\`\`
+`;
+
+describe('a recipe file', () => {
+  it('has its title, description, steps by shell and parameters with defaults', () => {
+    const r = parseRecipe('deploy', RECIPE);
+    expect(r.title).toBe('Deploy a branch');
+    expect(r.description).toBe('Builds {{branch}} and ships it.');
+    expect(r.steps.map((s) => s.shell)).toEqual(['sh', 'pwsh']);
+    expect(r.params).toEqual([{ name: 'branch', default: '' }, { name: 'env', default: 'staging' }]);
+  });
+
+  it('fills parameters with values, else their defaults', () => {
+    expect(fillStep('make ENV={{env:staging}} B={{b}}', { b: 'x' })).toBe('make ENV=staging B=x');
+    expect(fillStep('a {{env}}', { env: 'prod' })).toBe('a prod');
+  });
+
+  it('takes a title from the name and no steps from a file without fences, and reads CRLF', () => {
+    const r = parseRecipe('plain', 'just text\r\nmore');
+    expect(r.title).toBe('plain');
+    expect(r.steps).toEqual([]);
+    expect(parseRecipe('w', '```cmd\r\ndir\r\n```\r\n').steps).toEqual([{ shell: 'cmd', text: 'dir' }]);
+  });
+
+  it('picks the steps for the pane\'s shell', () => {
+    const r = parseRecipe('deploy', RECIPE);
+    expect(stepShellOf('C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('pwsh');
+    expect(stepShellOf('/bin/zsh')).toBe('sh');
+    expect(stepShellOf('C:\\Windows\\System32\\cmd.exe')).toBe('cmd');
+    expect(stepShellOf(null)).toBeNull();
+    expect(stepsFor(r, 'pwsh').map((s) => s.shell)).toEqual(['pwsh']);
+    expect(stepsFor(r, null)).toHaveLength(2);
+  });
+
+  it('makes a safe file name from a title, and writes a one-step recipe', () => {
+    expect(recipeFileName('  ../Deploy: *prod*  ')).toBe('Deploy prod');
+    expect(recipeFileName('...')).toBe('');
+    expect(parseRecipe('x', recipeText('Show {{dir}}', 'sh', 'ls {{dir:.}}')).steps).toEqual([{ shell: 'sh', text: 'ls {{dir:.}}' }]);
+  });
+
+  it('has a starting library that parses on every platform, each with a step', () => {
+    for (const platform of ['windows', 'mac', 'linux'] as const) {
+      for (const [name, text] of Object.entries(libraryFor(platform))) {
+        expect(recipeFileName(name)).toBe(name);
+        expect(parseRecipe(name, text).steps.length).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+function memoryFiles(start: Record<string, string> = {}): RecipeFiles & { files: Record<string, string> } {
+  const files = { ...start };
+  return {
+    files,
+    list: async () => Object.keys(files).filter((p) => p.startsWith('recipes/')).map((p) => p.slice(8, -3)).sort(),
+    read: async (p) => files[p] ?? null,
+    write: async (p, d) => { files[p] = d; },
+  };
+}
+
+describe('the recipe store', () => {
+  it('writes the starting library once, never over the user\'s, and not again once deleted', async () => {
+    const fs = memoryFiles({ 'recipes/a.md': '# mine' });
+    expect(await installLibrary(fs, { a: '# lib a', b: '# lib b' })).toEqual(['b']);
+    expect(fs.files['recipes/a.md']).toBe('# mine');
+    delete fs.files['recipes/b.md'];
+    expect(await installLibrary(fs, { a: '# lib a', b: '# lib b', c: '# new' })).toEqual(['c']);
+    expect(fs.files['recipes/b.md']).toBeUndefined();
+  });
+
+  it('lists, reads and saves', async () => {
+    const fs = memoryFiles();
+    const store = new RecipeStore(fs, { one: '# One\n```sh\necho 1\n```\n' });
+    expect(await store.names()).toEqual(['one']);
+    expect((await store.read('one'))!.title).toBe('One');
+    expect(await store.save('Two: things', '# Two')).toBe('Two things');
+    expect(await store.names()).toEqual(['Two things', 'one']);
+    expect(await store.read('missing')).toBeNull();
+  });
+});
+
+const write = (term: Terminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+const PROMPT = '\x1b]133;A\x07$ \x1b]133;B\x07';
+
+describe('a recipe run', () => {
+  /** A pane whose "shell" answers each line: `fail` exits 1, anything else 0. */
+  function shell() {
+    const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
+    const sent: string[] = [];
+    const runner = new RecipeRunner(term as never, (text) => {
+      sent.push(text);
+      const code = text.startsWith('fail') ? 1 : 0;
+      setTimeout(() => { void write(term, `${text.trim()}\r\n\x1b]133;C\x07out\r\n\x1b]133;D;${code}\x07${PROMPT}`); }, 0);
+    });
+    return { term, sent, runner };
+  }
+
+  it('cannot run before the shell marks a prompt', async () => {
+    const { runner } = shell();
+    expect(runner.canRun).toBe(false);
+    expect(await runner.run(['echo 1'])).toEqual({ kind: 'stopped', ran: 0 });
+  });
+
+  it('types each line once the last ended, and stops at a failure', async () => {
+    const { term, sent, runner } = shell();
+    await write(term, PROMPT);
+    expect(runner.canRun).toBe(true);
+    expect(await runner.run(['echo 1', 'echo 2'])).toEqual({ kind: 'done', ran: 2 });
+    expect(await runner.run(['fail now', 'echo never'])).toEqual({ kind: 'failed', ran: 1, line: 'fail now', exit: 1 });
+    expect(sent).toEqual(['echo 1\r', 'echo 2\r', 'fail now\r']);
+  });
+
+  it('splits steps into lines, leaving blanks and comments out', () => {
+    expect(linesOf(['a\n\n# note\nb', 'c'])).toEqual(['a', 'b', 'c']);
+  });
+
+  it('says why a run stopped', () => {
+    expect(runNotice('Deploy', { kind: 'failed', ran: 1, line: 'make', exit: 2 })).toBe('Deploy: stopped, "make" failed with 2.');
+    expect(runNotice('Deploy', { kind: 'done', ran: 2 })).toBeNull();
+  });
+});

@@ -20,6 +20,7 @@ import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import type { CommandBlockView } from './command-block-view';
+import type { RecipeRunner } from './recipes/runner';
 import { serializedFirstRow } from './command-blocks';
 import { PaneBackdrop } from './pane-backdrop';
 import type { PaneBackground } from './layout';
@@ -91,6 +92,8 @@ export interface ViewLeaf extends PaneMeta {
   commandHistory: CommandHistory;
   /** Its commands as blocks (experimental `commandBlocks`, command-block-view.ts); absent while the flag is off. */
   commandBlocks?: CommandBlockView;
+  /** Runs recipes at its prompt (experimental `recipes`, recipes/runner.ts); absent while the flag is off. */
+  recipes?: RecipeRunner;
   /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
   backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
