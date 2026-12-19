@@ -16,6 +16,8 @@
  * the pane's own from then on.
  */
 
+import { isExperimentalEnabled } from './experimental';
+import { setSshOption } from './ssh/ssh-pane';
 import { optionsOf, PageOptionsArea, withOptions } from './background-options';
 import { FileArrows } from './background-files';
 import { listShells, pickerEntries, pickShell } from './shell-picker';
@@ -420,6 +422,21 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   };
   row('startCwd', 'Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
   row('initialCommand', 'Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
+
+  // An SSH host's options (experimental: ssh/ssh-pane.ts), kept in the user's shells file for every pane
+  // of the host, from its next connection.
+  const host = current();
+  if (host?.sshHost && isExperimentalEnabled('sshHosts')) {
+    const check = (key: 'sshMarks' | 'sshTmux', on: boolean) => {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = on;
+      box.addEventListener('change', () => { setSshOption(host, key, box.checked).catch(warnWith('ssh', 'Could not keep the option:')); });
+      return box;
+    };
+    row('sshMarks', 'Prompt marks over ssh', check('sshMarks', host.sshMarks === true));
+    row('sshTmux', 'tmux session per pane', check('sshTmux', host.sshTmux === true));
+  }
 
   const note = document.createElement('div');
   note.className = 'pane-config-note';

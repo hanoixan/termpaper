@@ -5,6 +5,7 @@
  * between windows (tab-carry.ts), saved, parked and checkpointed (tab-persistence.ts), and dragged and
  * dropped (tab-drop.ts).
  */
+import { sshPaneExited } from './ssh/ssh-pane';
 import { attachStripWheel } from './strip-wheel';
 import { newWindowOptions } from './window-options';
 import { setText } from './set-text';
@@ -689,6 +690,10 @@ export class TabManager {
     // Closed already if the user closed it while its last output was parsed.
     paneExited(leaf, code, () => {
       if (this.sessionMap.get(sessionId) === leaf) tab?.viewTree.closePane(leaf);
+    });
+    // An SSH host's dropped connection (experimental: ssh/ssh-pane.ts) offers Reconnect in place.
+    sshPaneExited(leaf, code, () => {
+      tab?.viewTree.restorePane(leaf).catch(warnWith('ssh', 'Could not reconnect:'));
     });
   }
 

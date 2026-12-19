@@ -25,6 +25,7 @@ import { CommandBlockView } from './command-block-view';
 import { RecipeRunner } from './recipes/runner';
 import { refreshRecipeNames } from './recipes/pane-recipes';
 import { paneHints } from './hints/hint-actions';
+import { sshPaneStarted } from './ssh/ssh-pane';
 import { isExperimentalEnabled } from './experimental';
 import { PaneBackdrop } from './pane-backdrop';
 import { StartupInput } from './startup-input';
@@ -421,6 +422,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
 
   // Hints (experimental: hints/): absent while the flag is off.
   if (isExperimentalEnabled('hints')) leaf.hints = paneHints(leaf);
+  // SSH hosts (experimental: ssh/ssh-pane.ts): a host not yet asked about asks about its prompt marks.
+  if (isExperimentalEnabled('sshHosts')) sshPaneStarted(leaf);
 
   // Released in this order (disposeLeafParts): the protocol before the segment manager, whose frames
   // its line feed handler removes through it; the terminal last.

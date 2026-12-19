@@ -49,6 +49,24 @@ pub struct Entry {
     pub full_path: Option<bool>,
     pub hidden: Option<bool>,
     pub order: Option<f64>,
+    /// The heading it is listed under (`SSH` for ssh_hosts.rs's), none for the plain list.
+    pub group: Option<String>,
+    /// An SSH host's name (ssh_hosts.rs): its pane starts `ssh` for it, with its options below.
+    pub ssh_host: Option<String>,
+    /// Prompt marks over ssh: true or false once the user has said, none before (asked at its first pane).
+    pub ssh_marks: Option<bool>,
+    /// A tmux session per pane on the remote.
+    pub ssh_tmux: Option<bool>,
+}
+
+/// An SSH host's options, as a shell carries them (ssh_hosts.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ssh {
+    pub host: String,
+    /// ssh's own options before the host (the entry's `args`: `-F` for another config).
+    pub options: Vec<String>,
+    pub marks: Option<bool>,
+    pub tmux: bool,
 }
 
 /// A shell as offered: what the menus list and a pane starts.
@@ -68,12 +86,14 @@ pub struct Shell {
     pub icon_file: Option<PathBuf>,
     /// What a pane, a window set or Settings' Default shell keeps for it (`reference_of`).
     pub reference: String,
+    pub group: Option<String>,
+    pub ssh: Option<Ssh>,
 }
 
 impl Shell {
     /// Whether it starts as its program alone, as every shell did before shells files.
     pub fn plain(&self) -> bool {
-        self.args.is_empty() && self.env.is_empty() && self.cwd.is_none()
+        self.ssh.is_none() && self.args.is_empty() && self.env.is_empty() && self.cwd.is_none()
     }
 }
 
@@ -217,6 +237,10 @@ fn entry(item: &Value) -> Result<Entry, String> {
         full_path: flag("fullPath")?,
         hidden: flag("hidden")?,
         order,
+        group: text("group")?,
+        ssh_host: text("sshHost")?,
+        ssh_marks: flag("sshMarks")?,
+        ssh_tmux: flag("sshTmux")?,
         id,
     })
 }
@@ -265,6 +289,10 @@ fn overlay(base: &mut Entry, over: Entry) {
     take(&mut base.full_path, over.full_path);
     take(&mut base.hidden, over.hidden);
     take(&mut base.order, over.order);
+    take(&mut base.group, over.group);
+    take(&mut base.ssh_host, over.ssh_host);
+    take(&mut base.ssh_marks, over.ssh_marks);
+    take(&mut base.ssh_tmux, over.ssh_tmux);
 }
 
 /// The shells offered on `platform` from the merged entries: not hidden, for this platform, and (unless
@@ -328,6 +356,13 @@ pub fn resolve(
                 .as_deref()
                 .and_then(|icon| icon_path(icon, e.icon_base.as_deref())),
             reference: String::new(),
+            group: e.group.clone(),
+            ssh: e.ssh_host.clone().map(|host| Ssh {
+                host,
+                options: e.args.clone().unwrap_or_default(),
+                marks: e.ssh_marks,
+                tmux: e.ssh_tmux.unwrap_or(false),
+            }),
         };
         shell.reference = reference_of(&shell);
         shells.push((e.order.unwrap_or(0.0), shell));
@@ -400,6 +435,8 @@ pub struct Files<'a> {
     pub user: UserFile,
     pub user_label: &'a str,
     pub user_dir: Option<&'a Path>,
+    /// Shells made rather than read (ssh_hosts.rs): over the shipped ones, under the user's.
+    pub made: Vec<Entry>,
 }
 
 fn with_icon_base(mut entries: Vec<Entry>, dir: Option<&Path>) -> Vec<Entry> {
@@ -427,6 +464,7 @@ pub fn load(
         user,
         user_label,
         user_dir,
+        made,
     } = files;
     let mut problems = Vec::new();
     let base = match parse(shipped, shipped_label) {
@@ -458,7 +496,7 @@ pub fn load(
             }
         },
     };
-    let (mut shells, mut p) = resolve(&merge(base, own), platform, locate);
+    let (mut shells, mut p) = resolve(&merge(merge(base, made), own), platform, locate);
     problems.append(&mut p);
     for shell in &mut shells {
         if let Some(file) = &shell.icon_file {
@@ -530,6 +568,7 @@ mod tests {
             user,
             user_label: "mine.json",
             user_dir: Some(Path::new(USER_DIR)),
+            made: Vec::new(),
         }
     }
 
@@ -608,6 +647,7 @@ mod tests {
                 hidden: Some(false),
                 order: Some(-1.0),
                 icon_base: None,
+                ..Entry::default()
             }
         );
     }

@@ -82,6 +82,7 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         user,
         user_label: &user_label,
         user_dir,
+        made: crate::ssh_hosts::from_home(user_dir),
     };
     let (shells, problems) = shell_config::load(
         files,
@@ -235,6 +236,8 @@ pub struct Launch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub cwd: Option<String>,
+    /// An SSH host's options (ssh_hosts.rs): its args are made from them for the pane.
+    pub ssh: Option<shell_config::Ssh>,
 }
 
 /// The launch for `reference`: the listed shell it names (shell_config::launch_for), else its command
@@ -248,6 +251,7 @@ pub fn launch_for(app: &tauri::AppHandle, reference: &str) -> Launch {
             args: shell.args.clone(),
             env: shell.env.clone(),
             cwd: shell.cwd.clone(),
+            ssh: shell.ssh.clone(),
         },
         None => {
             // A path with a "#" of its own (`/opt/c#sh`) is no `command#id`: started whole.
@@ -266,6 +270,7 @@ pub fn launch_for(app: &tauri::AppHandle, reference: &str) -> Launch {
                 args: Vec::new(),
                 env: Vec::new(),
                 cwd: None,
+                ssh: None,
             }
         }
     }
