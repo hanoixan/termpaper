@@ -106,6 +106,7 @@ export const APP_COMMANDS = [
   'set_aside_settings',
   'pick_image_file',
   'read_image_base64',
+  'read_preview_text',
   'background_page_open',
   'background_page_close',
   'background_page_manifest',
@@ -195,7 +196,7 @@ export interface ExperimentalFlag {
 export const EXPERIMENTAL_FLAGS = [
   { id: "commandBlocks", label: "Command blocks", description: "Marks each command and its output as a block you can jump to, copy and fold.", sides: ['ts'] },
   { id: "recipes", label: "Recipes", description: "Saved, parameterized commands from recipes/*.md, run from the pane menu.", sides: ['ts', 'rust'] },
-  { id: "hints", label: "Hints", description: "A key that labels URLs, paths, hashes and more on screen, to open, copy or preview by keyboard.", sides: ['ts'] },
+  { id: "hints", label: "Hints", description: "A key that labels URLs, paths, hashes and more on screen, to open, copy or preview by keyboard.", sides: ['ts', 'rust'] },
   { id: "sshHosts", label: "SSH hosts", description: "Hosts from ~/.ssh/config listed as shells, with Reconnect when a connection drops.", sides: ['ts', 'rust'] },
   { id: "themes", label: "Themes", description: "Save a look (colors, font, cursor, background) by name and apply it to a window or pane.", sides: ['ts', 'rust'] },
 ] as const satisfies readonly ExperimentalFlag[];

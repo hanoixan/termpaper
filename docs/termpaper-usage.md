@@ -623,6 +623,17 @@ The defaults are each platform's: Paste's are Ctrl+V and Ctrl+Shift+V on Windows
 
 Standard terminal input is active. The following shortcuts are intercepted before reaching the shell.
 
+#### Hints (experimental)
+
+With **Hints** on in Settings > Experimental (it applies at the next start), **Ctrl+Shift+Space** (Shift+Cmd+Space on the Mac; change it in Settings > Keyboard) labels what the pane shows with one or two letters: URLs, email addresses, paths (absolute, from `~`, or relative to the pane's folder), `file:line[:col]`, git hashes and IP addresses. Type a label to act on its match:
+
+- a URL or an email opens as a Ctrl+click on it would, asked about or refused the same way;
+- a path opens as a file link, except an image or a short text file (Markdown included), which shows in a panel over the pane (Escape or a click closes it);
+- `file:line` opens in your editor when `hintsEditorUrl` in settings.json names one (for example `vscode://file/{file}:{line}:{col}`), otherwise as its path;
+- a hash or an IP address is copied.
+
+Hold Shift with the label to copy any match instead. Escape, or a key that is no label, leaves without acting. Add patterns of your own in settings.json as `hintPatterns`, each `{ "pattern": "<regular expression>", "action": "open" | "copy" | "editor" | "preview" }`; they are matched before the built-in ones.
+
 #### Clipboard
 
 | Shortcut | Action |

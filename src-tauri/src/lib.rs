@@ -15,6 +15,7 @@ mod backend;
 mod background_files;
 mod background_page;
 mod bar_cover;
+mod preview;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
 #[cfg(all(feature = "dev-harness", target_os = "linux"))]
@@ -1414,6 +1415,7 @@ fn app_commands() -> (
         config::set_aside_settings,
         pick_image_file,
         read_image_base64,
+        preview::read_preview_text,
         background_page::background_page_open,
         background_page::background_page_close,
         background_page::background_page_manifest,

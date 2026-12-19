@@ -370,3 +370,33 @@ html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--
   cursor: pointer;
 }
 .recipe-form-button:disabled { opacity: 0.5; cursor: default; }
+
+/* Hints (experimental: hints/hint-mode.ts): each match underlined, its label at its start; and a file's preview. */
+.hint-layer { position: absolute; inset: 0; pointer-events: none; z-index: 30; }
+.hint-match { position: absolute; box-sizing: border-box; border-bottom: 2px solid var(--tp-selection-cursor); }
+.hint-label {
+  position: absolute;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: var(--tp-selection-cursor);
+  color: var(--tp-base);
+  font: bold 11px ui-monospace, monospace;
+  line-height: 1.3;
+}
+.hint-label-out { opacity: 0.25; }
+.hint-preview {
+  position: absolute;
+  inset: 28px 12px 12px 12px;
+  z-index: 40;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  background: var(--tp-mantle);
+  color: var(--tp-text);
+  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+  outline: none;
+}
+.hint-preview-title { font: 12px system-ui, sans-serif; color: var(--tp-subtext0); margin-bottom: 6px; overflow-wrap: anywhere; }
+.hint-preview-image { max-width: 100%; max-height: calc(100% - 24px); object-fit: contain; }
+.hint-preview-text { margin: 0; font: 12px ui-monospace, monospace; white-space: pre-wrap; }

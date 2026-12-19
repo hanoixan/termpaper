@@ -15,6 +15,7 @@ import {
   type FocusOutlineStyle,
 } from './tab-look';
 import { experimentalDefaults, parseExperimental } from './experimental';
+import { parseHintPatterns, type UserPattern } from './hints/patterns';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 import { themeMode, themeSettingOf, type ThemeSetting } from './theme';
 import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type ColorSchemeSetting } from './color-scheme';
@@ -191,6 +192,16 @@ export interface Settings {
   shiftRightClickToProgram: boolean;
   /** Each pane keeps the commands typed at its prompt, as its shell marks them, in its menu (command-history.ts). */
   rememberCommands: boolean;
+  /**
+   * Hints' own patterns (experimental `hints`, hints/patterns.ts): each a regular expression and what choosing a
+   * match does (open, copy, editor, preview). Edited in settings.json.
+   */
+  hintPatterns: UserPattern[];
+  /**
+   * The URL a hint's file:line opens (experimental `hints`), with {file}, {line} and {col}: an editor's own
+   * scheme, such as vscode://file/{file}:{line}:{col}. Empty: the file opens as a path does.
+   */
+  hintsEditorUrl: string;
   /** A program may set the clipboard with OSC 52 (osc52.ts): on by default; off, such a set is refused. Reading it is never allowed. */
   programsSetClipboard: boolean;
   /**
@@ -263,6 +274,8 @@ const DEFAULTS: Readonly<Settings> = {
   shiftRightClickToProgram: false,
   programsSetClipboard: true,
   rememberCommands: false,
+  hintPatterns: [],
+  hintsEditorUrl: '',
   experimental: experimentalDefaults(),
   frozenContentCapture: 'page',
 };
@@ -321,6 +334,7 @@ export function parseSettings(raw: string): Settings {
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
   merged.keyBindingLists = parseKeyBindings((parsed as Record<string, unknown>).keyBindingLists);
   merged.experimental = parseExperimental((parsed as Record<string, unknown>).experimental);
+  merged.hintPatterns = parseHintPatterns((parsed as Record<string, unknown>).hintPatterns);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   merged.theme = themeSettingOf(merged.theme);

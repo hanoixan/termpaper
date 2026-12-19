@@ -64,7 +64,7 @@ export function handleMiniSplitKey(host: PaneKeyHost, event: KeyboardEvent, leaf
   // selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
   if (leaf.fontKeys.handle(event)) return true;
   if (leaf.clipboardKeys.handle(event)) return true;
-  if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks()) && !bindings().actionOf(event)) return false;
+  if (!event.altKey && !leaf.selectionCursor.active && !leaf.hints?.active && !isPaneMenuKey(event, macClicks()) && !bindings().actionOf(event)) return false;
   return handleKeyAccelerator(host, event, leaf);
 }
 
@@ -121,6 +121,20 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
     if (event.type === 'keydown') {
       event.preventDefault();
       runBlockAction(blocks, blockAction as (typeof BLOCK_ACTIONS)[number]);
+    }
+    return true;
+  }
+
+  // Hints (experimental: hints/): their key labels what is shown; while shown, they take the keys.
+  const hints = leaf.hints;
+  if (hints?.active) return hints.handleKey(event);
+  if (hints && keys.matches('hints', event)) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      if (!event.repeat) {
+        leaf.keys.releaseAll();
+        if (!hints.enter()) leaf.input.notice('Nothing to label here.');
+      }
     }
     return true;
   }
