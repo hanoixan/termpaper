@@ -2,6 +2,8 @@
  * Settings in the window: the Settings panel and the gear that opens it, Updates, the background
  * webpage behind the panes, and what a settings change redraws (every pane, the tab strip, Mica).
  */
+import { paneLook, refreshThemes } from '../themes/pane-themes';
+import { isExperimentalEnabled } from '../experimental';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { BackgroundPage, hearSound, type SoundFrame } from '../background-page';
 import { applyChrome } from '../chrome';
@@ -119,6 +121,8 @@ export function wireSettingsChanges(ctx: WindowContext): void {
     const strip = leaf.miniSplit.terminal;
     strip?.refresh(0, strip.rows - 1);
   }));
+  // Themes (experimental: themes/): read at the start, for the panes that name one.
+  if (isExperimentalEnabled('themes')) refreshThemes().catch(warnWith('themes', 'Could not read the themes:'));
   setOnSettingsChanged((settings) => {
     // Settings > Keyboard changed: the pages are told which keys are Termpaper's now.
     if (settings.keyBindingLists !== keysTold) {
@@ -138,15 +142,23 @@ export function wireSettingsChanges(ctx: WindowContext): void {
       // Its text over a background or not, as it changes (pane-backdrop.ts tells the renderers).
       leaf.backdrop.apply(settings);
       leaf.scrollBar.apply(scrollBar);
-      applyColors(terminal, theme, themeText, transform);
-      applyTerminalPadding(terminal, settings.terminalPadding);
-      const family = fontStack(settings.fontFamily);
+      // A pane's own theme (experimental: themes/pane-themes.ts): its colors, font, cursor and padding.
+      const own = paneLook(leaf, settings);
+      if (own) {
+        const ownTheme = computeTerminalTheme(own);
+        applyColors(terminal, ownTheme, JSON.stringify(ownTheme), terminalColorTransform(own));
+      } else {
+        applyColors(terminal, theme, themeText, transform);
+      }
+      const look = own ?? settings;
+      applyTerminalPadding(terminal, look.terminalPadding);
+      const family = fontStack(look.fontFamily);
       if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;
-      const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
+      const { size } = paneFontSize(look.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
-      applyCursor(terminal, settings);
-      if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, settings);
+      applyCursor(terminal, look);
+      if (leaf.miniSplit.terminal) applyCursor(leaf.miniSplit.terminal, look);
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();

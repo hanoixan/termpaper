@@ -2,6 +2,8 @@
  * A pane's menu (Shift+right click, the menu key): copy and paste, its previous commands, splits,
  * removing and restarting it, window audio, Pane Settings, and saving the tab or window.
  */
+import { currentWindowTheme, setPaneTheme, setWindowTheme, themeNames } from './themes/pane-themes';
+import { isExperimentalEnabled } from './experimental';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { warnWith } from './log';
@@ -61,6 +63,16 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
     if (leaf.recipes) {
       menu.dropdown('Recipes', recipeNames().map((name) => [name, () => { openRecipe(leaf, name).catch(warnWith('recipes', 'Could not open a recipe:')); }]), 'None yet');
       refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));
+    }
+
+    // Themes (experimental: themes/): this pane's, or every pane's in the window; the window's look first.
+    if (isExperimentalEnabled('themes')) {
+      const choices = (set: (name: string | null) => void, current: string | null | undefined): [string, () => void][] => [
+        [`${current ? '' : '✓ '}Window's Settings`, () => set(null)],
+        ...themeNames().map((name): [string, () => void] => [`${current === name ? '✓ ' : ''}${name}`, () => set(name)]),
+      ];
+      menu.dropdown('Pane Theme', choices((name) => setPaneTheme(leaf, name), leaf.theme), 'None yet');
+      menu.dropdown('Window Theme', choices((name) => setWindowTheme(name), currentWindowTheme()), 'None yet');
     }
 
     // The command block under the click, else the latest (experimental: command-block-view.ts).

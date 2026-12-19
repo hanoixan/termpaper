@@ -17,7 +17,7 @@ import { KeyModes } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
+import { reapplySettings, computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import { CommandBlocks } from './command-blocks';
@@ -26,6 +26,7 @@ import { RecipeRunner } from './recipes/runner';
 import { refreshRecipeNames } from './recipes/pane-recipes';
 import { paneHints } from './hints/hint-actions';
 import { sshPaneStarted } from './ssh/ssh-pane';
+import { newPaneTheme, trackPane } from './themes/pane-themes';
 import { isExperimentalEnabled } from './experimental';
 import { PaneBackdrop } from './pane-backdrop';
 import { StartupInput } from './startup-input';
@@ -420,6 +421,15 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     host.callbacks.onLeafTitleChanged(leaf);
   });
 
+  // Themes (experimental: themes/): its own, saved with it, else the window's.
+  let themeTracking: { dispose(): void } | null = null;
+  if (isExperimentalEnabled('themes')) {
+    leaf.theme = newPaneTheme(opts.theme);
+    themeTracking = trackPane(leaf);
+    // Drawn with it once the pane is in its window's list (window/settings.ts).
+    if (leaf.theme) queueMicrotask(reapplySettings);
+  }
+
   // Hints (experimental: hints/): absent while the flag is off.
   if (isExperimentalEnabled('hints')) leaf.hints = paneHints(leaf);
   // SSH hosts (experimental: ssh/ssh-pane.ts): a host not yet asked about asks about its prompt marks.
@@ -441,6 +451,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
     ...(recipes ? [recipes] : []),
     ...(leaf.hints ? [leaf.hints] : []),
+    ...(themeTracking ? [themeTracking] : []),
     backdrop,
     protocol,
     services.dprWatch,
