@@ -128,6 +128,7 @@ export const APP_COMMANDS = [
   'write_config',
   'delete_config',
   'list_config',
+  'list_recipes',
   'set_aside_config',
   'window_sets_list',
   'window_set_create',

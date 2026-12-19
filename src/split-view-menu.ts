@@ -11,6 +11,7 @@ import { copyFrom, pasteInto, typeCommand } from './split-view-keys';
 import type { ViewLeaf } from './split-view-types';
 import { copyText } from './clipboard';
 import type { CommandBlock } from './command-blocks';
+import { openRecipe, recipeNames, refreshRecipeNames, saveAsRecipe } from './recipes/pane-recipes';
 
 /** What the pane menu does in the tree (split-view.ts). */
 interface LeafMenuHost {
@@ -56,6 +57,11 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
     if (getSettings().rememberCommands) {
       menu.dropdown('Previous Commands', leaf.commandHistory.commands.map((command) => [command, () => typeCommand(leaf, command)]), 'None yet');
     }
+    // Its recipes (experimental: recipes/): one chosen shows its form; listed again for the next menu.
+    if (leaf.recipes) {
+      menu.dropdown('Recipes', recipeNames().map((name) => [name, () => { openRecipe(leaf, name).catch(warnWith('recipes', 'Could not open a recipe:')); }]), 'None yet');
+      refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));
+    }
 
     // The command block under the click, else the latest (experimental: command-block-view.ts).
     const blocks = leaf.commandBlocks;
@@ -65,6 +71,7 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
       const output = blocks.blocks.outputText(block);
       if (output) menu.item('Copy Command Output', () => copyText(output, 'copy a command block'));
       if (block.command) menu.item('Copy Command', () => copyText(block.command!, 'copy a command block'));
+      if (block.command && leaf.recipes) menu.item('Save as Recipe\u2026', () => saveAsRecipe(leaf, block.command!));
       if (block.folded) menu.item('Unfold Command Output', () => { blocks.setFolded(block, false); });
       else if (blocks.canFold(block)) menu.item('Fold Command Output', () => { blocks.setFolded(block, true); });
     }

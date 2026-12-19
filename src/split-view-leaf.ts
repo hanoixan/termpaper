@@ -22,6 +22,8 @@ import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import { CommandBlocks } from './command-blocks';
 import { CommandBlockView } from './command-block-view';
+import { RecipeRunner } from './recipes/runner';
+import { refreshRecipeNames } from './recipes/pane-recipes';
 import { isExperimentalEnabled } from './experimental';
 import { PaneBackdrop } from './pane-backdrop';
 import { StartupInput } from './startup-input';
@@ -220,6 +222,9 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const commandBlocks = isExperimentalEnabled('commandBlocks')
     ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
     : undefined;
+  // Recipes run at its prompt (experimental: recipes/runner.ts): absent while the flag is off.
+  const recipes = isExperimentalEnabled('recipes') ? new RecipeRunner(terminal, (data) => send(data)) : undefined;
+  if (recipes) refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));
 
   // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
   // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.
@@ -380,6 +385,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     lastCommand,
     commandHistory,
     ...(commandBlocks ? { commandBlocks } : {}),
+    ...(recipes ? { recipes } : {}),
     backdrop,
     ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
     header,
@@ -426,6 +432,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     lastCommand,
     commandHistory,
     ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
+    ...(recipes ? [recipes] : []),
     backdrop,
     protocol,
     services.dprWatch,

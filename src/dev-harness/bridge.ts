@@ -68,6 +68,10 @@ import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '.
 import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
 import { freezesMade } from '../freeze';
 import { runBlockAction } from '../split-view-keys';
+import { recipeStore } from '../recipes/store';
+import { fillStep, stepShellOf, stepsFor } from '../recipes/recipe';
+import { linesOf } from '../recipes/runner';
+import { refreshRecipeNames } from '../recipes/pane-recipes';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1586,6 +1590,24 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         })),
         marks: leafOf(tabs, params).container.querySelectorAll('.command-block-mark').length,
       };
+    }
+    case 'recipes.list':
+      return { names: await recipeStore().names() };
+    case 'recipes.save': {
+      const name = await recipeStore().save(textOf(params, 'title'), textOf(params, 'text'));
+      // Listed for the next pane menu, as Save as Recipe does.
+      await refreshRecipeNames();
+      return { name };
+    }
+    case 'pane.runRecipe': {
+      // A recipe run as its form's Run runs it (recipes/pane-recipes.ts), its values given.
+      const leaf = leafOf(tabs, params);
+      if (!leaf.recipes) throw new Error('no recipes in this pane');
+      const recipe = await recipeStore().read(textOf(params, 'name'));
+      if (!recipe) throw new Error('no such recipe');
+      const values = (params.values ?? {}) as Record<string, string>;
+      const steps = stepsFor(recipe, stepShellOf(leaf.shellPath));
+      return leaf.recipes.run(linesOf(steps.map((s) => fillStep(s.text, values))));
     }
     case 'pane.blockAction': {
       const view = leafOf(tabs, params).commandBlocks;

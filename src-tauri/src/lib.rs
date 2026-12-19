@@ -1436,6 +1436,7 @@ fn app_commands() -> (
         config::write_config,
         config::delete_config,
         config::list_config,
+        config::list_recipes,
         config::set_aside_config,
         window_sets::window_sets_list,
         window_sets::window_set_create,

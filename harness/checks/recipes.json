@@ -1,0 +1,70 @@
+{
+  "name": "recipes",
+  "title": "Recipes (experimental)",
+  "description": "Experimental Recipes: off by default, the pane menu has no Recipes; on (Settings > Experimental, at the next start), the starting library is written into the recipes folder, the pane menu lists the recipes, a recipe's steps run one at a time at the prompt, each waiting for the last to end (OSC 133 D), and a step that fails stops the run.",
+  "watches": ["src/recipes/**", "src/split-view-menu.ts", "src/split-view-leaf.ts", "src-tauri/src/config.rs", "src/dev-harness/bridge.ts", "src/styles/panes.css"],
+  "dependsOn": ["settings", "pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "off-by-default",
+      "title": "Off by default: no Recipes",
+      "text": "From the launch window, a tab in the Default shell. The flag is off, and the pane menu has no Recipes.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"recipes\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "The menu shows no Recipes."
+    },
+    {
+      "id": "library-and-menu",
+      "title": "On: the starting library, listed in the pane menu",
+      "text": "Turn Recipes on and start again. The starting recipes are there, and the pane menu has Recipes.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "recipes": true } }, "expect": "\"recipes\":true" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "recipes.list", "expect": "\"git status and recent commits\"" },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Recipes\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "Recipes in the pane menu opens to the starting recipes; choosing one shows its form over the pane."
+    },
+    {
+      "id": "runs-in-order",
+      "title": "A recipe runs its steps in order",
+      "text": "A two-step recipe runs both steps, the second after the first has ended.",
+      "kind": "auto",
+      "run": [
+        { "method": "recipes.save", "params": { "title": "two steps {{run}}", "text": "# Two steps\n\n```pwsh\necho first-{{run}}\necho second-{{run}}\n```\n" }, "expect": "\"name\":\"two steps " },
+        { "method": "pane.menuItem", "params": { "label": "two steps {{run}}" }, "expect": "\"menu\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".recipe-form[data-recipe='two steps {{run}}'] .recipe-form-run:not([disabled])", "timeoutMs": 5000 } },
+        { "method": "harness.shot", "params": { "name": "form" } },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "pane.runRecipe", "params": { "name": "two steps {{run}}" }, "expect": "^\\{\"kind\":\"done\",\"ran\":2\\}$" },
+        { "method": "pane.waitFor", "params": { "pattern": "^second-{{run}}", "timeoutMs": 10000 } }
+      ],
+      "verify": "Both lines ran at the prompt, one after the other."
+    },
+    {
+      "id": "stops-at-failure",
+      "title": "A step that fails stops the run",
+      "text": "A two-step recipe whose first step fails stops there: the second is never typed.",
+      "kind": "auto",
+      "run": [
+        { "method": "recipes.save", "params": { "title": "fail first {{run}}", "text": "# Fail first\n\n```pwsh\ncmd /c exit 2\necho never-{{run}}\n```\n" }, "expect": "\"name\":\"fail first " },
+        { "method": "pane.runRecipe", "params": { "name": "fail first {{run}}" }, "expect": "^\\{\"exit\":2,\"kind\":\"failed\",\"line\":\"cmd /c exit 2\",\"ran\":1\\}$" },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "recipes": false } }, "expect": "\"recipes\":false" }
+      ],
+      "verify": "The pane shows the failing step and no never- line."
+    }
+  ]
+}
