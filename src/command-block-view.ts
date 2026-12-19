@@ -7,6 +7,7 @@
  */
 import type { IDecoration, IDisposable, IMarker, Terminal } from '@xterm/xterm';
 import { CommandBlocks, outputRows, type CommandBlock } from './command-blocks';
+import { log } from './log';
 
 /** A fold of rows that stay in the buffer (vendored xterm, PATCHES.md "Folded rows"). */
 interface FoldHandle extends IDisposable {
@@ -72,7 +73,9 @@ export class CommandBlockView {
       if (!block.end || this.marks.has(block)) continue;
       const mark = this.terminal.registerDecoration({ marker: block.head, x: 0, width: 1, layer: 'top' });
       if (!mark) continue;
-      mark.onRender((el) => this.paint(el, block));
+      mark.onRender((el) => {
+        try { this.paint(el, block); } catch (e) { log.warn('blocks', 'mark paint failed:', e instanceof Error ? `${e.message} ${e.stack ?? ''}` : String(e)); }
+      });
       this.marks.set(block, mark);
       if (block.folded && !this.folds.has(block)) {
         block.folded = false;

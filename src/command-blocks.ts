@@ -16,6 +16,16 @@
  */
 import type { IBuffer, IMarker } from '@xterm/xterm';
 import { typedSince } from './command-history';
+import { log } from './log';
+
+/** Runs `fn`, logging what it throws: a fault here must never stop the pane's output from being parsed. */
+function guarded(what: string, fn: () => void): void {
+  try {
+    fn();
+  } catch (e) {
+    log.warn('blocks', `${what} failed:`, e instanceof Error ? `${e.name}: ${e.message} ${e.stack ?? ''}` : String(e));
+  }
+}
 
 /** The private OSC the saved blocks ride in, after a pane's saved history. @internal Exported for its tests. */
 export const BLOCKS_OSC = 1341;
@@ -101,12 +111,12 @@ export class CommandBlocks {
     private readonly now: () => number = Date.now,
   ) {
     this.osc = terminal.parser.registerOscHandler(133, (data) => {
-      this.mark(data);
+      guarded('prompt mark', () => this.mark(data));
       // The other handlers of the marks (command-history.ts, split-view-leaf.ts) hear them too.
       return false;
     });
     this.restoreOsc = terminal.parser.registerOscHandler(BLOCKS_OSC, (data) => {
-      if (this.restoring) this.restore(data);
+      if (this.restoring) guarded('restore', () => this.restore(data));
       // Never shown, whoever sent it.
       return true;
     });
