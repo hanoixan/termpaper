@@ -587,6 +587,10 @@ These shortcuts work wherever the keyboard is: a pane, a page in it, the tab str
 | `Ctrl+Shift+N` (Mac: `Cmd+N`) | New window in the default shell |
 | `Alt+F11` | Toggle maximize / restore |
 
+### Settings > Experimental
+
+Between **Updates** and **About Termpaper**, **Experimental** lists features still being built, each with a checkbox, all off at first: **Command blocks**, **Recipes**, **Hints**, **SSH hosts** and **Themes**. A change takes effect when Termpaper next starts. They are saved in settings.json under `experimental`. A feature that is off is absent: none of its menu items, keys or settings show.
+
 ### Settings > Keyboard
 
 Settings' **Keyboard** section has **Key bindings**, closed at first (click it, or press Enter on it, to open it; a search opens it to show what it finds). It lists each of Termpaper's own actions with its list of keys, none, one or more: opening Settings, Pane Settings and Window Sets, the pane menu, the font size keys, copy and paste, selecting with the keyboard, tabs and windows, maximizing, splitting, closing, moving between and growing panes. Each is shown as

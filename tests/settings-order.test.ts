@@ -48,6 +48,10 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['defaultTerminal', 'Default terminal'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
   ['Advanced', [['detailedLog', 'Detailed log (for bug reports)']]],
   ['Updates', [['checkForUpdates', 'Check for updates at start']]],
+  ['Experimental', [
+    ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
+    ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
+  ]],
   ['About Termpaper', []],
 ];
 

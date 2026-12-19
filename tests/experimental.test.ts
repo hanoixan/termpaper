@@ -37,6 +37,10 @@ describe('the experimental registry', () => {
     }
   });
 
+  it('declares the five audit features, each off by default', () => {
+    expect(EXPERIMENTAL_FLAGS.map((f: ExperimentalFlag) => f.id)).toEqual(['commandBlocks', 'recipes', 'hints', 'sshHosts', 'themes']);
+  });
+
   it('ships no flag for the tests', () => {
     expect(EXPERIMENTAL_FLAGS.map((f: ExperimentalFlag) => f.id)).not.toContain('testFlag');
   });
@@ -107,11 +111,16 @@ describe('Settings\' Experimental section', () => {
     expect(panel.element.textContent).not.toContain('Experimental');
   });
 
-  it('is the last section, titled Experimental, one toggle per flag with its description and the restart note', () => {
+  it('sits just before About, after Updates where shown, titled Experimental, one toggle per flag with its description and the restart note', () => {
     setExperimentalFlagsForTests([TEST_FLAG]);
     const panel = new SettingsPanel(vi.fn());
     const all = groups(panel);
-    const last = all[all.length - 1]!;
+    const sections = all.map((g) => g.dataset.section);
+    const at = sections.indexOf('experimental');
+    expect(sections[at + 1]).toBe('about');
+    expect(at).toBe(sections.length - 2);
+    if (sections.includes('updates')) expect(sections[at - 1]).toBe('updates');
+    const last = all[at]!;
     expect(last.dataset.section).toBe('experimental');
     expect(last.querySelector('.settings-group-heading')!.textContent).toBe('Experimental');
     expect(tocNames(panel)).toContain('Experimental');
