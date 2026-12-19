@@ -459,7 +459,7 @@ export class DomRenderer extends Disposable implements IRenderer {
     const cursorInactiveStyle = this._optionsService.rawOptions.cursorInactiveStyle;
 
     for (let y = start; y <= end; y++) {
-      const row = y + buffer.ydisp;
+      const row = buffer.viewportLine(y);  // Termpaper (patch 40)
       const rowElement = this._rowElements[y];
       const lineData = buffer.lines.get(row);
       if (!rowElement || !lineData) {
@@ -528,7 +528,7 @@ export class DomRenderer extends Disposable implements IRenderer {
 
     // refresh rows within link range
     for (let i = y; i <= y2; ++i) {
-      const row = i + buffer.ydisp;
+      const row = buffer.viewportLine(i);  // Termpaper (patch 40)
       const rowElement = this._rowElements[i];
       const bufferline = buffer.lines.get(row);
       if (!rowElement || !bufferline) {

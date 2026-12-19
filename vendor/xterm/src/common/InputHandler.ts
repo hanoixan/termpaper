@@ -508,8 +508,10 @@ export class InputHandler extends Disposable implements IInputHandler {
 
     // Refresh any dirty rows accumulated as part of parsing, fire only for rows within the
     // _viewport_ which is relative to ydisp, not relative to ybase.
-    const viewportEnd = this._dirtyRowTracker.end + (this._bufferService.buffer.ybase - this._bufferService.buffer.ydisp);
-    const viewportStart = this._dirtyRowTracker.start + (this._bufferService.buffer.ybase - this._bufferService.buffer.ydisp);
+    // Termpaper (patch 40): the screen's offset in the viewport skips folded rows.
+    const screenOffset = this._bufferService.buffer.viewportY(this._bufferService.buffer.ybase);
+    const viewportEnd = this._dirtyRowTracker.end + screenOffset;
+    const viewportStart = this._dirtyRowTracker.start + screenOffset;
     if (viewportStart < this._bufferService.rows) {
       this._onRequestRefreshRows.fire(Math.min(viewportStart, this._bufferService.rows - 1), Math.min(viewportEnd, this._bufferService.rows - 1));
     }

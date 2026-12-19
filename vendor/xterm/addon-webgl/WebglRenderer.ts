@@ -576,7 +576,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
    * underline, Termpaper's follow-up drawing of row 0 under WSLg) drew no cursor until its row was drawn again.
    */
   private _updateModel(start: number, end: number): void {
-    const cursorRow = this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY - this._core.buffer.ydisp;
+    const cursorRow = this._core.buffer.viewportY(this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY);
     const rows = this._core.rows;
     if (cursorRow >= 0 && cursorRow < rows && (cursorRow < clamp(start, rows - 1, 0) || cursorRow > clamp(end, rows - 1, 0))) {
       this._updateModelRows(start, end);
@@ -620,7 +620,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
 
     const cursorY = this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY;
-    const viewportRelativeCursorY = cursorY - terminal.buffer.ydisp;
+    const viewportRelativeCursorY = terminal.buffer.viewportY(cursorY);  // Termpaper (patch 40)
     // in case cursor.x == cols adjust visual cursor to cols - 1
     const cursorX = Math.min(this._terminal.buffer.active.cursorX, terminal.cols - 1);
     let lastCursorX = -1;
@@ -635,7 +635,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     let content = 0;
 
     for (y = start; y <= end; y++) {
-      row = y + terminal.buffer.ydisp;
+      row = terminal.buffer.viewportLine(y);  // Termpaper (patch 40): folded rows are skipped
       line = terminal.buffer.lines.get(row)!;
       this._model.lineLengths[y] = 0;
       joinedRanges = this._characterJoinerService.getJoinedCharacters(row);

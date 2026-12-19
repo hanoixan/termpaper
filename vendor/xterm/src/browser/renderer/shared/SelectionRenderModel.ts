@@ -4,6 +4,7 @@
  */
 
 import { ITerminal } from 'browser/Types';
+import { IBuffer } from 'common/buffer/Types';
 import { ISelectionRenderModel } from 'browser/renderer/shared/Types';
 import { Terminal } from '@xterm/xterm';
 
@@ -18,6 +19,8 @@ class SelectionRenderModel implements ISelectionRenderModel {
   public endCol!: number;
   public selectionStart: [number, number] | undefined;
   public selectionEnd: [number, number] | undefined;
+  /** Termpaper (patch 40): the buffer whose folded rows the viewport rows skip. */
+  private _buffer: IBuffer | undefined;
 
   constructor() {
     this.clear();
@@ -46,9 +49,10 @@ class SelectionRenderModel implements ISelectionRenderModel {
     }
 
     // Translate from buffer position to viewport position
-    const viewportY = terminal.buffers.active.ydisp;
-    const viewportStartRow = start[1] - viewportY;
-    const viewportEndRow = end[1] - viewportY;
+    // Termpaper (patch 40): through the buffer's folds
+    this._buffer = terminal.buffers.active;
+    const viewportStartRow = this._buffer.viewportY(start[1]);
+    const viewportEndRow = this._buffer.viewportY(end[1]);
     const viewportCappedStartRow = Math.max(viewportStartRow, 0);
     const viewportCappedEndRow = Math.min(viewportEndRow, terminal.rows - 1);
 
@@ -72,7 +76,7 @@ class SelectionRenderModel implements ISelectionRenderModel {
     if (!this.hasSelection) {
       return false;
     }
-    y -= terminal.buffer.active.viewportY;
+    y = this._buffer ? this._buffer.viewportY(y) : y - terminal.buffer.active.viewportY;  // Termpaper (patch 40)
     if (this.columnSelectMode) {
       if (this.startCol <= this.endCol) {
         return x >= this.startCol && y >= this.viewportCappedStartRow &&

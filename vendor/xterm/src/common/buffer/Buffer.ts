@@ -12,6 +12,8 @@ import { getWrappedLineTrimmedLength, reflowLargerApplyNewLayout, reflowLargerCr
 import { CellData } from 'common/buffer/CellData';
 import { NULL_CELL_CHAR, NULL_CELL_CODE, NULL_CELL_WIDTH, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_CODE, WHITESPACE_CELL_WIDTH } from 'common/buffer/Constants';
 import { Marker } from 'common/buffer/Marker';
+import { Fold } from 'common/buffer/Fold';
+import { IMarker } from 'common/Types';
 import { IBuffer } from 'common/buffer/Types';
 import { DEFAULT_CHARSET } from 'common/data/Charsets';
 import { IBufferService, IOptionsService } from 'common/services/Services';
@@ -39,6 +41,8 @@ export class Buffer implements IBuffer {
   public savedCurAttrData = DEFAULT_ATTR_DATA.clone();
   public savedCharset: ICharset | undefined = DEFAULT_CHARSET;
   public markers: Marker[] = [];
+  /** Termpaper (patch 40): the folds, in no order. */
+  public folds: Fold[] = [];
   private _nullCell: ICellData = CellData.fromCharData([0, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE]);
   private _whitespaceCell: ICellData = CellData.fromCharData([0, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE]);
   private _cols: number;
@@ -94,7 +98,7 @@ export class Buffer implements IBuffer {
 
   public get isCursorInViewport(): boolean {
     const absoluteY = this.ybase + this.y;
-    const relativeY = absoluteY - this.ydisp;
+    const relativeY = this.viewportY(absoluteY);
     return (relativeY >= 0 && relativeY < this._rows);
   }
 
@@ -241,6 +245,11 @@ export class Buffer implements IBuffer {
 
     this.scrollBottom = newRows - 1;
 
+    // Termpaper (patch 40): a reflow changes which rows a fold covers, so it unfolds them all.
+    if (this._isReflowEnabled && this._cols !== newCols) {
+      this.clearFolds();
+    }
+
     if (this._isReflowEnabled) {
       this._reflow(newCols, newRows);
 
@@ -255,6 +264,7 @@ export class Buffer implements IBuffer {
 
     this._cols = newCols;
     this._rows = newRows;
+    this.checkFolds();
 
     this._memoryCleanupQueue.clear();
     // schedule memory cleanup only, if more than 10% of the lines are affected
@@ -644,6 +654,86 @@ export class Buffer implements IBuffer {
     }));
     marker.register(marker.onDispose(() => this._removeMarker(marker)));
     return marker;
+  }
+
+  // Termpaper (patch 40): folded rows.
+
+  /**
+   * Hides `count` rows from `marker.line` from the display. Undefined when the
+   * rows are not all in the scrollback (below ybase), or overlap another fold.
+   */
+  public addFold(marker: IMarker, count: number): Fold | undefined {
+    if (!this._hasScrollback || marker.isDisposed || !Number.isInteger(count) || count < 1) return undefined;
+    const start = marker.line;
+    if (start < 0 || start + count > this.ybase) return undefined;
+    if (this.folds.some(f => start < f.end && f.start < start + count)) return undefined;
+    const fold = new Fold(marker, count);
+    fold.register(marker.onDispose(() => fold.dispose()));
+    fold.register(this.lines.onInsert(e => {
+      if (e.index > fold.start && e.index < fold.end) fold.dispose();
+    }));
+    fold.register(this.lines.onDelete(e => {
+      if (e.index > fold.start && e.index < fold.end) fold.dispose();
+    }));
+    fold.onDispose(() => {
+      const i = this.folds.indexOf(fold);
+      if (i >= 0) this.folds.splice(i, 1);
+    });
+    this.folds.push(fold);
+    this.ydisp = this.bufferRow(this.displayRow(this.ydisp));  // off the folded rows
+    return fold;
+  }
+
+  /** Disposes every fold. */
+  public clearFolds(): void {
+    for (const fold of this.folds.slice()) fold.dispose();
+  }
+
+  /** Disposes the folds that are no longer wholly in the scrollback. */
+  public checkFolds(): void {
+    for (const fold of this.folds.slice()) {
+      if (fold.end > this.ybase) fold.dispose();
+    }
+  }
+
+  /** The number of folded rows above `row`. */
+  public foldedRowsBefore(row: number): number {
+    let n = 0;
+    for (const f of this.folds) {
+      if (f.start < row) n += Math.min(f.end, row) - f.start;
+    }
+    return n;
+  }
+
+  /** The display row of a buffer row (of the next unfolded row, for a folded one). */
+  public displayRow(row: number): number {
+    return this.folds.length ? row - this.foldedRowsBefore(row) : row;
+  }
+
+  /** The buffer row shown at a display row. */
+  public bufferRow(displayRow: number): number {
+    if (!this.folds.length) return displayRow;
+    let row = displayRow;
+    for (const f of this.folds.slice().sort((a, b) => a.start - b.start)) {
+      if (f.start > row) break;
+      row += f.count;
+    }
+    return row;
+  }
+
+  /** The number of rows the display has. */
+  public get displayLength(): number {
+    return this.lines.length - this.foldedRowsBefore(this.lines.length);
+  }
+
+  /** The buffer row shown at viewport row `y`. */
+  public viewportLine(y: number): number {
+    return this.folds.length ? this.bufferRow(this.displayRow(this.ydisp) + y) : this.ydisp + y;
+  }
+
+  /** The viewport row a buffer row is shown at (may be outside the viewport). */
+  public viewportY(row: number): number {
+    return this.folds.length ? this.displayRow(row) - this.displayRow(this.ydisp) : row - this.ydisp;
   }
 
   private _removeMarker(marker: Marker): void {

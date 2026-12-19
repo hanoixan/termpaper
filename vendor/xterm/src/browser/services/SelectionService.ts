@@ -397,7 +397,7 @@ export class SelectionService extends Disposable implements ISelectionService {
     coords[1]--;
 
     // Convert viewport coords to buffer coords
-    coords[1] += this._bufferService.buffer.ydisp;
+    coords[1] = this._bufferService.buffer.viewportLine(coords[1]);  // Termpaper (patch 40): through the folds
     return coords;
   }
 
@@ -684,7 +684,7 @@ export class SelectionService extends Disposable implements ISelectionService {
         if (this._activeSelectionMode !== SelectionMode.COLUMN) {
           this._model.selectionEnd[0] = this._bufferService.cols;
         }
-        this._model.selectionEnd[1] = Math.min(buffer.ydisp + this._bufferService.rows, buffer.lines.length - 1);
+        this._model.selectionEnd[1] = Math.min(buffer.viewportLine(this._bufferService.rows), buffer.lines.length - 1);  // Termpaper (patch 40)
       } else {
         if (this._activeSelectionMode !== SelectionMode.COLUMN) {
           this._model.selectionEnd[0] = 0;

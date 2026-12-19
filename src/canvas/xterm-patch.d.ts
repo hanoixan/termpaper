@@ -43,6 +43,18 @@ declare module '@xterm/xterm' {
     eraseBound(handles: ReadonlySet<number>): number[];
     /** RFC 8: blank normal-buffer lines `start` … `start + count − 1` (patch 16). */
     eraseLines(start: number, count: number): void;
+    /** Hide scrollback rows from the display, keeping them in the buffer; undefined when refused (patch 40). */
+    registerFold(start: IMarker, count: number): IFold | undefined;
+    /** A fold was made or undone (patch 40). */
+    readonly onFoldsChanged: IEvent<void>;
+  }
+
+  /** Folded scrollback rows; dispose unfolds them (patch 40). */
+  interface IFold extends IDisposable {
+    readonly marker: IMarker;
+    readonly count: number;
+    readonly isDisposed: boolean;
+    readonly onDispose: IEvent<void>;
   }
 }
 

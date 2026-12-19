@@ -36,6 +36,8 @@ export class BufferSet extends Disposable implements IBufferSet {
   }
 
   public reset(): void {
+    // Termpaper (patch 40): a reset buffer's folds go with it.
+    this._normal?.clearFolds();
     this._normal = new Buffer(true, this._optionsService, this._bufferService);
     this._normal.fillViewportRows();
 

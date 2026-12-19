@@ -133,17 +133,19 @@ export class BufferService extends Disposable implements IBufferService {
     // ended moved a view the user had scrolled back to the bottom. The flag is the normal buffer's.
     if (buffer !== this.buffers.alt) {
       if (disp < 0) {
-        if (buffer.ydisp === 0) {
+        if (buffer.displayRow(buffer.ydisp) === 0) {
           return;
         }
         this.isUserScrolling = true;
-      } else if (disp + buffer.ydisp >= buffer.ybase) {
+      } else if (disp + buffer.displayRow(buffer.ydisp) >= buffer.displayRow(buffer.ybase)) {
         this.isUserScrolling = false;
       }
     }
 
+    // Termpaper (patch 40): a scroll counts display rows, which skip folded ones.
     const oldYdisp = buffer.ydisp;
-    buffer.ydisp = Math.max(Math.min(buffer.ydisp + disp, buffer.ybase), 0);
+    const top = buffer.displayRow(buffer.ydisp);
+    buffer.ydisp = buffer.bufferRow(Math.max(Math.min(top + disp, buffer.displayRow(buffer.ybase)), 0));
 
     // No change occurred, don't trigger scroll/refresh
     if (oldYdisp === buffer.ydisp) {
