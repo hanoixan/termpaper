@@ -65,7 +65,8 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
       const output = blocks.blocks.outputText(block);
       if (output) menu.item('Copy Command Output', () => copyText(output, 'copy a command block'));
       if (block.command) menu.item('Copy Command', () => copyText(block.command!, 'copy a command block'));
-      if (output || block.folded) menu.item(block.folded ? 'Unfold Command Output' : 'Fold Command Output', () => { blocks.toggleFold(block); });
+      if (block.folded) menu.item('Unfold Command Output', () => { blocks.setFolded(block, false); });
+      else if (blocks.canFold(block)) menu.item('Fold Command Output', () => { blocks.setFolded(block, true); });
     }
 
     menu.divider();

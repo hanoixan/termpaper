@@ -45,12 +45,16 @@
     {
       "id": "fold-and-jump",
       "title": "Fold, unfold and jump",
-      "text": "Fold the latest block, unfold it, and jump to the previous block: the view scrolls to its row.",
+      "text": "Run a command, then one whose 80 lines push it into the scrollback (only rows there fold); jump back to it, fold it, unfold it, and jump to the block before: the view scrolls to its row.",
       "kind": "auto",
       "run": [
         { "method": "pane.run", "params": { "command": "echo fold-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^fold-{{run}}", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "1..80" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^80$", "timeoutMs": 10000 } },
         { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "pane.blockAction", "params": { "action": "previousBlock" } },
+        { "method": "pane.blockAction", "params": { "action": "previousBlock" } },
         { "method": "pane.blockAction", "params": { "action": "foldBlock" } },
         { "method": "pane.commandBlocks", "expect": "\"command\":\"echo fold-{{run}}\",\"exit\":0,\"folded\":true" },
         { "method": "harness.shot", "params": { "name": "folded" } },

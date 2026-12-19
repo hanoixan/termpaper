@@ -12,7 +12,10 @@ import { CommandBlocks, outputRows, type CommandBlock } from './command-blocks';
 interface FoldHandle extends IDisposable {
   readonly isDisposed: boolean;
 }
-type FoldingTerminal = Terminal & { registerFold?(start: IMarker, count: number): FoldHandle | undefined };
+type FoldingTerminal = Terminal & {
+  registerFold?(start: IMarker, count: number): FoldHandle | undefined;
+  onFoldsChanged?: (listener: () => void) => IDisposable;
+};
 
 /** What a block's mark says on hover. @internal Exported for its tests. */
 export function blockTitle(block: CommandBlock): string {
@@ -43,8 +46,12 @@ export class CommandBlockView {
   /** The block last jumped to, which keys act on; else the latest finished one. */
   private current: CommandBlock | null = null;
 
+  private readonly foldsChanged: IDisposable | undefined;
+
   constructor(private readonly terminal: FoldingTerminal, readonly blocks: CommandBlocks) {
     blocks.onChange = () => this.sync();
+    // A fold undoes itself (its rows trimmed or cleared, a reflow): the block is unfolded with it.
+    this.foldsChanged = terminal.onFoldsChanged?.(() => this.sync());
   }
 
   /** Marks for finished blocks, folds as the blocks say (a restored block may come folded). */
@@ -58,6 +65,7 @@ export class CommandBlockView {
         fold.dispose();
         this.folds.delete(block);
         block.folded = false;
+        this.repaint(block);
       }
     }
     for (const block of live) {
@@ -90,10 +98,20 @@ export class CommandBlockView {
     bar.classList.remove('command-block-ok', 'command-block-failed', 'command-block-unknown');
     bar.classList.add(exitClass(block));
     bar.classList.toggle('command-block-folded', block.folded);
-    bar.title = blockTitle(block) + (outputRows(block) ? `\n${block.folded ? 'Click to unfold' : 'Click to fold'}` : '');
+    bar.title = blockTitle(block) + (block.folded ? '\nClick to unfold' : this.canFold(block) ? '\nClick to fold' : '');
   }
 
-  /** Folds `block`'s output to its command line, or unfolds it; false if it cannot (running, no output). */
+  /**
+   * Whether `block`'s output can be folded now: it has finished, has output, and all of it has scrolled
+   * into the scrollback (the vendored xterm folds only rows above the screen, PATCHES.md patch 40).
+   */
+  canFold(block: CommandBlock): boolean {
+    if (block.folded || !this.terminal.registerFold) return false;
+    const rows = outputRows(block);
+    return !!rows && rows.to > rows.from && rows.to <= this.terminal.buffer.active.baseY;
+  }
+
+  /** Folds `block`'s output to its command line, or unfolds it; false if it cannot (running, no output, on screen). */
   setFolded(block: CommandBlock, folded: boolean): boolean {
     if (!folded) {
       const fold = this.folds.get(block);
@@ -146,6 +164,7 @@ export class CommandBlockView {
   }
 
   dispose(): void {
+    this.foldsChanged?.dispose();
     for (const mark of this.marks.values()) mark.dispose();
     for (const fold of this.folds.values()) fold.dispose();
     this.marks.clear();
