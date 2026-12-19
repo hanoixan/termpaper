@@ -3,6 +3,7 @@
  * settings-rows.ts's rows) with the table of contents at their left, the search through them, the
  * settings shown as loaded (`loadValues`), and how it opens and closes, taking and giving back the keyboard.
  */
+import { buildThemesSection } from './settings-sections/themes';
 import type { KeyboardSettings } from './settings-keys';
 import type { Settings } from './settings';
 import { onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
@@ -134,6 +135,8 @@ export class SettingsPanel {
     const panes = buildPanesSection(ctx);
     buildTabsSection(ctx);
     const windowSection = buildWindowSection(ctx);
+    // Themes (experimental: themes/), between Window and Startup; absent while the flag is off.
+    buildThemesSection(ctx);
     const startup = buildStartupSection(ctx);
     buildAdvancedSection(ctx);
     // Where Termpaper updates itself.

@@ -122,6 +122,23 @@ describe("Settings' order (settings-order.md)", () => {
       .toEqual(['overrideTemperature', 'overrideSaturation', 'overrideBrightnessLevel', 'overrideContrast']);
   });
 
+  it('puts Themes between Window and Startup while its experimental flag is on', async () => {
+    const { freezeExperimental, resetExperimentalForTests } = await import('../src/experimental');
+    resetExperimentalForTests();
+    freezeExperimental({ themes: true });
+    try {
+      const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, mica: true, updates: updates() });
+      made.push(panel);
+      panel.loadValues(parseSettings('{}'));
+      const { toc, groups } = sectionsOf(panel.element, '.settings-group', '.settings-group-heading', '.settings-toc');
+      expect(toc.indexOf('Themes')).toBe(toc.indexOf('Window') + 1);
+      expect(toc.indexOf('Startup')).toBe(toc.indexOf('Themes') + 1);
+      expect(groups.find(([name]) => name === 'Themes')).toEqual(['Themes', [['themeSave', 'Save look as theme'], ['themeList', 'Themes']]]);
+    } finally {
+      resetExperimentalForTests();
+    }
+  });
+
   it('has Tab margin (1 to 8 px) and Tab corner round (0 to 16 px) in Tabs, after Tab width, changed live', () => {
     const changed = vi.fn();
     const panel = new SettingsPanel(changed, { windowOpacity: true, mica: true, updates: updates() });

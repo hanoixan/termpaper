@@ -481,6 +481,14 @@ export function updateSetting<K extends keyof Settings>(key: K, value: Settings[
   updateSettingSaved(key, value).catch(() => {}); // logged by saveSettings
 }
 
+/** Several settings set at once (a theme applied: settings-sections/themes.ts), one save and one apply. */
+export function updateSettingsSaved(values: Partial<Settings>): Promise<void> {
+  Object.assign(current, values);
+  const saved = saveSettings();
+  applyAll();
+  return saved;
+}
+
 /** `updateSetting`, its promise the save (settings.json written), for whoever must know it is on disk. */
 export function updateSettingSaved<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
   current[key] = value;
@@ -543,6 +551,11 @@ function tellTheme(): void {
 
 /** The mode changed (theme.ts): the panes and the background take its scheme, the chrome its palette. */
 export function themeModeChanged(): void {
+  applyAll();
+}
+
+/** Every setting applied again as it is (a pane's theme changed: themes/pane-themes.ts). */
+export function reapplySettings(): void {
   applyAll();
 }
 
@@ -610,8 +623,8 @@ export function applyInitial(): void {
 // ---------------------------------------------------------------------------
 
 /** The panes' color scheme in the window's mode (color-scheme.ts `schemeFor`). */
-function terminalScheme(): ColorScheme {
-  return schemeFor(current, themeMode(), DEFAULTS);
+function terminalScheme(settings: Settings = current): ColorScheme {
+  return schemeFor(settings, themeMode(), DEFAULTS);
 }
 
 /**
@@ -620,8 +633,8 @@ function terminalScheme(): ColorScheme {
  * and those a program sets (OSC 4, 10, 11, 12). So a change of the overrides leaves the theme as it is,
  * and with it the colors a program set (a new theme puts the terminal's palette back to the theme's).
  */
-export function computeTerminalTheme(): ITheme {
-  const scheme = terminalScheme();
+export function computeTerminalTheme(settings: Settings = current): ITheme {
+  const scheme = terminalScheme(settings);
   const theme: ITheme = {
     background: scheme.background,
     foreground: scheme.foreground,
@@ -648,8 +661,8 @@ let transformMade: { key: string; transform: ((rgb: number) => number) | undefin
  * out), undefined while they change nothing. The same function while the overrides stay the same, so
  * setting it again on every settings change redraws nothing.
  */
-export function terminalColorTransform(): ((rgb: number) => number) | undefined {
-  const overrides = overridesOf(current);
+export function terminalColorTransform(settings: Settings = current): ((rgb: number) => number) | undefined {
+  const overrides = overridesOf(settings);
   const key = JSON.stringify(overrides);
   if (transformMade?.key !== key) {
     transformMade = { key, transform: overridesChangeNothing(overrides) ? undefined : (rgb) => overrideRgb(rgb, overrides) };

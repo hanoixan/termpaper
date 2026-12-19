@@ -29,6 +29,7 @@
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
+import { saveLookAsTheme, setPaneTheme, themeNames } from '../themes/pane-themes';
 import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TabManager } from '../tab-manager';
@@ -1608,6 +1609,19 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const values = (params.values ?? {}) as Record<string, string>;
       const steps = stepsFor(recipe, stepShellOf(leaf.shellPath));
       return leaf.recipes.run(linesOf(steps.map((s) => fillStep(s.text, values))));
+    }
+    case 'themes.save': {
+      // The window's look saved as a theme (Settings > Themes' Save), `look` over it (a check's own values).
+      const look = (params.look ?? {}) as Partial<Settings>;
+      const name = await saveLookAsTheme(textOf(params, 'name'), { ...getSettings(), ...look });
+      return { name, themes: [...themeNames()] };
+    }
+    case 'pane.setTheme': {
+      // A pane's theme chosen as its menu's Pane Theme does (null: the window's settings); what it draws with.
+      const leaf = leafOf(tabs, params);
+      setPaneTheme(leaf, typeof params.name === 'string' ? params.name : null);
+      await pause(100);
+      return { theme: leaf.theme ?? null, fontSize: leaf.terminal.options.fontSize ?? null };
     }
     case 'pane.hints': {
       // Hints (experimental: hints/): `enter` labels what is shown (as their key does); `choose` acts on a

@@ -642,6 +642,15 @@ With **SSH hosts** on in Settings > Experimental (it applies at the next start),
 - **A tmux session per pane.** Pane Settings' tmux session per pane (`sshTmux` in the shells file) starts the host in `tmux new -A -s termpaper-<pane id>`, so a reconnect attaches the same session again.
 - **Reconnect.** When ssh exits with 255 (the connection failed or dropped), the pane offers **Reconnect**, which starts the same host again in the same pane.
 
+#### Themes (experimental)
+
+With **Themes** on in Settings > Experimental (it applies at the next start), Settings has a **Themes** section between Window and Startup:
+
+- **Save look as theme** saves the look settings by name as `themes/<name>.json` in the config folder: the color scheme and its overrides, font and size, terminal padding, cursors, window opacity and chrome color, background, and the tab look.
+- **Themes** lists them; **Apply** sets a theme's look in your settings and leaves every other setting as it is; **Delete** removes its file.
+
+In a pane's menu, **Pane Theme** draws that pane with a theme (its colors, font, cursor and padding), and **Window Theme** sets one for every pane in the window and the panes opened in it after. Window's Settings goes back to the window's own look. A pane's theme is saved with it in sessions and window sets.
+
 #### Clipboard
 
 | Shortcut | Action |

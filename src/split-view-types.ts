@@ -97,6 +97,8 @@ export interface ViewLeaf extends PaneMeta {
   recipes?: RecipeRunner;
   /** Labels what is shown, to act on by key (experimental `hints`, hints/hint-mode.ts); absent while the flag is off. */
   hints?: HintMode;
+  /** The pane's own theme's name (experimental `themes`, themes/pane-themes.ts): null, the window's look. */
+  theme?: string | null;
   /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
   backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
@@ -152,6 +154,8 @@ export interface LeafOptions {
   background?: PaneBackground | null;
   /** When the pane last received bytes, saved with it (ms since the epoch); its start otherwise. */
   changedAt?: number;
+  /** The pane's own theme, kept with it (themes/pane-themes.ts). */
+  theme?: string | null;
   /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
   typeLastCommand?: boolean;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
@@ -214,7 +218,7 @@ export function blocksTrailer(leaf: { commandBlocks?: CommandBlockView; terminal
 }
 
 /** A pane as session and preset files save it: what a restart of the app keeps of it (`captureLayout`). */
-export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'startCwd' | 'cwd' | 'initialCommand' | 'header'> & {
+export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'startCwd' | 'cwd' | 'initialCommand' | 'header' | 'theme'> & {
   lastCommand: Pick<LastCommand, 'command'>; commandHistory: Pick<CommandHistory, 'commands'>; backdrop: Pick<PaneBackdrop, 'background'>;
 }): PaneLayout {
   return {
@@ -224,6 +228,7 @@ export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'start
     ...(getSettings().rememberCommands && leaf.commandHistory.commands.length > 0 ? { history: [...leaf.commandHistory.commands] } : {}),
     ...(leaf.backdrop.background ? { background: leaf.backdrop.background } : {}),
     ...(leaf.header?.changedAt !== undefined ? { changedAt: leaf.header.changedAt } : {}),
+    ...(leaf.theme ? { theme: leaf.theme } : {}),
   };
 }
 
@@ -238,6 +243,7 @@ export function restoredLeafOptions(pane: PaneLayout, session: PaneSession, scro
     cwd: pane.cwd, scrollback, failed: session.failed,
     lastCommand: pane.lastCommand ?? null, typeLastCommand: runCommands, history: pane.history ?? [], background: pane.background ?? null,
     ...(pane.changedAt !== undefined ? { changedAt: pane.changedAt } : {}),
+    ...(pane.theme ? { theme: pane.theme } : {}),
   };
 }
 
