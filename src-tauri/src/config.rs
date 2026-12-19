@@ -499,10 +499,19 @@ mod tests {
     fn recipes_are_the_markdown_files_a_config_path_can_name_sorted() {
         let dir = std::env::temp_dir().join(format!("termpaper-recipes-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(dir.join("sub.md")).unwrap();
-        for name in ["git status.md", "a-b.md", ".hidden.md", "notes.txt", "bad*name.md"] {
+        for name in [
+            "git status.md",
+            "a-b.md",
+            ".hidden.md",
+            "notes.txt",
+            "bad*name.md",
+        ] {
             fs::write(dir.join(name), "x").ok();
         }
-        assert_eq!(md_names(&dir), vec!["a-b".to_string(), "git status".to_string()]);
+        assert_eq!(
+            md_names(&dir),
+            vec!["a-b".to_string(), "git status".to_string()]
+        );
         assert!(md_names(&dir.join("missing")).is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
