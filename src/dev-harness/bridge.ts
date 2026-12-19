@@ -1609,6 +1609,25 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const steps = stepsFor(recipe, stepShellOf(leaf.shellPath));
       return leaf.recipes.run(linesOf(steps.map((s) => fillStep(s.text, values))));
     }
+    case 'pane.hints': {
+      // Hints (experimental: hints/): `enter` labels what is shown (as their key does); `choose` acts on a
+      // label (as typing it does, Shift with `copy`); either way the labels shown come back.
+      const hints = leafOf(tabs, params).hints;
+      if (!hints) throw new Error('no hints in this pane');
+      if (params.enter === true) hints.enter();
+      const shown = hints.shown();
+      const chosen = typeof params.choose === 'string' ? hints.choose(params.choose, params.copy === true) : null;
+      // `pressFor`: the label of the match with that text typed as keys, through the pane's own key path.
+      if (typeof params.pressFor === 'string') {
+        const label = shown.find((s) => s.text === params.pressFor)?.label;
+        if (!label) throw new Error(`no hint for ${params.pressFor}`);
+        const leaf = leafOf(tabs, params);
+        for (const key of label) paneKey(leaf, { key, shift: params.copy === true });
+        await pause(100);
+        return { active: hints.active, pressed: label };
+      }
+      return { active: hints.active, chosen: chosen?.text ?? null, shown };
+    }
     case 'pane.blockAction': {
       const view = leafOf(tabs, params).commandBlocks;
       if (!view) throw new Error('no command blocks in this pane');

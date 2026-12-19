@@ -28,12 +28,13 @@ export type ActionId =
   | 'focusLeft' | 'focusRight' | 'focusUp' | 'focusDown'
   | 'resizeLeft' | 'resizeRight' | 'resizeUp' | 'resizeDown'
   | 'toggleMaximized'
-  | 'previousBlock' | 'nextBlock' | 'copyBlockOutput' | 'copyBlockCommand' | 'foldBlock';
+  | 'previousBlock' | 'nextBlock' | 'copyBlockOutput' | 'copyBlockCommand' | 'foldBlock'
+  | 'hints';
 
 export interface ActionDef {
   id: ActionId;
   label: string;
-  group: 'Settings' | 'Font' | 'Clipboard' | 'Tabs and windows' | 'Panes' | 'Command blocks';
+  group: 'Settings' | 'Font' | 'Clipboard' | 'Tabs and windows' | 'Panes' | 'Command blocks' | 'Hints';
   /** The experimental feature it belongs to (experimental.ts): absent while that is off. */
   experimental?: ExperimentalId;
   /** Its default chords on each platform. */
@@ -100,6 +101,7 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'copyBlockOutput', label: "Copy a command block's output", group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
   { id: 'copyBlockCommand', label: "Copy a command block's command", group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
   { id: 'foldBlock', label: 'Fold or unfold a command block', group: 'Command blocks', experimental: 'commandBlocks', defaults: () => [] },
+  { id: 'hints', label: 'Label what is on screen (hints)', group: 'Hints', experimental: 'hints', defaults: both(['Ctrl+Shift+Space'], ['Shift+Cmd+Space']) },
 ];
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));

@@ -1,0 +1,78 @@
+{
+  "name": "hints",
+  "title": "Hints (experimental)",
+  "description": "Experimental Hints: off by default, their key does nothing of its own; on (Settings > Experimental, at the next start), Ctrl+Shift+Space labels the URLs, paths and hashes shown, typing a label acts on its match (a hash is copied), Escape leaves, and a short text file's path shows a preview over the pane.",
+  "watches": ["src/hints/**", "src/links.ts", "src/split-view-keys.ts", "src/split-view-leaf.ts", "src-tauri/src/preview.rs", "src/dev-harness/bridge.ts", "src/styles/panes.css"],
+  "dependsOn": ["settings", "pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "off-by-default",
+      "title": "Off by default: no hints",
+      "text": "From the launch window, a tab in the Default shell. The flag is off, and the pane has no hints.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"hints\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.key", "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "ui.query", "params": { "selector": ".hint-label" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "No labels appear."
+    },
+    {
+      "id": "labels-and-copy",
+      "title": "On: the key labels what is shown, and a hash's label copies it",
+      "text": "Turn Hints on and start again. Print a URL, a path and a hash; press Ctrl+Shift+Space; each is labelled. Typing the hash's label copies it.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "hints": true } }, "expect": "\"hints\":true" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "clear; echo 'see https://example.com/h{{run}} and C:\\Windows\\win.ini at 3f2d2e61'" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^see https", "timeoutMs": 10000 } },
+        { "method": "app.checkClipboard", "params": { "text": "unused-{{run}}" } },
+        { "method": "pane.key", "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "pane.hints", "expect": "\"active\":true.*\"text\":\"https://example.com/h{{run}}\".*\"text\":\"3f2d2e61\"" },
+        { "method": "harness.shot", "params": { "name": "labels" } },
+        { "method": "pane.hints", "params": { "choose": "XX" }, "expect": "\"active\":true,\"chosen\":null" },
+        { "method": "pane.key", "params": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+        { "method": "pane.hints", "expect": "^\\{\"active\":false,\"chosen\":null,\"shown\":\\[\\]\\}$" },
+        { "method": "pane.hints", "params": { "enter": true } },
+        { "method": "pane.hints", "params": { "pressFor": "3f2d2e61" }, "expect": "\"active\":false" },
+        { "method": "app.checkClipboard", "params": { "read": true }, "expect": "\"holds\":\"3f2d2e61\"" }
+      ],
+      "verify": "Each of the URL, the path and the hash has a label at its start; after the hash's label, the clipboard holds the hash."
+    },
+    {
+      "id": "preview",
+      "title": "A text file's path shows a preview",
+      "text": "Choosing the path of a short text file shows its text over the pane; Escape closes it.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.hints", "params": { "enter": true } },
+        { "method": "pane.hints", "params": { "pressFor": "C:\\Windows\\win.ini" }, "expect": "\"active\":false" },
+        { "method": "ui.waitFor", "params": { "selector": ".hint-preview .hint-preview-text", "timeoutMs": 5000 } },
+        { "method": "harness.shot", "params": { "name": "preview" } },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "ui.query", "params": { "selector": ".hint-preview" }, "expect": "^\\[\\]$" }
+      ],
+      "verify": "win.ini's text shows in a panel over the pane, and Escape closes it."
+    },
+    {
+      "id": "cleanup",
+      "title": "Hints off again",
+      "text": "The flag back off for the checks after this one.",
+      "kind": "auto",
+      "run": [
+        { "method": "app.checkClipboard", "params": { "off": true } },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "hints": false } }, "expect": "\"hints\":false" },
+        { "method": "harness.restart" }
+      ],
+      "verify": "Hints are off."
+    }
+  ]
+}

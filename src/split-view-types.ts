@@ -21,6 +21,7 @@ import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import type { CommandBlockView } from './command-block-view';
 import type { RecipeRunner } from './recipes/runner';
+import type { HintMode } from './hints/hint-mode';
 import { serializedFirstRow } from './command-blocks';
 import { PaneBackdrop } from './pane-backdrop';
 import type { PaneBackground } from './layout';
@@ -94,6 +95,8 @@ export interface ViewLeaf extends PaneMeta {
   commandBlocks?: CommandBlockView;
   /** Runs recipes at its prompt (experimental `recipes`, recipes/runner.ts); absent while the flag is off. */
   recipes?: RecipeRunner;
+  /** Labels what is shown, to act on by key (experimental `hints`, hints/hint-mode.ts); absent while the flag is off. */
+  hints?: HintMode;
   /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
   backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
