@@ -1,8 +1,8 @@
 {
   "name": "ssh-hosts",
   "title": "SSH hosts (experimental)",
-  "description": "Experimental SSH hosts: off by default, no SSH heading; on (Settings > Experimental, at the next start), the hosts in the ssh config are listed under SSH in the launch window, a host's first pane asks once about prompt marks and keeps the answer in the shells file, and a connection that fails (ssh exits with 255) offers Reconnect.",
-  "watches": ["src/ssh/**", "src-tauri/src/ssh_hosts.rs", "src-tauri/src/shell_config.rs", "src-tauri/src/shell.rs", "src/launch-popup.ts", "src/shell-picker.ts", "src/pane-config.ts", "src/tab-manager.ts", "src/consent-prompt.ts"],
+  "description": "Experimental SSH hosts: off by default, no SSH heading; on (Settings > Experimental, at the next start), the hosts in the ssh config are listed under SSH in the launch window, a host's first pane asks once about prompt marks and keeps the answer in the shells file, a connection that fails (ssh exits with 255) offers Reconnect; over a live link (a real sshd started for the check, as the user, on 127.0.0.1) commands run on the remote, prompt marks once answered Yes make command blocks there, and a tmux session per pane is reattached by Reconnect after the connection drops.",
+  "watches": ["src/ssh/**", "src-tauri/src/ssh_hosts.rs", "src-tauri/src/shell_config.rs", "src-tauri/src/shell.rs", "src/launch-popup.ts", "src/shell-picker.ts", "src/pane-config.ts", "src/tab-manager.ts", "src/consent-prompt.ts", "harness/checks/assets/ssh_live.sh", "harness/checks/assets/ssh_live.ps1"],
   "dependsOn": ["settings", "pane-core", "app-shell", "rust-core"],
   "env": { "TERMPAPER_SSH_CONFIG": "ssh_config" },
   "steps": [
@@ -17,8 +17,9 @@
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "pane.run", "params": { "command": "Set-Content -Encoding ascii -Path '{{profile}}\\data\\ssh_config' -Value \"# test`nHost tp-closed-{{run}} *.wild`n  HostName 127.0.0.1`n  Port 1`n  ConnectTimeout 5\"; echo written-{{run}}" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^written-{{run}}", "timeoutMs": 10000 } },
+        { "method": "pane.run", "params": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File '{{checks}}\\assets\\ssh_live.ps1' start '{{profile}}\\data' {{run}}" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "sh '{{checks}}/assets/ssh_live.sh' start '{{profile}}/data' {{run}}" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^written-{{run}}", "timeoutMs": 30000 } },
         { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": false } }, "expect": "\"sshHosts\":false" },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
@@ -32,7 +33,7 @@
       "text": "Turn SSH hosts on and start again. The launch window lists the host under an SSH heading; its pane asks once about prompt marks, and as nothing answers on its port, ssh exits with 255 and the pane offers Reconnect.",
       "kind": "auto",
       "run": [
-        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": true } }, "expect": "\"sshHosts\":true" },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": true, "commandBlocks": true } }, "expect": "\"commandBlocks\":true.*\"sshHosts\":true" },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-group", "timeoutMs": 15000 } },
         { "method": "ui.query", "params": { "selector": ".launch-shells .launch-group, .launch-shells .launch-button" }, "expect": "\"text\":\"SSH\".*\"text\":\"tp-closed-{{run}}\"" },
@@ -51,15 +52,82 @@
       "verify": "SSH heads the host's button; the pane asked about prompt marks once (not again after No and a reconnect); Reconnect tried again and offered Reconnect again when it failed."
     },
     {
+      "id": "live-link",
+      "title": "A live link: commands run on the remote; prompt marks, once answered Yes, make command blocks there",
+      "text": "Open the live host (a real sshd on 127.0.0.1, started for the check). It asks about prompt marks; answer Yes. A command runs on the remote. At the next connection it does not ask again, and each command is a marked command block.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-group", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-button", "text": "tp-live-{{run}}" } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-marks-bar", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".ssh-marks-bar button", "text": "Yes" } },
+        { "method": "ui.query", "params": { "selector": ".ssh-marks-bar" }, "expect": "^\\[\\]$" },
+        { "method": "pane.waitFor", "params": { "pattern": "[$%#]\\s*$", "flags": "m", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "echo \"live-$((6*7)) $SSH_CONNECTION\"" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^live-42 127\\.0\\.0\\.1 ", "timeoutMs": 10000 } },
+        { "method": "harness.shot", "params": { "name": "live" } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-group", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-button", "text": "tp-live-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "[$%#]\\s*$", "flags": "m", "timeoutMs": 20000 } },
+        { "method": "ui.query", "params": { "selector": ".ssh-marks-bar" }, "expect": "^\\[\\]$" },
+        { "method": "pane.run", "params": { "command": "echo marked-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^marked-{{run}}", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo marked-{{run}}\",\"exit\":0,\"folded\":false,\"marked\":true" }
+      ],
+      "verify": "The remote answered; the second connection asked nothing, and its command is a marked block."
+    },
+    {
+      "id": "tmux-session",
+      "title": "A tmux session per pane, reattached by Reconnect",
+      "text": "Turn on tmux session per pane in Pane Settings and connect again: the pane is in tmux session termpaper-<pane>. Cut the connection on the server side: ssh exits with 255, and Reconnect attaches the same session, its output still there.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.gear", "expect": "\"slidIn\":true" },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-key=\"sshMarks\"] input" }, "expect": "\"checked\":true" },
+        { "method": "ui.click", "params": { "selector": ".pane-config [data-key=\"sshTmux\"] input" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.query", "params": { "selector": ".pane-config [data-key=\"sshTmux\"] input" }, "expect": "\"checked\":true" },
+        { "method": "ui.click", "params": { "selector": ".pane-config-close" } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-group", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-button", "text": "tp-live-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "[$%#]\\s*$", "flags": "m", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "tmux display -p '#S' >> /tmp/termpaper-ssh-live-sessions; echo \"in-$(tmux display -p '#S')\" kept-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^in-termpaper-\\S+ kept-{{run}}", "timeoutMs": 10000 } },
+        { "method": "harness.shot", "params": { "name": "tmux" } },
+        { "method": "pane.run", "params": { "command": "kill -9 $(ps -o ppid= -p $(tmux display -p '#{client_pid}'))" } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-reconnect-bar", "timeoutMs": 20000 } },
+        { "method": "ui.click", "params": { "selector": ".ssh-reconnect-bar button", "text": "Reconnect" } },
+        { "method": "ui.waitFor", "params": { "selector": ".ssh-reconnect-bar", "gone": true, "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 6000 } },
+        { "method": "pane.run", "params": { "command": "echo \"again-$(tmux display -p '#S') $(tmux capture-pane -p | grep -c '^in-termpaper')\"" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^again-termpaper-\\S+ [1-9]", "timeoutMs": 15000 } },
+        { "method": "harness.shot", "params": { "name": "reattached" } },
+        { "method": "pane.run", "params": { "command": "tmux kill-session" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } }
+      ],
+      "verify": "The pane ran in its own tmux session; after the drop, Reconnect showed the session as it was."
+    },
+    {
       "id": "cleanup",
-      "title": "SSH hosts off again",
+      "title": "The server stopped; SSH hosts and Command blocks off again",
       "text": "The flag back off for the checks after this one.",
       "kind": "auto",
       "run": [
-        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": false } }, "expect": "\"sshHosts\":false" },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.run", "params": { "command": "powershell -NoProfile -ExecutionPolicy Bypass -File '{{checks}}\\assets\\ssh_live.ps1' stop '{{profile}}\\data'" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "sh '{{checks}}/assets/ssh_live.sh' stop '{{profile}}/data'" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^stopped-ssh", "timeoutMs": 15000 } },
+        { "method": "settings.set", "params": { "key": "experimental", "value": { "sshHosts": false, "commandBlocks": false } }, "expect": "\"sshHosts\":false" },
         { "method": "harness.restart" }
       ],
-      "verify": "SSH hosts are off."
+      "verify": "The check's sshd is stopped; the flags are off."
     }
   ]
 }

@@ -35,9 +35,11 @@
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "pane.run", "params": { "command": "echo good-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^good-{{run}}", "timeoutMs": 10000 } },
-        { "method": "pane.run", "params": { "command": "cmd /c exit 3" } },
+        { "method": "pane.run", "params": { "command": "cmd /c exit 3" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "sh -c 'exit 3'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo good-{{run}}\",\"exit\":0,\"folded\":false,\"marked\":true,\"output\":\"good-{{run}}\",\"row\":\\d+\\}.*\"command\":\"cmd /c exit 3\",\"exit\":[1-9]" },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo good-{{run}}\",\"exit\":0,\"folded\":false,\"marked\":true,\"output\":\"good-{{run}}\",\"row\":\\d+\\}.*\"command\":\"cmd /c exit 3\",\"exit\":[1-9]", "platforms": ["windows"] },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo good-{{run}}\",\"exit\":0,\"folded\":false,\"marked\":true,\"output\":\"good-{{run}}\",\"row\":\\d+\\}.*\"command\":\"sh -c 'exit 3'\",\"exit\":[1-9]", "platforms": ["linux", "macos"] },
         { "method": "pane.commandBlocks", "expect": "\"marks\":[2-9]" }
       ],
       "verify": "A green mark at the echo's row and a red one at the failing command's; hovering a mark shows its command, folder, time and exit."
@@ -50,7 +52,8 @@
       "run": [
         { "method": "pane.run", "params": { "command": "echo fold-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^fold-{{run}}", "timeoutMs": 10000 } },
-        { "method": "pane.run", "params": { "command": "1..80" } },
+        { "method": "pane.run", "params": { "command": "1..80" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq 80" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^80$", "timeoutMs": 10000 } },
         { "method": "harness.wait", "params": { "ms": 800 } },
         { "method": "pane.blockAction", "params": { "action": "previousBlock" } },

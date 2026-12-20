@@ -131,6 +131,15 @@ switch ($Action) {
       [Console]::Error.WriteLine('this harness was built without the no-window fix (568cb05): push this checkout and rebuild it there (-Action push, then -Action build)')
       exit 1
     }
+    # A locked Mac's WebKit draws no frames: the harness's own page and Termpaper's wait on them, and the run
+    # hangs (a check's first frame-timed command, then the harness's step loop). Refused rather than left.
+    if ($Target -eq 'mac' -and -not $Plan) {
+      $locked = (& $sshExe @sshOptions $remote "ioreg -n Root -d1 | grep -q 'CGSSessionScreenIsLocked.=Yes' && echo locked || echo open" | Out-String).Trim()
+      if ($locked -eq 'locked') {
+        [Console]::Error.WriteLine("${remote}'s screen is locked: a locked Mac draws no frames and the run would hang. Unlock it (Screen Sharing or at the desk), then start again")
+        exit 1
+      }
+    }
     if ($Soak) {
       # Numbers only go into the command line run there.
       $inv = [Globalization.CultureInfo]::InvariantCulture

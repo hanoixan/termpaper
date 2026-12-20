@@ -26,12 +26,19 @@ export class HintMode {
     return this.layer !== null;
   }
 
-  /** The text of each row shown, top first. */
-  private shownRows(): string[] {
+  /** The text of each row shown, top first, and which go on from the row above (wrapped): a row the next
+   * goes on from is kept at its full width, so a match across the wrap is found whole. */
+  private shownRows(): { rows: string[]; wrapped: boolean[] } {
     const buffer = this.terminal.buffer.active;
     const rows: string[] = [];
-    for (let y = 0; y < this.terminal.rows; y++) rows.push(buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? '');
-    return rows;
+    const wrapped: boolean[] = [];
+    for (let y = 0; y < this.terminal.rows; y++) {
+      const next = buffer.getLine(buffer.viewportY + y + 1);
+      const goesOn = y + 1 < this.terminal.rows && next?.isWrapped === true;
+      rows.push(buffer.getLine(buffer.viewportY + y)?.translateToString(!goesOn) ?? '');
+      wrapped.push(y > 0 && buffer.getLine(buffer.viewportY + y)?.isWrapped === true);
+    }
+    return { rows, wrapped };
   }
 
   /** Labels the matches shown; false (and nothing shown) when there are none. */
@@ -40,7 +47,8 @@ export class HintMode {
     const screen = this.container.querySelector<HTMLElement>('.xterm-screen');
     const cell = cellMetrics(this.terminal);
     if (!screen || !cell) return false;
-    const matches = findHints(this.shownRows(), this.actions.patterns());
+    const { rows, wrapped } = this.shownRows();
+    const matches = findHints(rows, this.actions.patterns(), { wrapped, cols: this.terminal.cols });
     if (matches.length === 0) return false;
     const labels = hintLabels(matches.length);
     const layer = document.createElement('div');

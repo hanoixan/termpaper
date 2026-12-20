@@ -27,6 +27,16 @@ describe('what hints find', () => {
     const [m] = findHints(['', '  lib/x.rs:7']);
     expect(m).toMatchObject({ row: 1, col: 2, length: 10, file: { path: 'lib/x.rs', line: 7, col: null } });
   });
+
+  it('finds a match a wrapped line splits, at the row and column it starts', () => {
+    // A 10-column view: the path runs on from row 1 into row 2, which the terminal marks as wrapped.
+    const rows = ['see /tmp/a', 'b/c.txt ok', 'next'];
+    const found = findHints(rows, [], { wrapped: [false, true, false], cols: 10 });
+    const path = found.find((h) => h.kind === 'path')!;
+    expect(path).toMatchObject({ text: '/tmp/ab/c.txt', row: 0, col: 4, length: 13 });
+    const ok = findHints(['x', 'see https://example.com/a'], [], { wrapped: [false, false], cols: 40 });
+    expect(ok.find((h) => h.kind === 'url')).toMatchObject({ row: 1, col: 4 });
+  });
 });
 
 describe('hint labels and actions', () => {

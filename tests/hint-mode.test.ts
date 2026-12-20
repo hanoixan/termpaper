@@ -8,6 +8,7 @@ describe('hint mode in a pane', () => {
     const container = document.getElementById('c')!;
     const terminal = {
       rows: lines.length,
+      cols: 80,
       buffer: { active: { viewportY: 0, getLine: (y: number) => ({ translateToString: () => lines[y] ?? '' }) } },
       cellSize: () => ({ css: { width: 8, height: 16 } }),
     };

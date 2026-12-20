@@ -44,7 +44,8 @@
       "text": "A two-step recipe runs both steps, the second after the first has ended.",
       "kind": "auto",
       "run": [
-        { "method": "recipes.save", "params": { "title": "two steps {{run}}", "text": "# Two steps\n\n```pwsh\necho first-{{run}}\necho second-{{run}}\n```\n" }, "expect": "\"name\":\"two steps " },
+        { "method": "recipes.save", "params": { "title": "two steps {{run}}", "text": "# Two steps\n\n```pwsh\necho first-{{run}}\necho second-{{run}}\n```\n" }, "expect": "\"name\":\"two steps ", "platforms": ["windows"] },
+        { "method": "recipes.save", "params": { "title": "two steps {{run}}", "text": "# Two steps\n\n```sh\necho first-{{run}}\necho second-{{run}}\n```\n" }, "expect": "\"name\":\"two steps ", "platforms": ["linux", "macos"] },
         { "method": "pane.menuItem", "params": { "label": "two steps {{run}}" }, "expect": "\"menu\":false" },
         { "method": "ui.waitFor", "params": { "selector": ".recipe-form[data-recipe='two steps {{run}}'] .recipe-form-run:not([disabled])", "timeoutMs": 5000 } },
         { "method": "harness.shot", "params": { "name": "form" } },
@@ -60,8 +61,10 @@
       "text": "A two-step recipe whose first step fails stops there: the second is never typed.",
       "kind": "auto",
       "run": [
-        { "method": "recipes.save", "params": { "title": "fail first {{run}}", "text": "# Fail first\n\n```pwsh\ncmd /c exit 2\necho never-{{run}}\n```\n" }, "expect": "\"name\":\"fail first " },
-        { "method": "pane.runRecipe", "params": { "name": "fail first {{run}}" }, "expect": "^\\{\"exit\":2,\"kind\":\"failed\",\"line\":\"cmd /c exit 2\",\"ran\":1\\}$" },
+        { "method": "recipes.save", "params": { "title": "fail first {{run}}", "text": "# Fail first\n\n```pwsh\ncmd /c exit 2\necho never-{{run}}\n```\n" }, "expect": "\"name\":\"fail first ", "platforms": ["windows"] },
+        { "method": "recipes.save", "params": { "title": "fail first {{run}}", "text": "# Fail first\n\n```sh\nsh -c 'exit 2'\necho never-{{run}}\n```\n" }, "expect": "\"name\":\"fail first ", "platforms": ["linux", "macos"] },
+        { "method": "pane.runRecipe", "params": { "name": "fail first {{run}}" }, "expect": "^\\{\"exit\":2,\"kind\":\"failed\",\"line\":\"cmd /c exit 2\",\"ran\":1\\}$", "platforms": ["windows"] },
+        { "method": "pane.runRecipe", "params": { "name": "fail first {{run}}" }, "expect": "^\\{\"exit\":2,\"kind\":\"failed\",\"line\":\"sh -c 'exit 2'\",\"ran\":1\\}$", "platforms": ["linux", "macos"] },
         { "method": "settings.set", "params": { "key": "experimental", "value": { "recipes": false } }, "expect": "\"recipes\":false" }
       ],
       "verify": "The pane shows the failing step and no never- line."

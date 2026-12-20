@@ -866,7 +866,7 @@
       "run": [
         {
           "method": "settings.toc",
-          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?(,\"About Termpaper\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
+          "expect": "\"downMoves\":true,\"enterEnters\":true,\"keysOnce\":true,\"missed\":\\[\\],\"names\":\\[\"Content\",\"Keyboard\",\"Clipboard\",\"Cursor\",\"Font\",\"Colors\",\"Background\",\"Panes\",\"Tabs\",\"Window\",\"Startup\",\"Advanced\"(,\"Updates\")?(,\"Experimental\")?(,\"About Termpaper\")?\\],\"panelWidth\":370,\"reachedAll\":true,\"shortNames\":true,\"tocWidth\":98,\"unmarked\":\\[\\],\"viewOnly\":true"
         },
         {
           "method": "pane.gear",

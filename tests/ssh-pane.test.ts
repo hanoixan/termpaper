@@ -74,6 +74,14 @@ describe('SSH hosts in a pane', () => {
     expect(reconnect).toHaveBeenCalledTimes(1);
     expect(p.container.querySelector('.ssh-reconnect-bar')).toBeNull();
 
+    // Windows' ssh exits with -1 when the link drops, read as a u32 (portable-pty).
+    for (const code of [4294967295, -1]) {
+      const w = pane('ssh#ssh-db');
+      sshPaneExited(w, code, reconnect);
+      await flush();
+      expect(w.container.querySelector('.ssh-reconnect-bar')).not.toBeNull();
+    }
+
     const local = pane('pwsh.exe');
     sshPaneExited(local, 255, reconnect);
     await flush();
