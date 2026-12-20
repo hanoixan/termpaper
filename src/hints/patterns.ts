@@ -61,7 +61,8 @@ const BUILT_IN: { kind: HintKind; re: RegExp; action: HintAction }[] = [
 const hashLike = (s: string) => /[a-f]/.test(s) && /\d/.test(s);
 
 /** The matches in `rows` (the text of each row shown, top first): the user's patterns first, then the built-in ones. */
-export function findHints(rows: readonly string[], user: readonly UserPattern[] = []): HintMatch[] {
+export function findHints(rows: readonly string[], user: readonly UserPattern[] = [], layout?: RowLayout): HintMatch[] {
+  if (layout) return findInLines(rows, user, layout);
   const out: HintMatch[] = [];
   const patterns = [
     ...user.map((u) => ({ kind: 'user' as HintKind, re: new RegExp(u.pattern, 'g'), action: u.action })),
@@ -91,6 +92,30 @@ export function findHints(rows: readonly string[], user: readonly UserPattern[] 
       }
     }
   });
+  return out.sort((a, b) => a.row - b.row || a.col - b.col);
+}
+
+/** How the rows lie: `wrapped[i]` when row i goes on from row i-1 (the terminal wrapped it), `cols` the
+ * view's width. A wrapped row's predecessor is given at its full width. */
+interface RowLayout {
+  wrapped: readonly boolean[];
+  cols: number;
+}
+
+/** findHints over the lines the wrapped rows make, each match put back at the row and column it starts. */
+function findInLines(rows: readonly string[], user: readonly UserPattern[], { wrapped, cols }: RowLayout): HintMatch[] {
+  const lines: { row: number; text: string }[] = [];
+  rows.forEach((text, row) => {
+    const last = lines[lines.length - 1];
+    if (wrapped[row] && last) last.text += text;
+    else lines.push({ row, text });
+  });
+  const out: HintMatch[] = [];
+  for (const line of lines) {
+    for (const m of findHints([line.text], user)) {
+      out.push({ ...m, row: line.row + Math.floor(m.col / cols), col: m.col % cols });
+    }
+  }
   return out.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 

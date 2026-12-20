@@ -33,7 +33,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "pane.run", "params": { "command": "clear; echo 'see https://example.com/h{{run}} and C:\\Windows\\win.ini at 3f2d2e61'" }, "platforms": ["windows"] },
-        { "method": "pane.run", "params": { "command": "clear; echo 'see https://example.com/h{{run}} and /etc/hosts at 3f2d2e61'" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.run", "params": { "command": "printf 'hint preview {{run}}\\n' > '{{profile}}/hint-preview.txt'; clear; echo 'see https://example.com/h{{run}} and {{profile}}/hint-preview.txt at 3f2d2e61'" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^see https", "timeoutMs": 10000 } },
         { "method": "app.checkClipboard", "params": { "text": "unused-{{run}}" } },
         { "method": "pane.key", "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
@@ -56,7 +56,7 @@
       "run": [
         { "method": "pane.hints", "params": { "enter": true } },
         { "method": "pane.hints", "params": { "pressFor": "C:\\Windows\\win.ini" }, "expect": "\"active\":false", "platforms": ["windows"] },
-        { "method": "pane.hints", "params": { "pressFor": "/etc/hosts" }, "expect": "\"active\":false", "platforms": ["linux", "macos"] },
+        { "method": "pane.hints", "params": { "pressFor": "{{profile}}/hint-preview.txt" }, "expect": "\"active\":false", "platforms": ["linux", "macos"] },
         { "method": "ui.waitFor", "params": { "selector": ".hint-preview .hint-preview-text", "timeoutMs": 5000 } },
         { "method": "harness.shot", "params": { "name": "preview" } },
         { "method": "ui.key", "params": { "key": "Escape" } },
