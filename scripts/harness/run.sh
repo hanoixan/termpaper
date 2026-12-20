@@ -182,9 +182,30 @@ if [ "$os" = Darwin ]; then
   # -g: a run no one is at (--soak, --auto-only) opens in the background, never brought to the front.
   background=()
   if [ "$soak" -eq 1 ] || [ ${#auto_only[@]} -gt 0 ]; then background=(-g); fi
+  # The screen kept awake, and so unlocked, while the harness runs: an idle Mac starts its screen saver and
+  # locks, and a locked Mac's WebKit draws no frames, so the run hangs at its first frame-timed command
+  # (the experimental run of 2026-12-20). caffeinate -u wakes it as a user would; -d -i hold it until the
+  # harness exits (-w).
+  keep_awake() {
+    local pid=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      pid="$(pgrep -n -f 'Termpaper Harness.app/Contents/MacOS/termpaper-harness' || true)"
+      [ -n "$pid" ] && break
+      sleep 1
+    done
+    if [ -n "$pid" ]; then
+      caffeinate -u -t 5 > /dev/null 2>&1 &
+      nohup caffeinate -d -i -w "$pid" > /dev/null 2>&1 < /dev/null &
+      echo "screen: kept awake while the harness (pid $pid) runs"
+    else
+      echo "screen: no harness found to keep the screen awake for" >&2
+    fi
+  }
   if [ "$detach" -eq 1 ]; then
     open ${background[@]+"${background[@]}"} -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+    keep_awake
   else
+    keep_awake &
     open ${background[@]+"${background[@]}"} -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
   fi
 else
