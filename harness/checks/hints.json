@@ -16,7 +16,8 @@
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "pane.key", "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "pane.key", "platforms": ["windows", "linux"], "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "pane.key", "platforms": ["macos"], "params": { "key": " ", "code": "Space", "keyCode": 32, "meta": true, "shift": true } },
         { "method": "ui.query", "params": { "selector": ".hint-label" }, "expect": "^\\[\\]$" }
       ],
       "verify": "No labels appear."
@@ -36,7 +37,8 @@
         { "method": "pane.run", "params": { "command": "printf 'hint preview {{run}}\\n' > '{{profile}}/hint-preview.txt'; clear; echo 'see https://example.com/h{{run}} and {{profile}}/hint-preview.txt at 3f2d2e61'" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^see https", "timeoutMs": 10000 } },
         { "method": "app.checkClipboard", "params": { "text": "unused-{{run}}" } },
-        { "method": "pane.key", "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "pane.key", "platforms": ["windows", "linux"], "params": { "key": " ", "code": "Space", "keyCode": 32, "ctrl": true, "shift": true } },
+        { "method": "pane.key", "platforms": ["macos"], "params": { "key": " ", "code": "Space", "keyCode": 32, "meta": true, "shift": true } },
         { "method": "pane.hints", "expect": "\"active\":true.*\"text\":\"https://example.com/h{{run}}\".*\"text\":\"3f2d2e61\"" },
         { "method": "harness.shot", "params": { "name": "labels" } },
         { "method": "pane.hints", "params": { "choose": "XX" }, "expect": "\"active\":true,\"chosen\":null" },
