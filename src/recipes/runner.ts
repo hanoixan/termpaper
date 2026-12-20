@@ -12,6 +12,13 @@ interface RunnerTerminal {
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
+/** The window's timers, called as its own: WebKit refuses a timer called on another object ("Can only call
+ * Window.setTimeout on instances of Window"). */
+const WINDOW_TIMERS = {
+  setTimeout: (f: () => void, ms: number) => setTimeout(f, ms),
+  clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
+};
+
 /** How long after a step's end the prompt may take to be drawn before the next step is typed anyway. */
 const PROMPT_WAIT_MS = 3000;
 
@@ -30,7 +37,7 @@ export class RecipeRunner {
   private running = false;
   private stopAsked = false;
 
-  constructor(terminal: RunnerTerminal, private readonly send: (text: string) => void, private readonly timers = { setTimeout, clearTimeout }) {
+  constructor(terminal: RunnerTerminal, private readonly send: (text: string) => void, private readonly timers = WINDOW_TIMERS) {
     this.osc = terminal.parser.registerOscHandler(133, (data) => {
       const kind = data.charAt(0);
       this.marked = true;

@@ -122,6 +122,32 @@ describe('a recipe run', () => {
     return { term, sent, runner };
   }
 
+  it('calls the timers on the window, as WebKit requires', async () => {
+    // WebKit throws "Can only call Window.setTimeout on instances of Window" for a timer called on another object.
+    const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+    function strict<F extends (...a: never[]) => unknown>(f: F): F {
+      return function (this: unknown, ...args: never[]) {
+        if (this !== undefined && this !== globalThis) throw new TypeError('Can only call Window.setTimeout on instances of Window');
+        return f.apply(globalThis, args);
+      } as F;
+    }
+    globalThis.setTimeout = strict(real.setTimeout);
+    globalThis.clearTimeout = strict(real.clearTimeout);
+    try {
+      // The prompt comes a moment after the command's end, so the run waits for it on a timer.
+      const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
+      const runner = new RecipeRunner(term as never, (text) => {
+        real.setTimeout(() => { void write(term, `${text.trim()}\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07`); }, 0);
+        real.setTimeout(() => { void write(term, PROMPT); }, 20);
+      });
+      await write(term, PROMPT);
+      expect(await runner.run(['echo 1'])).toEqual({ kind: 'done', ran: 1 });
+    } finally {
+      globalThis.setTimeout = real.setTimeout;
+      globalThis.clearTimeout = real.clearTimeout;
+    }
+  });
+
   it('cannot run before the shell marks a prompt', async () => {
     const { runner } = shell();
     expect(runner.canRun).toBe(false);
