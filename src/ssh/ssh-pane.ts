@@ -10,8 +10,9 @@ import { invoke } from '../invoke';
 import { log, errorKind } from '../log';
 import { listShells, shellsChanged, type ShellInfo } from '../shell-picker';
 
-/** ssh's own exit code for a connection that failed or dropped. */
-const SSH_DROPPED = 255;
+/** ssh's own exit codes for a connection that failed or dropped: 255, and on Windows -1 when the link drops,
+ * which arrives as a u32 (portable-pty). */
+const SSH_DROPPED: readonly number[] = [255, -1, 4294967295];
 
 /** The SSH host shell a pane started with `reference` (its shell's path), if it is one. @internal Exported for its tests. */
 export async function sshShellOf(reference: string | null | undefined): Promise<ShellInfo | null> {
@@ -47,7 +48,7 @@ export function sshPaneStarted(pane: SshPane): void {
 
 /** A pane's process exited: an SSH host's dropped connection offers Reconnect (`reconnect` restarts the pane in place). */
 export function sshPaneExited(pane: SshPane, code: number | null | undefined, reconnect: () => void): void {
-  if (code !== SSH_DROPPED) return;
+  if (code == null || !SSH_DROPPED.includes(code)) return;
   sshShellOf(pane.shellPath).then((shell) => {
     if (!shell) return;
     showPaneBar(pane.container, 'ssh-reconnect-bar', `The connection to ${shell.sshHost} ended.`, [['Reconnect', reconnect]]);

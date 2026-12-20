@@ -1,0 +1,82 @@
+{
+  "name": "experimental",
+  "title": "Experimental features (feature flags)",
+  "description": "Settings' Experimental section, between Updates and About Termpaper: a checkbox for each experimental feature, every one off by default; ticking one saves the flag at once and the feature appears at the next start, not before; unticking it takes the feature away again at the next start. Recipes stands for every feature here (each feature's own check has its off-by-default step).",
+  "watches": ["src/settings-sections/experimental.ts", "src/experimental.ts", "src-tauri/src/experimental.rs", "src-tauri/contract.json", "src/settings-panel.ts", "src/settings-toc.ts"],
+  "dependsOn": ["settings", "app-shell"],
+  "steps": [
+    {
+      "id": "section",
+      "title": "The Experimental section: every feature listed, all off",
+      "text": "From the launch window, a tab in the Default shell; open Settings. The table of contents has Experimental after Updates and before About Termpaper; it lists Command blocks, Recipes, Hints, SSH hosts and Themes, each unticked, and the search finds them by the section's name.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "keys.press", "params": { "chord": "Ctrl+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["windows", "linux"] },
+        { "method": "keys.press", "params": { "chord": "Cmd+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["macos"] },
+        { "method": "ui.waitFor", "params": { "selector": ".settings-panel-open", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".settings-panel input[data-setting^=\"experimental.\"]" }, "expect": "^\\[(\\{\"checked\":false[^{}]*\\},?){5}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".settings-panel [data-key^=\"experimental.\"]" }, "expect": "\"text\":\"Command blocks\".*\"text\":\"Recipes\".*\"text\":\"Hints\".*\"text\":\"SSH hosts\".*\"text\":\"Themes\"" },
+        { "method": "settings.search", "params": { "phrase": "Experimental", "clear": true }, "expect": "\"found\":\\[\"Command blocks \\(Experimental\\)\",\"Recipes \\(Experimental\\)\",\"Hints \\(Experimental\\)\",\"SSH hosts \\(Experimental\\)\",\"Themes \\(Experimental\\)\"\\]" },
+        { "method": "settings.toc", "expect": "\"names\":\\[[^\\]]*\"Advanced\",(\"Updates\",)?\"Experimental\",\"About Termpaper\"\\]" },
+        { "method": "harness.shot", "params": { "name": "section" } }
+      ],
+      "verify": "Experimental sits between Updates and About Termpaper, with five unticked features."
+    },
+    {
+      "id": "on-at-next-start",
+      "title": "Ticked: saved at once, the feature there at the next start",
+      "text": "Tick Recipes. The setting is saved at once, but the pane menu has no Recipes until Termpaper starts again; then it has, and the box is still ticked.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": ".settings-panel input[data-setting=\"experimental.recipes\"]" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "settings.get", "expect": "\"recipes\":true" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"Recipes\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "keys.press", "params": { "chord": "Ctrl+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["windows", "linux"] },
+        { "method": "keys.press", "params": { "chord": "Cmd+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["macos"] },
+        { "method": "ui.waitFor", "params": { "selector": ".settings-panel-open", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".settings-panel input[data-setting=\"experimental.recipes\"]" }, "expect": "\"checked\":true" }
+      ],
+      "verify": "No Recipes before the restart; Recipes after it, the box ticked."
+    },
+    {
+      "id": "off-at-next-start",
+      "title": "Unticked: the feature gone at the next start",
+      "text": "Untick Recipes and start again: the pane menu has no Recipes.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": ".settings-panel input[data-setting=\"experimental.recipes\"]" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "settings.get", "expect": "\"recipes\":false" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.rightClick", "params": { "shift": true, "on": "bar" }, "expect": "\"items\":\\[\"Copy\",\"Paste\",\"Select All\",\"New H Split\"" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "keys.press", "params": { "chord": "Ctrl+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["windows", "linux"] },
+        { "method": "keys.press", "params": { "chord": "Cmd+Comma" }, "expect": "\"action\":\"openSettings\"", "platforms": ["macos"] },
+        { "method": "ui.waitFor", "params": { "selector": ".settings-panel-open", "timeoutMs": 5000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.query", "params": { "selector": ".settings-panel input[data-setting^=\"experimental.\"]" }, "expect": "^\\[(\\{\"checked\":false[^{}]*\\},?){5}\\]$" },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "Recipes is gone again and every box is unticked."
+    }
+  ]
+}

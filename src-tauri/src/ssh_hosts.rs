@@ -130,13 +130,16 @@ pub fn remote_command(ssh: &Ssh, pane_id: &str, hook: &str) -> Option<String> {
                 }
             })
             .collect();
-        return Some(match shell {
+        let tmux = match shell {
             Some(inner) => format!(
                 "exec tmux new -A -s {session} {}",
                 quoted(&format!("bash -c {}", quoted(&inner)))
             ),
             None => format!("exec tmux new -A -s {session}"),
-        });
+        };
+        // Through the login shell: ssh's remote command gets no profile, so a tmux on a PATH set there
+        // (Homebrew's, on a Mac) would not be found.
+        return Some(format!("exec \"$SHELL\" -lc {}", quoted(&tmux)));
     }
     shell
 }
@@ -287,7 +290,7 @@ mod tests {
         };
         assert_eq!(
             remote_command(&tmux, "p/1", "h").unwrap(),
-            "exec tmux new -A -s termpaper-p_1"
+            r#"exec "$SHELL" -lc 'exec tmux new -A -s termpaper-p_1'"#
         );
         let both = Ssh {
             tmux: true,
@@ -296,6 +299,6 @@ mod tests {
         };
         assert!(remote_command(&both, "p1", "h")
             .unwrap()
-            .starts_with("exec tmux new -A -s termpaper-p1 'bash -c '"));
+            .starts_with(r#"exec "$SHELL" -lc 'exec tmux new -A -s termpaper-p1 '\''bash -c "#));
     }
 }
