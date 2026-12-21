@@ -141,7 +141,7 @@ export class SelectionService extends Disposable implements ISelectionService {
         this.clearSelection();
       }
     });
-    this._trimListener = this._bufferService.buffer.lines.onTrim(amount => this._handleTrim(amount));
+    this._trimListener = this._watchLines(this._bufferService.buffer);
     this.register(this._bufferService.buffers.onBufferActivate(e => this._handleBufferActivate(e)));
 
     this.enable();
@@ -762,7 +762,19 @@ export class SelectionService extends Disposable implements ISelectionService {
     // number of elements was just added. Given this is could actually be
     // beneficial to leave the selection as is for these cases.
     this._trimListener.dispose();
-    this._trimListener = e.activeBuffer.lines.onTrim(amount => this._handleTrim(amount));
+    this._trimListener = this._watchLines(e.activeBuffer);
+  }
+
+  /**
+   * The buffer's trims move the selection up; Termpaper (patch 41): rows put back at its top from the
+   * scrollback store move it down.
+   */
+  private _watchLines(buffer: IBuffer): IDisposable {
+    const trim = buffer.lines.onTrim(amount => this._handleTrim(amount));
+    const insert = buffer.lines.onInsert(e => {
+      if (e.index === 0) this._handleTrim(-e.amount);
+    });
+    return { dispose: () => { trim.dispose(); insert.dispose(); } };
   }
 
   /**

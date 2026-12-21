@@ -8,7 +8,7 @@ import { Disposable } from 'common/Lifecycle';
 import { IAttributeData, IBufferLine, ScrollSource } from 'common/Types';
 import { BufferSet } from 'common/buffer/BufferSet';
 import { IBuffer, IBufferSet } from 'common/buffer/Types';
-import { IBufferService, IOptionsService } from 'common/services/Services';
+import { IBufferService, IOptionsService, IScrollbackSink } from 'common/services/Services';
 
 export const MINIMUM_COLS = 2; // Less than 2 can mess with wide chars
 export const MINIMUM_ROWS = 1;
@@ -26,6 +26,15 @@ export class BufferService extends Disposable implements IBufferService {
   public readonly onResize = this._onResize.event;
   private readonly _onScroll = this.register(new EventEmitter<number>());
   public readonly onScroll = this._onScroll.event;
+  // Termpaper (patch 41): the normal buffer's rows leaving its scrollback, and its clears.
+  private readonly _onScrollbackTrim = this.register(new EventEmitter<string[]>());
+  public readonly onScrollbackTrim = this._onScrollbackTrim.event;
+  private readonly _onScrollbackClear = this.register(new EventEmitter<void>());
+  public readonly onScrollbackClear = this._onScrollbackClear.event;
+  public readonly scrollbackSink: IScrollbackSink = {
+    trim: records => this._onScrollbackTrim.fire(records),
+    clear: () => this._onScrollbackClear.fire()
+  };
 
   public get buffer(): IBuffer { return this.buffers.active; }
 

@@ -38,6 +38,8 @@ export class BufferSet extends Disposable implements IBufferSet {
   public reset(): void {
     // Termpaper (patch 40): a reset buffer's folds go with it.
     this._normal?.clearFolds();
+    // Termpaper (patch 41): a reset (RIS) clears the scrollback store's rows with the buffer's.
+    if (this._normal) this._bufferService.scrollbackSink?.clear();
     this._normal = new Buffer(true, this._optionsService, this._bufferService);
     this._normal.fillViewportRows();
 

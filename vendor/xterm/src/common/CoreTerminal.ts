@@ -77,6 +77,12 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
   // Termpaper (patch 40): a fold was made or undone.
   protected readonly _onFoldsChanged = this.register(new EventEmitter<void>());
   public readonly onFoldsChanged = this._onFoldsChanged.event;
+  // Termpaper (patch 41): rows put back at the normal buffer's top, or released from it.
+  protected readonly _onScrollbackPrepended = this.register(new EventEmitter<void>());
+  public readonly onScrollbackPrepended = this._onScrollbackPrepended.event;
+  // Termpaper (patch 41): the normal buffer's rows leaving its scrollback (records), and its clears.
+  public get onScrollbackTrim(): IEvent<string[]> { return (this._bufferService as BufferService).onScrollbackTrim; }
+  public get onScrollbackClear(): IEvent<void> { return (this._bufferService as BufferService).onScrollbackClear; }
 
   /**
    * Internally we track the source of the scroll but this is meaningless outside the library so
@@ -244,6 +250,31 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     fold.onDispose(() => this._onFoldsChanged.fire());
     this._onFoldsChanged.fire();
     return fold;
+  }
+
+  /**
+   * Termpaper (patch 41): puts scrollback records back at the top of the normal buffer, the oldest
+   * first, keeping the view on what it showed. Returns the rows put back: 0 while the alternate buffer
+   * is active.
+   */
+  public prependScrollback(records: string[]): number {
+    const buffers = this._bufferService.buffers;
+    if (buffers.active !== buffers.normal) return 0;
+    const count = buffers.normal.prependScrollback(records);
+    if (count) this._onScrollbackPrepended.fire();
+    return count;
+  }
+
+  /** Termpaper (patch 41): drops the rows put back from the scrollback store; returns how many. */
+  public releaseScrollback(): number {
+    const count = this._bufferService.buffers.normal.releaseScrollback();
+    if (count) this._onScrollbackPrepended.fire();
+    return count;
+  }
+
+  /** Termpaper (patch 41): the number of rows at the normal buffer's top put back from the store. */
+  public get prependedScrollback(): number {
+    return this._bufferService.buffers.normal.prepended;
   }
 
   // Termpaper canvas mode (RFC 9.8)

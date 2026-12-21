@@ -43,6 +43,10 @@ export class Buffer implements IBuffer {
   public markers: Marker[] = [];
   /** Termpaper (patch 40): the folds, in no order. */
   public folds: Fold[] = [];
+  // Termpaper (patch 41): rows at the top put back from the scrollback store (prependScrollback). They
+  // are kept there already, so trimming them again tells the store nothing.
+  public prepended: number = 0;
+  private _quietTrim: boolean = false;
   private _nullCell: ICellData = CellData.fromCharData([0, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE]);
   private _whitespaceCell: ICellData = CellData.fromCharData([0, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE]);
   private _cols: number;
@@ -60,6 +64,73 @@ export class Buffer implements IBuffer {
     this.scrollTop = 0;
     this.scrollBottom = this._rows - 1;
     this.setupTabStops();
+    this._watchTrims();
+  }
+
+  /**
+   * Termpaper (patch 41): the rows about to leave the normal buffer's top, told to the scrollback sink
+   * as records, but for the ones put back from it (prepended) and those a clear drops.
+   */
+  private _watchTrims(): void {
+    if (!this._hasScrollback) return;
+    this.lines.onWillTrim(amount => {
+      const kept = Math.min(amount, this.prepended);
+      this.prepended -= kept;
+      const sink = this._bufferService.scrollbackSink;
+      if (this._quietTrim || !sink || kept >= amount) return;
+      const records: string[] = [];
+      for (let i = kept; i < amount; i++) {
+        const line = this.lines.get(i) as BufferLine | undefined;
+        if (line) records.push(line.toScrollbackRecord());
+      }
+      if (records.length) sink.trim(records);
+    });
+  }
+
+  /**
+   * Termpaper (patch 41): puts scrollback records back at the top of the normal buffer (the oldest
+   * first), the view kept on the rows it showed. The buffer grows by them; they go again, untold, when
+   * trimmed or released. Returns the number of rows put back (0 on the alternate buffer).
+   */
+  public prependScrollback(records: string[]): number {
+    if (!this._hasScrollback || !records.length) return 0;
+    const fill = this.getNullCell(DEFAULT_ATTR_DATA);
+    const rows = records.map(r => BufferLine.fromScrollbackRecord(r, this._cols, fill));
+    this.prepended += rows.length;
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    this.lines.splice(0, 0, ...rows);
+    this.ybase += rows.length;
+    this.ydisp += rows.length;
+    return rows.length;
+  }
+
+  /** Termpaper (patch 41): drops the rows put back from the scrollback store; returns how many. */
+  public releaseScrollback(): number {
+    const count = this.prepended;
+    if (!count) return 0;
+    this._quietTrim = true;
+    this.lines.trimStart(count);
+    this._quietTrim = false;
+    this.prepended = 0;
+    this.ybase = Math.max(this.ybase - count, 0);
+    this.ydisp = Math.max(this.ydisp - count, 0);
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    return count;
+  }
+
+  /** Termpaper (patch 41): the scrollback cleared (ED 3), the store told to clear its own. */
+  public clearScrollback(): void {
+    const size = this.lines.length - this._rows;
+    this._quietTrim = true;
+    if (size > 0) {
+      this.lines.trimStart(size);
+      this.ybase = Math.max(this.ybase - size, 0);
+      this.ydisp = Math.max(this.ydisp - size, 0);
+    }
+    this._quietTrim = false;
+    this.prepended = 0;
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    if (this._hasScrollback) this._bufferService.scrollbackSink?.clear();
   }
 
   public getNullCell(attr?: IAttributeData): ICellData {
@@ -112,7 +183,8 @@ export class Buffer implements IBuffer {
       return rows;
     }
 
-    const correctBufferLength = rows + this._optionsService.rawOptions.scrollback;
+    // Termpaper (patch 41): room for the rows put back from the scrollback store too.
+    const correctBufferLength = rows + this._optionsService.rawOptions.scrollback + this.prepended;
 
     return correctBufferLength > MAX_BUFFER_SIZE ? MAX_BUFFER_SIZE : correctBufferLength;
   }
@@ -140,10 +212,14 @@ export class Buffer implements IBuffer {
     this.ybase = 0;
     this.y = 0;
     this.x = 0;
+    this.prepended = 0;
     this.lines = new CircularList<IBufferLine>(this._getCorrectBufferLength(this._rows));
     this.scrollTop = 0;
     this.scrollBottom = this._rows - 1;
     this.setupTabStops();
+    this._watchTrims();
+    // Termpaper (patch 41): the store's rows go with the buffer's.
+    if (this._hasScrollback) this._bufferService.scrollbackSink?.clear();
   }
 
   /**
@@ -152,6 +228,9 @@ export class Buffer implements IBuffer {
    * @param newRows The new number of rows.
    */
   public resize(newCols: number, newRows: number): void {
+    // Termpaper (patch 41): the rows put back from the scrollback store go before a reflow (their
+    // count would no longer hold) or a change of rows; they are kept there.
+    if (this.prepended && (newCols !== this._cols || newRows !== this._rows)) this.releaseScrollback();
     // store reference to null cell with default attrs
     const nullCell = this.getNullCell(DEFAULT_ATTR_DATA);
 
@@ -483,6 +562,11 @@ export class Buffer implements IBuffer {
         originalLines.push(this.lines.get(i) as BufferLine);
       }
       const originalLinesLength = this.lines.length;
+      // Termpaper (patch 41): the rows this reflow pushes off the top, told before they go.
+      const willTrim = originalLinesLength + countToInsert - this.lines.maxLength;
+      if (willTrim > 0) {
+        this.lines.onWillTrimEmitter.fire(Math.min(willTrim, originalLinesLength));
+      }
 
       let originalLineIndex = originalLinesLength - 1;
       let nextToInsertIndex = 0;

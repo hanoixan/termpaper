@@ -1012,6 +1012,28 @@ declare module '@xterm/xterm' {
     onFoldsChanged: IEvent<void>;
 
     /**
+     * Termpaper (patch 41): fires with the rows about to leave the normal
+     * buffer's scrollback (the oldest first), as scrollback records: JSON
+     * strings with the row's text (`t`), whether it wraps (`w`), and its cells.
+     * Rows put back with {@link prependScrollback} are not told again, nor are
+     * the rows a clear drops.
+     */
+    onScrollbackTrim: IEvent<string[]>;
+
+    /**
+     * Termpaper (patch 41): fires when the normal buffer's scrollback is
+     * cleared (ED 3, a reset, a clear of the buffer), so a store of its
+     * trimmed rows can clear its own.
+     */
+    onScrollbackClear: IEvent<void>;
+
+    /**
+     * Termpaper (patch 41): the number of rows at the normal buffer's top put
+     * back with {@link prependScrollback} and not yet trimmed or released.
+     */
+    readonly prependedScrollback: number;
+
+    /**
      * Adds an event listener for when the terminal is resized. The event value
      * contains the new size.
      * @returns an `IDisposable` to stop listening.
@@ -1193,6 +1215,23 @@ declare module '@xterm/xterm' {
      * @param count The number of rows to fold.
      */
     registerFold(start: IMarker, count: number): IFold | undefined;
+
+    /**
+     * Termpaper (patch 41): puts scrollback records (from
+     * {@link onScrollbackTrim}) back at the top of the normal buffer, the
+     * oldest first, fitted to the columns; the view stays on the rows it
+     * showed and a selection moves with them. The buffer grows by them until
+     * they are trimmed or released. Returns the number of rows put back: 0
+     * while the alternate buffer is active. A resize releases them.
+     */
+    prependScrollback(records: string[]): number;
+
+    /**
+     * Termpaper (patch 41): drops the rows put back with
+     * {@link prependScrollback} (they are not told to onScrollbackTrim again).
+     * Returns how many.
+     */
+    releaseScrollback(): number;
 
     /**
      * (EXPERIMENTAL) Adds a decoration to the terminal using
