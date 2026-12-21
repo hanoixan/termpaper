@@ -1,0 +1,133 @@
+{
+  "name": "scrollback",
+  "title": "Scrollback: its limit, the store on disk, Find, clearing",
+  "description": "Settings > Panes > Scrollback (default unlimited): a pane keeps at most 10,000 rows in memory and the older ones in its store on disk (spill/<pane id>.jsonl, scrollback-store.ts, src-tauri/src/spill.rs), put back above the top as the view scrolls up (xterm patch 41). A limit memory holds keeps no store. Find (Ctrl+Shift+F) finds rows on disk too. The store comes back with the saved session after a restart, is cleared with the scrollback (ESC[3J) and deleted when the pane closes.",
+  "watches": ["src/scrollback.ts", "src/scrollback-store.ts", "src/find-bar.ts", "src-tauri/src/spill.rs", "vendor/xterm/src/common/buffer/Buffer.ts", "vendor/xterm/src/common/CircularList.ts", "src/split-view-leaf.ts", "src/split-view.ts", "src/window-session.ts", "src/settings-sections/panes.ts", "src/dev-harness/bridge.ts"],
+  "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "default-unlimited",
+      "title": "Unlimited by default: 10,000 rows in memory",
+      "text": "From the launch window, a tab in the Default shell. Scrollback is unlimited, and the pane's terminal keeps 10,000 rows in memory.",
+      "kind": "auto",
+      "required": "the setting's default is the feature's: it must hold on every platform",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.get", "expect": "\"scrollbackLines\":\"unlimited\"" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.scrollback", "expect": "\"memory\":10000," }
+      ],
+      "verify": "The setting is unlimited and the pane keeps 10,000 rows in memory."
+    },
+    {
+      "id": "limit",
+      "title": "A limit memory holds: that many rows, and no store",
+      "text": "Scrollback set to 1,000: the open pane keeps 1,000 rows at once; 3,000 lines printed leave 1,000 above the screen and nothing on disk. Back to unlimited, it keeps 10,000 again.",
+      "kind": "auto",
+      "required": "the limit is half the prompt: it must hold on every platform",
+      "run": [
+        { "method": "settings.set", "params": { "key": "scrollbackLines", "value": "1000" }, "expect": "1000" },
+        { "method": "pane.scrollback", "expect": "\"memory\":1000," },
+        { "method": "pane.run", "params": { "command": "1..3000 | % { \"lim-$_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq -f 'lim-%g' 3000" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^lim-3000$", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.scrollback", "expect": "\"rows\":1000,.*\"stored\":0,\"disk\":0," },
+        { "method": "settings.set", "params": { "key": "scrollbackLines", "value": "unlimited" }, "expect": "unlimited" },
+        { "method": "pane.scrollback", "expect": "\"memory\":10000," }
+      ],
+      "verify": "1,000 rows in memory and none on disk; 10,000 again once unlimited."
+    },
+    {
+      "id": "spill-and-read-back",
+      "title": "Older rows go to disk and come back as the view scrolls up",
+      "text": "The scrollback cleared (ESC[3J), then 15,000 numbered lines printed: 10,000 stay in memory and the older ones (about 5,000) are in the pane's store on disk. Scrolled to the top, they are put back above it, the first line printed is the buffer's first row; back at the bottom they are released a moment later.",
+      "kind": "auto",
+      "required": "the store on disk is the feature: it must work on every platform",
+      "run": [
+        { "method": "pane.run", "params": { "command": "[Console]::Write(\"$([char]27)[3J\"); 1..15000 | % { \"sb-$_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "printf '\\033[3J'; seq -f 'sb-%g' 15000" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^sb-15000$", "timeoutMs": 60000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.scrollback", "expect": "\"rows\":10000,\"prepended\":0,\"stored\":(4\\d{3}|5\\d{3}),\"disk\":(4\\d{3}|5\\d{3})," },
+        { "method": "pane.scrollback", "params": { "scroll": "top" }, "expect": "\"prepended\":(4\\d{3}|5\\d{3}),.*\"unseen\":0,.*\"first\":\"sb-1\"" },
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "pane.scrollback", "expect": "\"rows\":10000,\"prepended\":0," }
+      ],
+      "verify": "About 5,000 rows on disk; at the top the buffer starts at sb-1; at the bottom the rows put back are released."
+    },
+    {
+      "id": "find-on-disk",
+      "title": "Find reaches rows on disk",
+      "text": "Find (as Ctrl+Shift+F opens it) for sb-123: the newest match is in memory (sb-12300 and after); going on to older matches reaches sb-123 itself, on disk, which is put back, selected and scrolled to.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.find", "params": { "query": "sb-123" }, "expect": "\"status\":\"1 of \\d+\",\"selection\":\"sb-123\"" },
+        { "method": "pane.find", "params": { "query": "sb-123", "steps": -1, "close": true }, "expect": "\"selection\":\"sb-123\"" },
+        { "method": "pane.scrollback", "expect": "\"prepended\":[1-9]" },
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } }
+      ],
+      "verify": "The oldest match (one step newer than the first, wrapping) is found on disk and selected."
+    },
+    {
+      "id": "kept-with-session",
+      "title": "The store comes back with the saved session",
+      "text": "Termpaper quit and started again, Restore Last State: the pane's history is back, and its store on disk still holds the older rows, which come back as the view scrolls up.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "pattern": "restored", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.scrollback", "expect": "\"stored\":(4\\d{3}|5\\d{3}),\"disk\":(4\\d{3}|5\\d{3})," },
+        { "method": "pane.scrollback", "params": { "scroll": "top" }, "expect": "\"first\":\"sb-1\"" },
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } }
+      ],
+      "verify": "After the restart the pane's store still holds the older rows, and the top reaches sb-1."
+    },
+    {
+      "id": "clear-clears-store",
+      "title": "Clearing the scrollback (ESC[3J) clears the store",
+      "text": "The shell sends ESC[3J (as clear does): the pane's store on disk is gone with its scrollback.",
+      "kind": "auto",
+      "required": "clearing is in the prompt: it must hold on every platform",
+      "run": [
+        { "method": "pane.run", "params": { "command": "[Console]::Write(\"$([char]27)[3J\")" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "printf '\\033[3J'" }, "platforms": ["linux", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.scrollback", "expect": "\"stored\":0,\"disk\":0," }
+      ],
+      "verify": "No rows on disk after the clear."
+    },
+    {
+      "id": "close-deletes-store",
+      "title": "Closing the pane deletes its store",
+      "text": "Lines printed past memory again (12,000), the store holds rows; the pane split, and the first pane closed: its store's file is gone.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "1..12000 | % { \"cl-$_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq -f 'cl-%g' 12000" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^cl-12000$", "timeoutMs": 60000 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.scrollback", "params": { "match": "cl-12000", "remember": true }, "expect": "\"disk\":[1-9]" },
+        { "method": "pane.split" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.close", "params": { "match": "cl-12000" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.scrollback", "params": { "remembered": true }, "expect": "^\\{\"disk\":0\\}$" }
+      ],
+      "verify": "The closed pane's store is deleted."
+    },
+    {
+      "id": "find-bar-look",
+      "title": "The find bar's look",
+      "text": "Press Ctrl+Shift+F (Cmd+F on the Mac) in the pane and type a word on screen. The bar sits over the pane's top right, its field has the keyboard, the count shows, ↑ and ↓ move through the matches and the match is selected; Escape closes it and the pane has the keyboard again.",
+      "kind": "manual",
+      "verify": "The bar looks at home over the pane, and its keys work as described."
+    }
+  ]
+}

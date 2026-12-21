@@ -90,10 +90,9 @@ export class ScrollbackStore {
     return this.queue;
   }
 
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(work, work);
-    this.queue = next.catch((e) => log.warn('scrollback', 'The scrollback store failed:', e));
-    return next;
+  /** Work on the file, after what is queued already; a failure logged, the queue going on. */
+  private enqueue(work: () => Promise<unknown>): void {
+    this.queue = this.queue.then(work).catch((e) => log.warn('scrollback', 'The scrollback store failed:', e));
   }
 
   private trimmed(records: string[]): void {
@@ -126,7 +125,7 @@ export class ScrollbackStore {
       clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
     }
-    if (buffer.viewportY < this.terminal.rows * 2) void this.putBack(PAGE_ROWS);
+    if (buffer.viewportY < this.terminal.rows * 2) this.putBack(PAGE_ROWS).catch(() => {});
   }
 
   /** The rows put back go a moment after the view is back at the bottom (memory kept to its size). */
@@ -196,7 +195,8 @@ export class ScrollbackStore {
   async deleteFile(): Promise<void> {
     this.dispose();
     this.rows = 0;
-    await this.enqueue(() => this.file.delete(this.key)).catch(() => {});
+    this.enqueue(() => this.file.delete(this.key));
+    await this.queue;
   }
 
   /** The pane's parts released (the window closing, or the pane carried away): the file stays. */

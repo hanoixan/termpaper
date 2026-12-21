@@ -68,7 +68,11 @@ import { appMenuCheck } from './app-menu-check';
 import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
 import { freezesMade } from '../freeze';
-import { runBlockAction } from '../split-view-keys';
+import { openFind, runBlockAction } from '../split-view-keys';
+import { PAGE_ROWS, tauriStoreFile } from '../scrollback-store';
+
+/** pane.scrollback's remembered store key: a closed pane's, to see its file deleted. */
+let rememberedStore: string | null = null;
 import { recipeStore } from '../recipes/store';
 import { fillStep, stepShellOf, stepsFor } from '../recipes/recipe';
 import { linesOf } from '../recipes/runner';
@@ -1577,6 +1581,53 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
       return textOffsetOf(root, params);
+    case 'pane.scrollback': {
+      // A pane's scrollback: the rows in memory, those put back from its store on disk, the store's rows
+      // (as counted, and on disk), the view's place and the buffer's first row. With `scroll` ("top" or
+      // "bottom"), the view moved there first, and the rows it puts back waited for; with `remember`, the
+      // pane's store key kept for `remembered`, which reads that store's rows on disk alone (the pane closed).
+      if (params.remembered) return { disk: rememberedStore ? await tauriStoreFile.len(rememberedStore) : -1 };
+      const leaf = leafOf(tabs, params);
+      const terminal = leaf.terminal;
+      const store = leaf.scrollbackStore;
+      if (params.scroll === 'top') {
+        terminal.scrollToTop();
+        // Each page put back moves the top further up: scrolled to it again until no more come.
+        let before = -1;
+        while (terminal.prependedScrollback !== before) {
+          before = terminal.prependedScrollback;
+          await store?.putBack(PAGE_ROWS);
+          terminal.scrollToTop();
+        }
+      } else if (params.scroll === 'bottom') {
+        terminal.scrollToBottom();
+      }
+      await store?.settled();
+      if (params.remember && store) rememberedStore = store.key;
+      const buffer = terminal.buffer.normal;
+      return {
+        memory: terminal.options.scrollback, rows: buffer.length - terminal.rows, prepended: terminal.prependedScrollback,
+        stored: store?.length ?? 0, disk: store ? await tauriStoreFile.len(store.key) : 0, unseen: store?.unseen ?? 0,
+        viewportY: buffer.viewportY, baseY: buffer.baseY, first: buffer.getLine(0)?.translateToString(true) ?? '',
+      };
+    }
+    case 'pane.find': {
+      // Find in a pane (find-bar.ts) as its key opens it: `query` found, `steps` more matches gone to
+      // (older; negative newer): the bar's status, the selection, and the view's place.
+      const leaf = leafOf(tabs, params);
+      openFind(leaf);
+      const bar = leaf.findBar!;
+      bar.element.querySelector<HTMLInputElement>('input')!.value = textOf(params, 'query');
+      await bar.search();
+      const steps = typeof params.steps === 'number' ? params.steps : 0;
+      for (let i = 0; i < Math.abs(steps); i++) await bar.step(steps > 0 ? 1 : -1);
+      const result = {
+        status: bar.element.querySelector('.find-bar-status')?.textContent ?? '', selection: leaf.terminal.getSelection(),
+        open: bar.isOpen, viewportY: leaf.terminal.buffer.normal.viewportY,
+      };
+      if (params.close) bar.close();
+      return result;
+    }
     case 'pane.commandHistory':
       // What the pane keeps for Previous Commands, and what its next layout save would write of it.
       return { commands: [...leafOf(tabs, params).commandHistory.commands] };

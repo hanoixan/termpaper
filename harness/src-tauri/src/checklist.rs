@@ -65,6 +65,8 @@ pub const TERMPAPER_METHODS: [&str; 139] = [
     "pane.glyph",
     "pane.headerText",
     "pane.commandHistory",
+    "pane.scrollback",
+    "pane.find",
     "pane.commandBlocks",
     "pane.blockAction",
     "pane.runRecipe",

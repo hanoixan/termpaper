@@ -47,6 +47,8 @@ const PAGE_METHODS: [&str; 97] = [
     "pane.glyph",
     "pane.headerText",
     "pane.commandHistory",
+    "pane.scrollback",
+    "pane.find",
     "pane.commandBlocks",
     "pane.blockAction",
     "pane.runRecipe",

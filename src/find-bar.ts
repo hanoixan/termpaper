@@ -7,6 +7,7 @@
  * floats over the text, so the pane keeps its size (a resize would release the rows put back).
  */
 import type { Terminal } from '@xterm/xterm';
+import { warnWith } from './log';
 import type { ScrollbackStore } from './scrollback-store';
 
 /** Matches on disk asked for at most. */
@@ -76,7 +77,7 @@ export class FindBar {
       this.caseSensitive = !this.caseSensitive;
       this.caseButton.classList.toggle('find-bar-on', this.caseSensitive);
       this.caseButton.setAttribute('aria-pressed', String(this.caseSensitive));
-      void this.search();
+      this.later(this.search());
     });
     this.caseButton.setAttribute('aria-pressed', 'false');
     this.status = document.createElement('span');
@@ -85,8 +86,8 @@ export class FindBar {
       this.input,
       this.status,
       this.caseButton,
-      this.button('↑', 'Older match (Enter)', () => void this.step(1)),
-      this.button('↓', 'Newer match (Shift+Enter)', () => void this.step(-1)),
+      this.button('↑', 'Older match (Enter)', () => this.later(this.step(1))),
+      this.button('↓', 'Newer match (Shift+Enter)', () => this.later(this.step(-1))),
       this.button('×', 'Close (Escape)', () => this.close()),
     );
     this.input.addEventListener('input', () => this.searchSoon());
@@ -98,16 +99,21 @@ export class FindBar {
         this.close();
       } else if (e.key === 'Enter' || e.key === 'F3') {
         e.preventDefault();
-        void this.step(e.shiftKey ? -1 : 1);
+        this.later(this.step(e.shiftKey ? -1 : 1));
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        void this.step(e.key === 'ArrowUp' ? 1 : -1);
+        this.later(this.step(e.key === 'ArrowUp' ? 1 : -1));
       }
     });
     bar.addEventListener('keyup', (e) => e.stopPropagation());
     this.element = bar;
     container.classList.add('find-bar-host');
     container.appendChild(bar);
+  }
+
+  /** A search or step started from an event: a failure logged, never left unhandled. */
+  private later(work: Promise<unknown>): void {
+    work.catch(warnWith('find', 'Find failed:'));
   }
 
   private button(text: string, title: string, act: () => void): HTMLButtonElement {
@@ -131,7 +137,7 @@ export class FindBar {
     if (query) this.input.value = query;
     this.input.focus();
     this.input.select();
-    if (this.input.value) void this.search();
+    if (this.input.value) this.later(this.search());
   }
 
   close(): void {
@@ -144,7 +150,7 @@ export class FindBar {
     if (this.searchTimer) clearTimeout(this.searchTimer);
     this.searchTimer = setTimeout(() => {
       this.searchTimer = null;
-      void this.search();
+      this.later(this.search());
     }, 150);
   }
 

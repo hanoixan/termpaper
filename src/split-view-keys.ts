@@ -315,7 +315,7 @@ export function pasteInto(leaf: ViewLeaf): void {
 }
 
 /** The pane's find bar, made the first time, opened with its one-row selection as the text to find. */
-function openFind(leaf: ViewLeaf): void {
+export function openFind(leaf: ViewLeaf): void {
   if (!leaf.findBar) {
     const host = leaf.terminal.element?.parentElement ?? leaf.container;
     const bar = new FindBar(host, leaf.terminal, () => leaf.scrollbackStore);
