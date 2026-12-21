@@ -442,3 +442,22 @@ describe('MiniSplit and the colors a program set (OSC 4, 10, 11, 12)', () => {
     expect(programColorSequence([])).toBe('');
   });
 });
+
+describe("MiniSplit and a program's queries", () => {
+  it("answers none: the pane does, and a second answer reached PowerShell as typed text (33;19R)", async () => {
+    const { main, mini, typed, done } = await pane();
+    main.scrollLines(-5);
+    mini.update();
+    expect(mini.isOpen).toBe(true);
+    await new Promise<void>((r) => setTimeout(r, 0));
+    typed.length = 0;
+    // The pane's output, the strip given it too: a cursor position query, device attributes, a color.
+    mini.write(new TextEncoder().encode('\x1b[6n\x1b[c\x1b]10;?\x07'));
+    await write(mini.terminal!, '');
+    expect(typed).toEqual([]);
+    // What is typed in the strip still goes on.
+    mini.terminal!.input('ls\r');
+    expect(typed).toEqual(['ls\r']);
+    done();
+  });
+});
