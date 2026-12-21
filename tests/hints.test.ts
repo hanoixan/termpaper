@@ -23,6 +23,14 @@ describe('what hints find', () => {
       .toEqual([['user', 'JIRA-42', 'copy'], ['url', 'https://x.io', 'open']]);
   });
 
+  it('takes a drive only as a single letter before :/ or :\\', () => {
+    expect(kinds(['Fux:/mnt/'])).not.toContainEqual(['path', 'x:/mnt/']);
+    expect(kinds(['Fux:/mnt/']).some(([, text]) => text!.startsWith('x:'))).toBe(false);
+    expect(kinds(['Fux:/a/b.rs:3']).some(([, text]) => text!.startsWith('x:'))).toBe(false);
+    expect(kinds(['open C:/Users/x'])).toContainEqual(['path', 'C:/Users/x']);
+    expect(kinds(['(D:\\src\\a.ts:4)'])).toContainEqual(['fileLine', 'D:\\src\\a.ts:4']);
+  });
+
   it('gives positions in the view and reads file:line', () => {
     const [m] = findHints(['', '  lib/x.rs:7']);
     expect(m).toMatchObject({ row: 1, col: 2, length: 10, file: { path: 'lib/x.rs', line: 7, col: null } });
