@@ -143,6 +143,27 @@
       "verify": "The closed pane's store is deleted."
     },
     {
+      "id": "strip-answers-nothing",
+      "title": "Typed while scrolled back, nothing stray on the next prompt",
+      "text": "Scrolled back, the strip at the pane's bottom takes the typing and shows the pane's output, so it was asked what the pane is (PowerShell asks for the cursor position at each prompt) and answered as well, its answer landing on the next prompt as text (33;19R). Only the pane answers now: a command run scrolled back, then another at the bottom, runs as typed.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "1..80" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq 80" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^80$", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.scrollback", "params": { "scroll": "top" } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "command": "echo strip-{{run}}" } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "command": "echo after-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^after-{{run}}$", "timeoutMs": 10000 } }
+      ],
+      "verify": "The second echo prints after-..., nothing before it on its prompt line."
+    },
+    {
       "id": "find-bar-look",
       "title": "The find bar's look",
       "text": "Press Ctrl+Shift+F (Cmd+F on the Mac) in the pane and type a word on screen. The bar sits over the pane's top right, its field has the keyboard, the count shows, ↑ and ↓ move through the matches and the match is selected; Escape closes it and the pane has the keyboard again.",
