@@ -19,7 +19,7 @@ const REPLY_EVENT: &str = "devharness-reply";
 const READY_EVENT: &str = "devharness-ready";
 
 /// The methods a window's page answers (the cases of bridge.ts `answer`).
-const PAGE_METHODS: [&str; 97] = [
+const PAGE_METHODS: [&str; 99] = [
     "pane.textBox",
     "pane.pageBox",
     "background.state",
