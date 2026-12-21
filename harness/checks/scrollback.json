@@ -2,7 +2,7 @@
   "name": "scrollback",
   "title": "Scrollback: its limit, the store on disk, Find, clearing",
   "description": "Settings > Panes > Scrollback (default unlimited): a pane keeps at most 10,000 rows in memory and the older ones in its store on disk (spill/<pane id>.jsonl, scrollback-store.ts, src-tauri/src/spill.rs), put back above the top as the view scrolls up (xterm patch 41). A limit memory holds keeps no store. Find (Ctrl+Shift+F) finds rows on disk too. The store comes back with the saved session after a restart, is cleared with the scrollback (ESC[3J) and deleted when the pane closes.",
-  "watches": ["src/scrollback.ts", "src/scrollback-store.ts", "src/find-bar.ts", "src-tauri/src/spill.rs", "vendor/xterm/src/common/buffer/Buffer.ts", "vendor/xterm/src/common/CircularList.ts", "src/split-view-leaf.ts", "src/split-view.ts", "src/window-session.ts", "src/settings-sections/panes.ts", "src/dev-harness/bridge.ts"],
+  "watches": ["src/scrollback.ts", "src/scrollback-store.ts", "src/find-bar.ts", "src/split-view-keys.ts", "src/keys/bindings.ts", "src-tauri/src/spill.rs", "vendor/xterm/src/common/buffer/Buffer.ts", "vendor/xterm/src/common/CircularList.ts", "src/split-view-leaf.ts", "src/split-view.ts", "src/window-session.ts", "src/settings-sections/panes.ts", "src/dev-harness/bridge.ts"],
   "dependsOn": ["settings", "xterm", "pane-core", "app-shell", "rust-core"],
   "steps": [
     {
@@ -71,6 +71,24 @@
         { "method": "pane.scrollback", "params": { "scroll": "bottom" } }
       ],
       "verify": "The oldest match (one step newer than the first, wrapping) is found on disk and selected."
+    },
+    {
+      "id": "shift-home-end",
+      "title": "Shift+Home: the top, the rows on disk put back; Shift+End: the bottom",
+      "text": "Shift+Home in the pane scrolls to the scrollback's top with every row on disk put back, so the first line printed is the first row in view; Shift+End scrolls to the bottom, and the rows put back are released a moment later.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "pane.scrollback", "expect": "\"prepended\":0," },
+        { "method": "pane.key", "params": { "key": "Home", "shift": true } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.scrollback", "expect": "\"first\":\"sb-1\",.*\"unseen\":0,\"viewportY\":0\\}" },
+        { "method": "pane.key", "params": { "key": "End", "shift": true } },
+        { "method": "harness.wait", "params": { "ms": 2500 } },
+        { "method": "pane.scrollback", "expect": "\"prepended\":0,\"rows\":10000," }
+      ],
+      "verify": "Shift+Home shows sb-1 at the top; Shift+End the last lines."
     },
     {
       "id": "kept-with-session",

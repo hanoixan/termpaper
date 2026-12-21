@@ -51,9 +51,10 @@ const BUILT_IN: { kind: HintKind; re: RegExp; action: HintAction }[] = [
   { kind: 'email', re: /\b[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g, action: 'open' },
   { kind: 'ip', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?\b/g, action: 'copy' },
   // file:line[:col]: a path with an extension, then :line, and maybe :col.
-  { kind: 'fileLine', re: /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@+-]+[\\/])*[\w.@+-]+\.[A-Za-z0-9]{1,10}:\d+(?::\d+)?\b/g, action: 'editor' },
+  // A drive is one letter standing alone before :/ or :\ (not the x of Fux:/mnt).
+  { kind: 'fileLine', re: /(?:(?<![\w.@+:-])[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@+-]+[\\/])*[\w.@+-]+\.[A-Za-z0-9]{1,10}:\d+(?::\d+)?\b/g, action: 'editor' },
   // Paths: absolute (/x, C:\x), from home (~/x), or relative with a separator (./x, a/b.c).
-  { kind: 'path', re: /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/)(?:[\w.@+-]+[\\/]?)+|\b(?:[\w.@+-]+[\\/])+[\w.@+-]+\.[A-Za-z0-9]{1,10}\b/g, action: 'open' },
+  { kind: 'path', re: /(?:(?<![\w.@+:-])[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/)(?:[\w.@+-]+[\\/]?)+|\b(?:[\w.@+-]+[\\/])+[\w.@+-]+\.[A-Za-z0-9]{1,10}\b/g, action: 'open' },
   { kind: 'hash', re: /\b[0-9a-f]{7,40}\b/g, action: 'copy' },
 ];
 

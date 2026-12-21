@@ -138,6 +138,17 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
     return true;
   }
 
+  // Shift+Home and Shift+End (or as bound): the scrollback's top, its rows on disk put back first, and the
+  // bottom. On the alternate screen (a full-screen program's, with no scrollback) the program has them.
+  const edge = keys.matches('scrollTop', event) ? 'top' : keys.matches('scrollBottom', event) ? 'bottom' : null;
+  if (edge && leaf.terminal.buffer.active.type === 'normal') {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      scrollToEdge(leaf, edge).catch(warnWith('scrollback', 'Could not read the scrollback store:'));
+    }
+    return true;
+  }
+
   // Hints (experimental: hints/): their key labels what is shown; while shown, they take the keys.
   const hints = leaf.hints;
   if (hints?.active) return hints.handleKey(event);
@@ -312,6 +323,22 @@ export function typeCommand(leaf: ViewLeaf, command: string): void {
 /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
 export function pasteInto(leaf: ViewLeaf): void {
   pasteClipboard(typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
+}
+
+/**
+ * `leaf`'s view at the scrollback's top, every row its store on disk can put back put back first (as far as
+ * the scroll view reaches, scrollback-store.ts PUT_BACK_ROWS), or at the bottom.
+ */
+function scrollToEdge(leaf: ViewLeaf, edge: 'top' | 'bottom'): Promise<void> {
+  const terminal = leaf.terminal;
+  if (edge === 'bottom') {
+    terminal.scrollToBottom();
+    return Promise.resolve();
+  }
+  terminal.scrollToTop();
+  const store = leaf.scrollbackStore;
+  if (!store) return Promise.resolve();
+  return store.putBackAll().then(() => terminal.scrollToTop());
 }
 
 /** The pane's find bar, made the first time, opened with its one-row selection as the text to find. */

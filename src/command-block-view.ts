@@ -1,7 +1,8 @@
 /**
- * Command blocks on screen (experimental flag `commandBlocks`, command-blocks.ts): a thin mark in the gutter
- * at each finished command's row, colored by how it exited, its command, folder, duration and exit shown on
- * hover; a click on it folds the block's output to its command line, or unfolds it. Jumping between
+ * Command blocks on screen (experimental flag `commandBlocks`, command-blocks.ts): a mark on the edges of the
+ * first cell of each finished command's row (panes.css), colored by how it exited, its command, folder,
+ * duration and exit shown on hover; a click on it folds the block's output that has scrolled off the screen
+ * to its command line, or unfolds it, and a right click opens the pane menu for it (pane-right-click.ts). Jumping between
  * blocks, copying a block's output or command, and folding by key are here too, for the pane's keys and
  * its menu.
  */
@@ -48,6 +49,9 @@ export class CommandBlockView {
   private current: CommandBlock | null = null;
 
   private readonly foldsChanged: IDisposable | undefined;
+
+  /** Says something to the user in the pane (its notice): why a click did not fold. */
+  notice: ((text: string) => void) | null = null;
 
   constructor(private readonly terminal: FoldingTerminal, readonly blocks: CommandBlocks) {
     blocks.onChange = () => this.sync();
@@ -101,17 +105,25 @@ export class CommandBlockView {
     bar.classList.remove('command-block-ok', 'command-block-failed', 'command-block-unknown');
     bar.classList.add(exitClass(block));
     bar.classList.toggle('command-block-folded', block.folded);
-    bar.title = blockTitle(block) + (block.folded ? '\nClick to unfold' : this.canFold(block) ? '\nClick to fold' : '');
+    const hint = block.folded ? 'Click to unfold' : this.canFold(block) ? 'Click to fold' : outputRows(block) ? 'Its output folds once it scrolls up off the screen' : '';
+    bar.title = blockTitle(block) + (hint ? `\n${hint}` : '') + '\nRight click for its menu';
   }
 
   /**
-   * Whether `block`'s output can be folded now: it has finished, has output, and all of it has scrolled
-   * into the scrollback (the vendored xterm folds only rows above the screen, PATCHES.md patch 40).
+   * The rows of `block`'s output that fold now: those that have scrolled into the scrollback (the vendored
+   * xterm folds only rows above the screen, PATCHES.md patch 40, so the screen never moves); null for none.
    */
+  private foldRows(block: CommandBlock): { from: number; count: number } | null {
+    const rows = outputRows(block);
+    if (!rows) return null;
+    const to = Math.min(rows.to, this.terminal.buffer.active.baseY);
+    return to > rows.from ? { from: rows.from, count: to - rows.from } : null;
+  }
+
+  /** Whether `block`'s output can be folded now: it has finished, has output, and some has scrolled off. */
   canFold(block: CommandBlock): boolean {
     if (block.folded || !this.terminal.registerFold) return false;
-    const rows = outputRows(block);
-    return !!rows && rows.to > rows.from && rows.to <= this.terminal.buffer.active.baseY;
+    return this.foldRows(block) !== null;
   }
 
   /** Folds `block`'s output to its command line, or unfolds it; false if it cannot (running, no output, on screen). */
@@ -125,9 +137,9 @@ export class CommandBlockView {
       return true;
     }
     if (block.folded || !this.terminal.registerFold || !block.out) return false;
-    const rows = outputRows(block);
-    if (!rows || rows.to <= rows.from) return false;
-    const fold = this.terminal.registerFold(block.out, rows.to - rows.from);
+    const rows = this.foldRows(block);
+    if (!rows) return false;
+    const fold = this.terminal.registerFold(block.out, rows.count);
     if (!fold) return false;
     this.folds.set(block, fold);
     block.folded = true;
@@ -135,8 +147,13 @@ export class CommandBlockView {
     return true;
   }
 
+  /** Folds or unfolds `block`; when it cannot fold, says why (its output still on screen, or none). */
   toggleFold(block: CommandBlock): boolean {
-    return this.setFolded(block, !block.folded);
+    const done = this.setFolded(block, !block.folded);
+    if (!done && !block.folded) {
+      this.notice?.(outputRows(block) ? 'That command\u2019s output folds once it scrolls up off the screen.' : 'That command has no output to fold.');
+    }
+    return done;
   }
 
   private repaint(block: CommandBlock): void {

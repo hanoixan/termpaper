@@ -127,6 +127,84 @@ pub fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// The program name a recipe matches: the file's name alone, lower case, without `.exe`.
+pub fn program_name(path: &str) -> String {
+    let base = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase();
+    base.strip_suffix(".exe")
+        .map(str::to_string)
+        .unwrap_or(base)
+}
+
+/// A file's `recipeShells`: each name a recipe's code block may give (`sh`, `pwsh`, `cmd` or the user's
+/// own) and the programs it stands for. None when the file has none or cannot be read; a name whose value
+/// is not a list of program names is a problem, and so is each item of a list that is not a string.
+fn recipe_shells_of(
+    text: &str,
+    label: &str,
+    problems: &mut Vec<String>,
+) -> Option<Map<String, Value>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(Value::Object(mut top)) = serde_json::from_str::<Value>(text) else {
+        return None;
+    };
+    match top.remove("recipeShells") {
+        Some(Value::Object(m)) => Some(m),
+        Some(_) => {
+            problems.push(format!(
+                "{label}: \"recipeShells\" is not an object: left out"
+            ));
+            None
+        }
+        None => None,
+    }
+}
+
+/// The recipe shells (recipes/recipe.ts): the built-in copy's (`BUILT_IN`), so `sh`, `pwsh` and `cmd` are
+/// there whatever file is installed (an older one, found by a development build, has none), then the
+/// installed shipped file's and the user's over them, each name replacing the one before it; every program
+/// as `program_name` gives it. And the problems found.
+pub fn recipe_shells(
+    shipped: &str,
+    user: Option<&str>,
+    user_label: &str,
+) -> (std::collections::BTreeMap<String, Vec<String>>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut out = std::collections::BTreeMap::new();
+    let files = [
+        (Some(BUILT_IN), "the built-in shells"),
+        (Some(shipped), "the shipped shells file"),
+        (user, user_label),
+    ];
+    for (text, label) in files {
+        let Some(map) = text.and_then(|t| recipe_shells_of(t, label, &mut problems)) else {
+            continue;
+        };
+        for (name, value) in map {
+            let Value::Array(items) = value else {
+                problems.push(format!(
+                    "{label}: recipe shell \"{name}\" is not a list of programs: left out"
+                ));
+                continue;
+            };
+            let mut programs = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(p) if !p.trim().is_empty() => programs.push(program_name(p.trim())),
+                    other => problems.push(format!(
+                        "{label}: recipe shell \"{name}\": {other} is not a program's name: left out"
+                    )),
+                }
+            }
+            out.insert(name.to_lowercase(), programs);
+        }
+    }
+    (out, problems)
+}
+
 /// A file's entries, or why the whole file cannot be read (not JSON, not an object, no `shells` list).
 /// An entry that cannot be taken is left out, and why is in the problems, each starting with `label`.
 pub fn parse(text: &str, label: &str) -> Result<(Vec<Entry>, Vec<String>), String> {
@@ -586,6 +664,40 @@ mod tests {
         { "id": "cmd", "name": "Command Prompt", "command": "cmd.exe" },
         { "id": "bash", "name": "Bash", "command": "bash.exe", "fullPath": true }
     ] }"#;
+
+    #[test]
+    fn recipe_shells_come_from_the_shipped_file_and_the_users_replaces_them_by_name() {
+        let shipped =
+            r#"{ "shells": [], "recipeShells": { "sh": ["bash", "zsh"], "cmd": ["cmd.exe"] } }"#;
+        let user = r#"{ "shells": [], "recipeShells": { "sh": ["Bash.EXE"], "py": ["python", 3], "bad": "x" } }"#;
+        let (map, problems) = recipe_shells(shipped, Some(user), "mine");
+        assert_eq!(map.get("sh").unwrap(), &vec!["bash".to_string()]);
+        assert_eq!(map.get("cmd").unwrap(), &vec!["cmd".to_string()]);
+        assert_eq!(map.get("py").unwrap(), &vec!["python".to_string()]);
+        assert!(!map.contains_key("bad"));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        // An installed file without any (an older one) keeps the built-in names.
+        let (map, _) = recipe_shells(r#"{ "shells": [] }"#, None, "mine");
+        assert!(map["sh"].contains(&"bash".to_string()));
+        // A user file that cannot be read keeps the shipped names.
+        let (map, _) = recipe_shells(shipped, Some("not json"), "mine");
+        assert_eq!(map.get("sh").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_shipped_files_name_the_recipe_shells_sh_pwsh_and_cmd() {
+        for text in [
+            include_str!("../shells/windows.json"),
+            include_str!("../shells/linux.json"),
+            include_str!("../shells/macos.json"),
+        ] {
+            let (map, problems) = recipe_shells(text, None, "shipped");
+            assert!(problems.is_empty(), "{problems:?}");
+            assert!(map["sh"].contains(&"bash".to_string()));
+            assert!(map["pwsh"].contains(&"pwsh".to_string()));
+            assert!(map["cmd"].contains(&"cmd".to_string()));
+        }
+    }
 
     #[test]
     fn the_shipped_files_parse_and_list_todays_shells() {

@@ -74,9 +74,9 @@ import { PAGE_ROWS, tauriStoreFile } from '../scrollback-store';
 /** pane.scrollback's remembered store key: a closed pane's, to see its file deleted. */
 let rememberedStore: string | null = null;
 import { recipeStore } from '../recipes/store';
-import { fillStep, stepShellOf, stepsFor } from '../recipes/recipe';
+import { fillStep } from '../recipes/recipe';
 import { linesOf } from '../recipes/runner';
-import { refreshRecipeNames } from '../recipes/pane-recipes';
+import { recipeNames, recipeStepsFor, refreshRecipeNames } from '../recipes/pane-recipes';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -360,7 +360,9 @@ function click(root: ParentNode, selector: string, text: string | undefined, atP
     const inView = x >= 0 && y >= 0 && x < doc.documentElement.clientWidth && y < doc.documentElement.clientHeight;
     // On what is there (a button's icon is an SVG element, which has no click()), bubbling to the button.
     if (hit && !dry) there.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: doc.defaultView, clientX: x, clientY: y }));
-    return { clicked: hit && !dry, hit, inView, x: Math.round(x), y: Math.round(y) };
+    // `over`: what is topmost there when it is not the target, to say what covers it.
+    const over = hit || !there ? null : `${there.tagName.toLowerCase()}.${String(there.className).trim().split(/\s+/).join('.')}`;
+    return { clicked: hit && !dry, hit, inView, over, x: Math.round(x), y: Math.round(y) };
   }
   target.click();
   return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
@@ -496,8 +498,11 @@ const SGR_MODIFIERS = 4 | 8 | 16;
  * selected.
  */
 async function paneRightClick(leaf: ViewLeaf, params: Params) {
-  // On the pane's text, or with `on: "bar"` on its bar (where a Shift+right click always opens the menu).
-  const screen = params.on === 'bar' ? leaf.header.el : leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  // On the pane's text, or with `on: "bar"` on its bar (where a Shift+right click always opens the menu), or
+  // with `selector` at the middle of the `index`th element in the pane it matches (a command block's mark).
+  const screen = typeof params.selector === 'string'
+    ? leaf.container.querySelectorAll<HTMLElement>(params.selector)[numberOf(params, 'index') ?? 0] ?? null
+    : params.on === 'bar' ? leaf.header.el : leaf.container.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) throw new Error('the pane has no screen');
   const r = screen.getBoundingClientRect();
   const x = r.left + r.width / 2;
@@ -1643,8 +1648,13 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
         marks: leafOf(tabs, params).container.querySelectorAll('.command-block-mark').length,
       };
     }
-    case 'recipes.list':
-      return { names: await recipeStore().names() };
+    case 'recipes.list': {
+      // Every recipe's name, those the pane's menu lists (`shown`: with steps for its program), and the rest (`hidden`).
+      await refreshRecipeNames();
+      const names = await recipeStore().names();
+      const shown = recipeNames(leafOf(tabs, params));
+      return { names, shown, hidden: names.filter((n) => !shown.includes(n)) };
+    }
     case 'recipes.save': {
       const name = await recipeStore().save(textOf(params, 'title'), textOf(params, 'text'));
       // Listed for the next pane menu, as Save as Recipe does.
@@ -1658,7 +1668,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const recipe = await recipeStore().read(textOf(params, 'name'));
       if (!recipe) throw new Error('no such recipe');
       const values = (params.values ?? {}) as Record<string, string>;
-      const steps = stepsFor(recipe, stepShellOf(leaf.shellPath));
+      await refreshRecipeNames();
+      const steps = recipeStepsFor(leaf, recipe);
       return leaf.recipes.run(linesOf(steps.map((s) => fillStep(s.text, values))));
     }
     case 'themes.save': {

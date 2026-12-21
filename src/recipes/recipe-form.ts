@@ -5,7 +5,7 @@
  * Commands does. Also the form Save as Recipe asks with: a title and the command, editable, where `{{name}}`
  * makes a parameter. Escape, Cancel or a choice closes it.
  */
-import { fillStep, type Recipe, type RecipeStep } from './recipe';
+import { fillStep, paramsOf, type Recipe, type RecipeStep } from './recipe';
 
 interface RecipeFormActions {
   /** Whether Run is offered (the shell marks its prompts and is at one). */
@@ -30,7 +30,8 @@ export function showRecipeForm(container: HTMLElement, recipe: Recipe, steps: re
   form.append(el('div', 'recipe-form-title', recipe.title));
   if (recipe.description) form.append(el('div', 'recipe-form-description', recipe.description));
   const inputs = new Map<string, HTMLInputElement>();
-  for (const param of recipe.params) {
+  // The parameters of the steps shown: another shell's steps ask nothing here.
+  for (const param of paramsOf(steps)) {
     const row = el('label', 'recipe-form-param');
     row.append(el('span', 'recipe-form-param-name', param.name));
     const input = el('input', 'recipe-form-input');

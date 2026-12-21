@@ -30,7 +30,7 @@ export type ActionId =
   | 'toggleMaximized'
   | 'previousBlock' | 'nextBlock' | 'copyBlockOutput' | 'copyBlockCommand' | 'foldBlock'
   | 'hints'
-  | 'find';
+  | 'find' | 'scrollTop' | 'scrollBottom';
 
 export interface ActionDef {
   id: ActionId;
@@ -94,6 +94,8 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'focusUp', label: 'Pane above (the tab strip from the top)', group: 'Panes', defaults: () => ['Alt+ArrowUp'] },
   { id: 'focusDown', label: 'Pane below', group: 'Panes', defaults: () => ['Alt+ArrowDown'] },
   { id: 'find', label: 'Find in the pane', group: 'Panes', defaults: both(['Ctrl+Shift+F'], ['Cmd+F']) },
+  { id: 'scrollTop', label: 'Scroll to the top of the scrollback (what is on disk too)', group: 'Panes', defaults: () => ['Shift+Home'] },
+  { id: 'scrollBottom', label: 'Scroll to the bottom', group: 'Panes', defaults: () => ['Shift+End'] },
   { id: 'resizeLeft', label: 'Grow the pane left', group: 'Panes', defaults: () => ['Alt+Shift+ArrowLeft'] },
   { id: 'resizeRight', label: 'Grow the pane right', group: 'Panes', defaults: () => ['Alt+Shift+ArrowRight'] },
   { id: 'resizeUp', label: 'Grow the pane up', group: 'Panes', defaults: () => ['Alt+Shift+ArrowUp'] },

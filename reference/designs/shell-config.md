@@ -58,6 +58,13 @@ The shipped files hold today's lists, so nothing changes without a user file:
 - **Linux, macOS**: Bash (`/bin/bash`), Zsh (`/bin/zsh`), Fish (`/usr/bin/fish`). In the Flatpak a command is
   looked for on the host (flatpak.rs), as before.
 
+`recipeShells`, beside `shells`, names the recipe shells (src/recipes/recipe.ts): each a name a recipe's
+code block may give (` ```pwsh,cmd `) and the programs it stands for, each a file's name without its folder
+or `.exe`, lower case. The shipped files set `sh`, `pwsh` and `cmd`; the user's file replaces one by name
+and adds others (`shell_config.rs` `recipe_shells`, the `recipe_shells` command). A name that is no recipe
+shell stands for the program of that name. A value that is not a list of names is a problem, and so is an
+item that is not one; both are left out.
+
 ## Icons
 
 The owner's follow-up: "Also define local relative paths to icons for each shell type."
