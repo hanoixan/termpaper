@@ -17,6 +17,8 @@ pub struct Listing {
     pub user_file_exists: bool,
     /// The installed shipped file read, or None for the built-in copy.
     pub shipped_file: Option<PathBuf>,
+    /// The recipe shells (shell_config.rs `recipe_shells`): a name a recipe's code block gives, its programs.
+    pub recipe_shells: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The shells offered now: the shipped file installed with Termpaper (else its built-in copy) and the
@@ -75,6 +77,12 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
     // Icons are relative to the folder of the file that names them; the built-in copy has none.
     let shipped_dir = installed.as_ref().and_then(|(p, _)| p.parent());
     let user_dir = user_file.as_deref().and_then(Path::parent);
+    let user_text = match &user {
+        UserFile::Text(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let (recipe_shells, mut recipe_problems) =
+        shell_config::recipe_shells(shipped_text, user_text, &user_label);
     let files = shell_config::Files {
         shipped: shipped_text,
         shipped_label: &shipped_label,
@@ -84,12 +92,13 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         user_dir,
         made: crate::ssh_hosts::from_home(user_dir),
     };
-    let (shells, problems) = shell_config::load(
+    let (shells, mut problems) = shell_config::load(
         files,
         shell_config::PLATFORM,
         locate,
         shell_config::check_icon,
     );
+    problems.append(&mut recipe_problems);
     report(&problems);
     Listing {
         shells,
@@ -97,6 +106,7 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         user_file,
         user_file_exists,
         shipped_file: installed.map(|(p, _)| p),
+        recipe_shells,
     }
 }
 

@@ -61,7 +61,7 @@ export function showLeafMenu(host: LeafMenuHost, leaf: ViewLeaf, place: MenuPlac
     }
     // Its recipes (experimental: recipes/): one chosen shows its form; listed again for the next menu.
     if (leaf.recipes) {
-      menu.dropdown('Recipes', recipeNames().map((name) => [name, () => { openRecipe(leaf, name).catch(warnWith('recipes', 'Could not open a recipe:')); }]), 'None yet');
+      menu.dropdown('Recipes', recipeNames(leaf).map((name) => [name, () => { openRecipe(leaf, name).catch(warnWith('recipes', 'Could not open a recipe:')); }]), 'None yet');
       refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));
     }
 

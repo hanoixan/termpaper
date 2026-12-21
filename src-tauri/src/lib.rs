@@ -833,6 +833,13 @@ fn list_shells(app: tauri::AppHandle) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The recipe shells (recipes/recipe.ts): each name a recipe's code block may give and the programs it
+/// stands for, the shipped shells file's with the user's own over them by name.
+#[tauri::command]
+fn recipe_shells(app: tauri::AppHandle) -> std::collections::BTreeMap<String, Vec<String>> {
+    shell::list(&app).recipe_shells
+}
+
 /// The shells files as last read: the user's file (and whether it is there), the shipped one (null for
 /// the built-in copy), and what was wrong with them, for Settings and the menus' notice.
 #[tauri::command]
@@ -1423,6 +1430,7 @@ fn app_commands() -> (
         recycle::recycle_deferred,
         teardown::window_destroy,
         list_shells,
+        recipe_shells,
         shells_file_status,
         list_monospace_fonts,
         config::read_settings,

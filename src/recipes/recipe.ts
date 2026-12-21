@@ -1,16 +1,26 @@
 /**
  * Recipes (experimental flag `recipes`): saved commands and workflows as markdown files, `recipes/<name>.md`
- * in Termpaper's data folder. The fenced code blocks marked `sh` (or `bash`, `zsh`), `pwsh` (or
- * `powershell`, `ps1`) and `cmd` (or `bat`) are its steps, in order; `{{name}}` and `{{name:default}}` in
- * them are its parameters. The first `#` heading is its title, the text before the first step its
- * description. Being markdown, a recipe reads and runs as documentation outside Termpaper too.
+ * in Termpaper's data folder. Its fenced code blocks are its steps, in order, each for the shells its
+ * fence names: a comma-separated list (```pwsh,cmd), each name a recipe shell (`recipeShells` in the shells
+ * files: `sh`, `pwsh` and `cmd` shipped, the user's own over them by name) or else a program's own name
+ * (```nu). A pane runs the steps that name its program. `{{name}}` and `{{name:default}}` in them are its
+ * parameters. The first `#` heading is its title, the text before the first step its description. Being
+ * markdown, a recipe reads and runs as documentation outside Termpaper too.
  */
 
-/** The shells a step is written for. */
-export type StepShell = 'sh' | 'pwsh' | 'cmd';
+/** The recipe shells: each name a fence may give, and the programs (`programOf`) it stands for. */
+export type RecipeShells = Readonly<Record<string, readonly string[]>>;
+
+/** The shipped files' recipe shells (src-tauri/shells/*.json): what is used until the app's are read. */
+export const DEFAULT_RECIPE_SHELLS: RecipeShells = {
+  sh: ['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish', 'wsl', 'ssh'],
+  pwsh: ['pwsh', 'powershell'],
+  cmd: ['cmd'],
+};
 
 export interface RecipeStep {
-  shell: StepShell;
+  /** The names its fence gives, lower case: recipe shells or programs. */
+  shells: string[];
   /** The step's command, its lines joined by \n, parameters not yet filled. */
   text: string;
 }
@@ -33,12 +43,6 @@ export interface Recipe {
 /** A recipe file is read up to this long. */
 export const MAX_RECIPE_CHARS = 256 * 1024;
 
-const SHELLS: Readonly<Record<string, StepShell>> = {
-  sh: 'sh', bash: 'sh', zsh: 'sh', shell: 'sh',
-  pwsh: 'pwsh', powershell: 'pwsh', ps1: 'pwsh',
-  cmd: 'cmd', bat: 'cmd', batch: 'cmd',
-};
-
 /** `{{name}}` or `{{name:default}}`: a name of letters, digits, _ and -, a default of anything but }}. */
 const PARAM = /\{\{\s*([A-Za-z_][\w-]*)\s*(?::((?:(?!\}\}).)*))?\}\}/g;
 
@@ -48,23 +52,22 @@ export function parseRecipe(name: string, text: string): Recipe {
   let title = '';
   const description: string[] = [];
   const steps: RecipeStep[] = [];
-  let fence: { marker: string; shell: StepShell | null; body: string[] } | null = null;
+  let fence: { marker: string; shells: string[]; body: string[] } | null = null;
   for (const line of lines) {
     if (fence) {
       if (line.trim().startsWith(fence.marker) && line.trim().replace(/[`~]/g, '') === '') {
-        if (fence.shell) {
-          const body = fence.body.join('\n').trim();
-          if (body) steps.push({ shell: fence.shell, text: body });
-        }
+        const body = fence.body.join('\n').trim();
+        if (fence.shells.length && body) steps.push({ shells: fence.shells, text: body });
         fence = null;
       } else {
         fence.body.push(line);
       }
       continue;
     }
-    const open = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(line);
+    const open = /^\s*(`{3,}|~{3,})\s*([\w.-]+(?:\s*,\s*[\w.-]+)*)?/.exec(line);
     if (open) {
-      fence = { marker: open[1]!, shell: SHELLS[open[2]!.toLowerCase()] ?? null, body: [] };
+      const shells = (open[2] ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      fence = { marker: open[1]!, shells: [...new Set(shells)], body: [] };
       continue;
     }
     const heading = /^#\s+(.*)$/.exec(line);
@@ -81,7 +84,7 @@ export function parseRecipe(name: string, text: string): Recipe {
 }
 
 /** The parameters of `steps`, each once, in the order first met; the first default given is kept. */
-function paramsOf(steps: readonly RecipeStep[]): RecipeParam[] {
+export function paramsOf(steps: readonly RecipeStep[]): RecipeParam[] {
   const out: RecipeParam[] = [];
   for (const step of steps) {
     for (const m of step.text.matchAll(PARAM)) {
@@ -98,18 +101,28 @@ export function fillStep(text: string, values: Readonly<Record<string, string>>)
   return text.replace(PARAM, (_, name: string, def?: string) => values[name] ?? (def ?? '').trim());
 }
 
-/** A pane's shell as the steps name it, from its program's path; null when it is none of them. */
-export function stepShellOf(shellPath: string | null): StepShell | null {
-  const base = (shellPath ?? '').split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
-  if (base === 'pwsh' || base === 'powershell') return 'pwsh';
-  if (base === 'cmd') return 'cmd';
-  if (['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'wsl'].includes(base)) return 'sh';
-  return null;
+/**
+ * A pane's program as recipes name it, from what it started (a path, or a shells file's `command#id`
+ * reference): the file's name alone, lower case, without `.exe` (shell_config.rs `program_name`).
+ */
+export function programOf(shell: string): string {
+  const command = shell.replace(/#[A-Za-z0-9._-]{1,64}$/, '');
+  return command.split(/[\\/]/).pop()!.trim().toLowerCase().replace(/\.exe$/, '');
 }
 
-/** The steps of `recipe` to run in a pane whose shell is `shell`: those written for it (all, if it is unknown). */
-export function stepsFor(recipe: Recipe, shell: StepShell | null): RecipeStep[] {
-  return shell ? recipe.steps.filter((s) => s.shell === shell) : recipe.steps;
+/** Whether `step` is for `program`: a name of its fence stands for it (a recipe shell, else the program's own name). */
+function stepIsFor(step: RecipeStep, program: string, shells: RecipeShells): boolean {
+  return step.shells.some((name) => (Object.prototype.hasOwnProperty.call(shells, name) ? shells[name]!.includes(program) : name === program));
+}
+
+/** The steps of `recipe` for a pane running `program` (`programOf`); none when it has none for it. */
+export function stepsFor(recipe: Recipe, program: string, shells: RecipeShells): RecipeStep[] {
+  return recipe.steps.filter((s) => stepIsFor(s, program, shells));
+}
+
+/** The name a saved step gives for `program`: the first recipe shell that stands for it, else its own name. */
+export function shellNameFor(program: string, shells: RecipeShells): string {
+  return Object.keys(shells).find((name) => shells[name]!.includes(program)) ?? (program || 'sh');
 }
 
 /** A file name for a recipe called `title`: what a config path allows, at most 60 characters; '' if none is left. */
@@ -117,8 +130,8 @@ export function recipeFileName(title: string): string {
   return title.replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 60).trim();
 }
 
-/** A recipe of one step, `command` in `shell`, titled `title`: what Save as Recipe writes. */
-export function recipeText(title: string, shell: StepShell, command: string, description = ''): string {
+/** A recipe of one step, `command` for `shell` (a fence's name), titled `title`: what Save as Recipe writes. */
+export function recipeText(title: string, shell: string, command: string, description = ''): string {
   const fenceTag = shell;
   return `# ${title}\n\n${description ? `${description}\n\n` : ''}\`\`\`${fenceTag}\n${command}\n\`\`\`\n`;
 }

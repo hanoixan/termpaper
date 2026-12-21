@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { Terminal } from '@xterm/headless';
-import { parseRecipe, fillStep, stepShellOf, stepsFor, recipeFileName, recipeText } from '../src/recipes/recipe';
+import { parseRecipe, fillStep, programOf, stepsFor, shellNameFor, paramsOf, recipeFileName, recipeText, DEFAULT_RECIPE_SHELLS } from '../src/recipes/recipe';
 import { RecipeRunner, linesOf } from '../src/recipes/runner';
 import { installLibrary, RecipeStore, type RecipeFiles } from '../src/recipes/store';
 import { libraryFor } from '../src/recipes/library';
@@ -33,8 +33,8 @@ describe('a recipe file', () => {
     const r = parseRecipe('deploy', RECIPE);
     expect(r.title).toBe('Deploy a branch');
     expect(r.description).toBe('Builds {{branch}} and ships it.');
-    expect(r.steps.map((s) => s.shell)).toEqual(['sh', 'pwsh']);
-    expect(r.params).toEqual([{ name: 'branch', default: '' }, { name: 'env', default: 'staging' }]);
+    expect(r.steps.map((s) => s.shells)).toEqual([['sh'], ['pwsh'], ['text']]);
+    expect(stepsFor(r, 'bash', DEFAULT_RECIPE_SHELLS).map((s) => s.shells)).toEqual([['sh']]);
   });
 
   it('fills parameters with values, else their defaults', () => {
@@ -46,23 +46,49 @@ describe('a recipe file', () => {
     const r = parseRecipe('plain', 'just text\r\nmore');
     expect(r.title).toBe('plain');
     expect(r.steps).toEqual([]);
-    expect(parseRecipe('w', '```cmd\r\ndir\r\n```\r\n').steps).toEqual([{ shell: 'cmd', text: 'dir' }]);
+    expect(parseRecipe('w', '```cmd\r\ndir\r\n```\r\n').steps).toEqual([{ shells: ['cmd'], text: 'dir' }]);
+    expect(parseRecipe('w', '```\nno name\n```\n').steps).toEqual([]);
   });
 
-  it('picks the steps for the pane\'s shell', () => {
+  it('names a pane\'s program by its file alone', () => {
+    expect(programOf('C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('pwsh');
+    expect(programOf('/bin/zsh')).toBe('zsh');
+    expect(programOf('C:\\Windows\\System32\\CMD.EXE')).toBe('cmd');
+    expect(programOf('ssh#ssh-web1')).toBe('ssh');
+    expect(programOf('wsl.exe#ubuntu')).toBe('wsl');
+  });
+
+  it('picks the steps whose fence names the pane\'s program, through the recipe shells or by its own name', () => {
+    const r = parseRecipe('multi', '```pwsh, cmd\nver\n```\n```sh\nuname\n```\n```nu\nsys\n```\n```text\nnot a step\n```\n');
+    const texts = (program: string, shells = DEFAULT_RECIPE_SHELLS) => stepsFor(r, program, shells).map((s) => s.text);
+    expect(texts('powershell')).toEqual(['ver']);
+    expect(texts('cmd')).toEqual(['ver']);
+    expect(texts('zsh')).toEqual(['uname']);
+    expect(texts('ssh')).toEqual(['uname']);
+    expect(texts('nu')).toEqual(['sys']);
+    expect(texts('xonsh')).toEqual([]);
+    // The user's own recipe shells, over the shipped ones by name.
+    const mine = { ...DEFAULT_RECIPE_SHELLS, sh: ['bash'], nu: ['nu', 'nushell'] };
+    expect(texts('zsh', mine)).toEqual([]);
+    expect(texts('nushell', mine)).toEqual(['sys']);
+  });
+
+  it('asks only the parameters of the steps for the pane', () => {
     const r = parseRecipe('deploy', RECIPE);
-    expect(stepShellOf('C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('pwsh');
-    expect(stepShellOf('/bin/zsh')).toBe('sh');
-    expect(stepShellOf('C:\\Windows\\System32\\cmd.exe')).toBe('cmd');
-    expect(stepShellOf(null)).toBeNull();
-    expect(stepsFor(r, 'pwsh').map((s) => s.shell)).toEqual(['pwsh']);
-    expect(stepsFor(r, null)).toHaveLength(2);
+    expect(paramsOf(stepsFor(r, 'pwsh', DEFAULT_RECIPE_SHELLS))).toEqual([{ name: 'branch', default: '' }, { name: 'env', default: '' }]);
+    expect(paramsOf(stepsFor(r, 'bash', DEFAULT_RECIPE_SHELLS))).toEqual([{ name: 'branch', default: '' }, { name: 'env', default: 'staging' }]);
+  });
+
+  it('names a saved step for the pane\'s program: its recipe shell, else the program', () => {
+    expect(shellNameFor('powershell', DEFAULT_RECIPE_SHELLS)).toBe('pwsh');
+    expect(shellNameFor('bash', DEFAULT_RECIPE_SHELLS)).toBe('sh');
+    expect(shellNameFor('nu', DEFAULT_RECIPE_SHELLS)).toBe('nu');
   });
 
   it('makes a safe file name from a title, and writes a one-step recipe', () => {
     expect(recipeFileName('  ../Deploy: *prod*  ')).toBe('Deploy prod');
     expect(recipeFileName('...')).toBe('');
-    expect(parseRecipe('x', recipeText('Show {{dir}}', 'sh', 'ls {{dir:.}}')).steps).toEqual([{ shell: 'sh', text: 'ls {{dir:.}}' }]);
+    expect(parseRecipe('x', recipeText('Show {{dir}}', 'sh', 'ls {{dir:.}}')).steps).toEqual([{ shells: ['sh'], text: 'ls {{dir:.}}' }]);
   });
 
   it('has a starting library that parses on every platform, each with a step', () => {
