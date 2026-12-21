@@ -362,7 +362,7 @@ html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--
 }
 .command-block-mark.command-block-ok { color: var(--tp-block-ok); }
 .command-block-mark.command-block-failed { color: var(--tp-red); }
-.command-block-mark.command-block-folded { border-style: solid; border-bottom: 1px solid currentColor; }
+.command-block-mark.command-block-folded { border-top-style: solid; border-left-style: solid; border-bottom: 1px solid currentColor; }
 
 /* A recipe's form over its pane (experimental: recipes/recipe-form.ts). */
 .recipe-form {
