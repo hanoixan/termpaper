@@ -56,6 +56,18 @@
       "verify": "Both lines ran at the prompt, one after the other."
     },
     {
+      "id": "only-for-its-shell",
+      "title": "The menu lists only recipes with steps for the pane's shell",
+      "text": "A recipe whose only step is for another shell (cmd on Windows, whose default shell is PowerShell; pwsh elsewhere) is not listed in the pane's Recipes; one for the pane's shell is.",
+      "kind": "auto",
+      "run": [
+        { "method": "recipes.save", "params": { "title": "other shell {{run}}", "text": "# Other shell\n\n```cmd\nver\n```\n" }, "expect": "\"name\":\"other shell ", "platforms": ["windows"] },
+        { "method": "recipes.save", "params": { "title": "other shell {{run}}", "text": "# Other shell\n\n```pwsh\nGet-Date\n```\n" }, "expect": "\"name\":\"other shell ", "platforms": ["linux", "macos"] },
+        { "method": "recipes.list", "expect": "\"hidden\":\\[[^\\]]*\"other shell {{run}}\".*\"shown\":\\[[^\\]]*\"two steps {{run}}\"" }
+      ],
+      "verify": "The pane's Recipes lists Two steps, not Other shell."
+    },
+    {
       "id": "stops-at-failure",
       "title": "A step that fails stops the run",
       "text": "A two-step recipe whose first step fails stops there: the second is never typed.",

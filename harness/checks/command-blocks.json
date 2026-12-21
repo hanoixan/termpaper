@@ -2,7 +2,7 @@
   "name": "command-blocks",
   "title": "Command blocks (experimental)",
   "description": "Experimental Command blocks: off by default, a pane keeps none; on (Settings > Experimental, at the next start), each command the shell marks (OSC 133, Termpaper's own prompt hook) is a block with a gutter mark colored by its exit; a block's output and command are copied, it folds to its command line and unfolds, the keys jump between blocks, and the blocks come back after a restart with the pane's history.",
-  "watches": ["src/command-blocks.ts", "src/command-block-view.ts", "src/split-view-keys.ts", "src/split-view-menu.ts", "src/split-view-leaf.ts", "src/split-view-types.ts", "src/keys/bindings.ts", "src/experimental.ts", "src/dev-harness/bridge.ts", "vendor/xterm/src/**", "src/styles/panes.css"],
+  "watches": ["src/command-blocks.ts", "src/command-block-view.ts", "src/split-view-keys.ts", "src/split-view-menu.ts", "src/pane-right-click.ts", "src/split-view-leaf.ts", "src/split-view-types.ts", "src/keys/bindings.ts", "src/experimental.ts", "src/dev-harness/bridge.ts", "vendor/xterm/src/**", "src/styles/panes.css"],
   "dependsOn": ["settings", "keys", "xterm", "pane-core", "app-shell"],
   "steps": [
     {
@@ -66,6 +66,26 @@
         { "method": "pane.blockAction", "params": { "action": "previousBlock" }, "expect": "\"viewportY\":\\d+" }
       ],
       "verify": "Folded, the echo's output row is gone from view and its mark is ringed; unfolded, it is back."
+    },
+    {
+      "id": "mark-click",
+      "title": "A click on a mark folds what has scrolled off; a right click opens its menu",
+      "text": "From the bottom, jump to the 80-line command, whose last lines are still on screen. A click on its mark, where a pointer lands, folds the part that scrolled off; another unfolds it. A plain right click on the mark opens the pane menu with the block's items.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
+        { "method": "pane.blockAction", "params": { "action": "previousBlock" } },
+        { "method": "ui.click", "params": { "selector": ".command-block-mark[title^='1..80']", "atPoint": true }, "expect": "\"clicked\":true", "platforms": ["windows"] },
+        { "method": "ui.click", "params": { "selector": ".command-block-mark[title^='seq 80']", "atPoint": true }, "expect": "\"clicked\":true", "platforms": ["linux", "macos"] },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"(1\\.\\.80|seq 80)\",\"exit\":0,\"folded\":true" },
+        { "method": "harness.shot", "params": { "name": "bracket-folded" } },
+        { "method": "ui.click", "params": { "selector": ".command-block-mark.command-block-folded", "atPoint": true }, "expect": "\"clicked\":true" },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"(1\\.\\.80|seq 80)\",\"exit\":0,\"folded\":false" },
+        { "method": "pane.rightClick", "params": { "selector": ".command-block-mark[title^='1..80']" }, "expect": "\"atPointer\":true,\"items\":\\[[^\\]]*\"Copy Command Output\".*\"menu\":true,", "platforms": ["windows"] },
+        { "method": "pane.rightClick", "params": { "selector": ".command-block-mark[title^='seq 80']" }, "expect": "\"atPointer\":true,\"items\":\\[[^\\]]*\"Copy Command Output\".*\"menu\":true,", "platforms": ["linux", "macos"] },
+        { "method": "ui.key", "params": { "key": "Escape" } }
+      ],
+      "verify": "Unfolded, the mark is a dotted corner on the first cell's top and left edges; folded, a solid bracket with its bottom edge too, never over the character."
     },
     {
       "id": "restored",
