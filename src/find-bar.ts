@@ -11,10 +11,10 @@ import { warnWith } from './log';
 import type { ScrollbackStore } from './scrollback-store';
 
 /** Matches on disk asked for at most. */
-export const DISK_MATCHES = 1000;
+const DISK_MATCHES = 1000;
 
 /** A match: in memory at a buffer row (taken less the rows put back then, so it holds as they change), or on disk at a file row. */
-export type Match = { where: 'memory'; line: number; col: number; length: number } | { where: 'disk'; row: number };
+type Match = { where: 'memory'; line: number; col: number; length: number } | { where: 'disk'; row: number };
 
 type FindTerminal = Pick<Terminal, 'rows' | 'select' | 'scrollToLine' | 'clearSelection' | 'focus' | 'prependedScrollback'> & {
   buffer: { normal: { length: number; getLine(y: number): { translateToString(trim?: boolean): string; isWrapped: boolean } | undefined } };
