@@ -163,8 +163,10 @@ fn recipe_shells_of(
     }
 }
 
-/// The recipe shells (recipes/recipe.ts): the shipped file's, each name the user's file gives replacing
-/// the shipped one of that name; every program as `program_name` gives it. And the problems found.
+/// The recipe shells (recipes/recipe.ts): the built-in copy's (`BUILT_IN`), so `sh`, `pwsh` and `cmd` are
+/// there whatever file is installed (an older one, found by a development build, has none), then the
+/// installed shipped file's and the user's over them, each name replacing the one before it; every program
+/// as `program_name` gives it. And the problems found.
 pub fn recipe_shells(
     shipped: &str,
     user: Option<&str>,
@@ -173,6 +175,7 @@ pub fn recipe_shells(
     let mut problems = Vec::new();
     let mut out = std::collections::BTreeMap::new();
     let files = [
+        (Some(BUILT_IN), "the built-in shells"),
         (Some(shipped), "the shipped shells file"),
         (user, user_label),
     ];
@@ -673,6 +676,9 @@ mod tests {
         assert_eq!(map.get("py").unwrap(), &vec!["python".to_string()]);
         assert!(!map.contains_key("bad"));
         assert_eq!(problems.len(), 2, "{problems:?}");
+        // An installed file without any (an older one) keeps the built-in names.
+        let (map, _) = recipe_shells(r#"{ "shells": [] }"#, None, "mine");
+        assert!(map["sh"].contains(&"bash".to_string()));
         // A user file that cannot be read keeps the shipped names.
         let (map, _) = recipe_shells(shipped, Some("not json"), "mine");
         assert_eq!(map.get("sh").unwrap().len(), 2);
