@@ -23,6 +23,7 @@ type FindTerminal = Pick<Terminal, 'rows' | 'select' | 'scrollToLine' | 'clearSe
 /**
  * The matches of `query` in the buffer's rows, newest first, wrapped rows joined (a match starting in a
  * row's continuation is told at that row). `line` is the buffer row less `prepended`.
+ * @internal Exported for its tests.
  */
 export function memoryMatches(terminal: FindTerminal, query: string, caseSensitive: boolean): Match[] {
   if (!query) return [];

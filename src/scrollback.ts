@@ -6,7 +6,10 @@ export const MEMORY_ROWS = 10_000;
 /** Rows from the store put back above the memory's top while the user scrolls up into them, at most. */
 export const PUT_BACK_ROWS = 20_000;
 
-/** The scrollback setting (`scrollbackLines`) as a number of rows: null for unlimited. */
+/**
+ * The scrollback setting (`scrollbackLines`) as a number of rows: null for unlimited.
+ * @internal Exported for its tests.
+ */
 export function scrollbackLimit(setting: string): number | null {
   const n = Number(setting);
   return Number.isInteger(n) && n >= 0 ? n : null;

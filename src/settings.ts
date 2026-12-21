@@ -1023,7 +1023,10 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
   return (contrastChannel(r, k) << 16) | (contrastChannel(g, k) << 8) | contrastChannel(b, k);
 }
 
-/** The scrollback setting as kept: a whole number of rows (written as digits), else "unlimited". */
+/**
+ * The scrollback setting as kept: a whole number of rows (written as digits), else "unlimited".
+ * @internal Exported for its tests.
+ */
 export function scrollbackSetting(value: unknown): string {
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
   return Number.isSafeInteger(n) && n >= 0 ? String(n) : 'unlimited';
