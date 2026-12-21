@@ -27,6 +27,7 @@ import { Updates } from '../updates';
 import { placeScrollBars } from './chrome';
 import type { TabsContext, WindowContext } from './context';
 import { makeWindowSetManager } from './window-sets';
+import { memoryRows, storeRows } from '../scrollback';
 
 /** How long after a window resize whether it is minimized is asked (once the resizes have settled). */
 const MINIMIZED_ASK_MS = 100;
@@ -163,6 +164,10 @@ export function wireSettingsChanges(ctx: WindowContext): void {
       leaf.fit();
       leaf.protocol.resized();
       leaf.protocol.setContentMode(settings.allowPageContent);
+      // Scrollback: the rows kept in memory, and on disk (scrollback.ts).
+      const memory = memoryRows(settings.scrollbackLines);
+      if (terminal.options.scrollback !== memory) terminal.options.scrollback = memory;
+      leaf.scrollbackStore?.setMax(storeRows(settings.scrollbackLines));
       // Remember previous commands turned off: its commands forgotten now, so on again starts from none.
       leaf.commandHistory.settingChanged();
     });

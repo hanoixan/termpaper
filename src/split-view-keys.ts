@@ -20,6 +20,7 @@ import { arrowToDirection, type NavigationDirection } from './pane-navigator';
 import { isPaneMenuKey } from './pane-right-click';
 import { pasteChecked } from './paste-warning';
 import type { ViewLeaf } from './split-view-types';
+import { FindBar } from './find-bar';
 import type { CommandBlockView } from './command-block-view';
 
 /** Termpaper's actions a pane's key may do that are the window's or the app's (app-actions.ts), and Pane Settings. */
@@ -121,6 +122,18 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
     if (event.type === 'keydown') {
       event.preventDefault();
       runBlockAction(blocks, blockAction as (typeof BLOCK_ACTIONS)[number]);
+    }
+    return true;
+  }
+
+  // Find in the pane (find-bar.ts): its bar takes the keyboard; a one-row selection is what it finds.
+  if (keys.matches('find', event)) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      if (!event.repeat) {
+        leaf.keys.releaseAll();
+        openFind(leaf);
+      }
     }
     return true;
   }
@@ -299,4 +312,16 @@ export function typeCommand(leaf: ViewLeaf, command: string): void {
 /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
 export function pasteInto(leaf: ViewLeaf): void {
   pasteClipboard(typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
+}
+
+/** The pane's find bar, made the first time, opened with its one-row selection as the text to find. */
+export function openFind(leaf: ViewLeaf): void {
+  if (!leaf.findBar) {
+    const host = leaf.terminal.element?.parentElement ?? leaf.container;
+    const bar = new FindBar(host, leaf.terminal, () => leaf.scrollbackStore);
+    leaf.findBar = bar;
+    leaf.disposables.push(bar);
+  }
+  const selected = leaf.terminal.getSelection();
+  leaf.findBar.open(selected && !selected.includes('\n') ? selected : undefined);
 }

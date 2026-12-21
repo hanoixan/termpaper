@@ -143,6 +143,11 @@ export interface Settings {
   /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
   paneShowsTimeModified: boolean;
   /**
+   * Settings' Scrollback: the most rows of history a pane keeps, as a whole number, or "unlimited" (the
+   * default). The newest 10,000 stay in memory, the older ones in a file on disk (scrollback-store.ts).
+   */
+  scrollbackLines: string;
+  /**
    * Allow Page Content (RFC 6.7, protocol/content-mode.ts): Ask First (the default), Always or Ignore. It
    * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
    */
@@ -263,6 +268,7 @@ const DEFAULTS: Readonly<Settings> = {
   focusedCursor: 'underline',
   unfocusedCursor: 'faintUnderline',
   paneShowsTimeModified: false,
+  scrollbackLines: 'unlimited',
   allowPageContent: DEFAULT_CONTENT_MODE,
   keyBindingLists: {},
   windowFrame: 'system',
@@ -338,6 +344,7 @@ export function parseSettings(raw: string): Settings {
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   merged.theme = themeSettingOf(merged.theme);
+  merged.scrollbackLines = scrollbackSetting(merged.scrollbackLines);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
@@ -1014,4 +1021,13 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
     case 5: r = v; g = p; b = q; break;
   }
   return (contrastChannel(r, k) << 16) | (contrastChannel(g, k) << 8) | contrastChannel(b, k);
+}
+
+/**
+ * The scrollback setting as kept: a whole number of rows (written as digits), else "unlimited".
+ * @internal Exported for its tests.
+ */
+export function scrollbackSetting(value: unknown): string {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isSafeInteger(n) && n >= 0 ? String(n) : 'unlimited';
 }

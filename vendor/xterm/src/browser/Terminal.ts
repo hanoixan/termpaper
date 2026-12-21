@@ -170,6 +170,11 @@ export class Terminal extends CoreTerminal implements ITerminal {
       this.refresh(0, this.rows - 1);
       this.viewport?.syncScrollArea(true);
     }));
+    // Termpaper (patch 41): rows put back or released change the scroll area's height and the rows shown.
+    this.register(this.onScrollbackPrepended(() => {
+      this.refresh(0, this.rows - 1);
+      this.viewport?.syncScrollArea(true);
+    }));
     this.register(this._inputHandler.onRequestSendFocus(() => this._reportFocus()));
     this.register(this._inputHandler.onRequestReset(() => this.reset()));
     this.register(this._inputHandler.onRequestWindowsOptionsReport(type => this._reportWindowsOptions(type)));

@@ -1249,11 +1249,10 @@ export class InputHandler extends Disposable implements IInputHandler {
         break;
       case 3:
         // Clear scrollback (everything not in viewport)
+        // Termpaper (patch 41): through the buffer, which tells the scrollback store to clear its own.
         const scrollBackSize = this._activeBuffer.lines.length - this._bufferService.rows;
+        this._activeBuffer.clearScrollback();
         if (scrollBackSize > 0) {
-          this._activeBuffer.lines.trimStart(scrollBackSize);
-          this._activeBuffer.ybase = Math.max(this._activeBuffer.ybase - scrollBackSize, 0);
-          this._activeBuffer.ydisp = Math.max(this._activeBuffer.ydisp - scrollBackSize, 0);
           // Force a scroll event to refresh viewport
           this._onScroll.fire(0);
         }

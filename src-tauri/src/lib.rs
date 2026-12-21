@@ -16,6 +16,7 @@ mod background_files;
 mod background_page;
 mod bar_cover;
 mod preview;
+mod spill;
 mod ssh_hosts;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
@@ -1455,6 +1456,12 @@ fn app_commands() -> (
         config::list_config,
         config::list_recipes,
         config::set_aside_config,
+        spill::scrollback_store_append,
+        spill::scrollback_store_read,
+        spill::scrollback_store_len,
+        spill::scrollback_store_delete,
+        spill::scrollback_store_prune,
+        spill::scrollback_store_search,
         window_sets::window_sets_list,
         window_sets::window_set_create,
         window_sets::window_set_put_window,

@@ -82,6 +82,9 @@ export class Terminal extends Disposable implements ITerminalApi {
   public get onTitleChange(): IEvent<string> { return this._core.onTitleChange; }
   public get onWriteParsed(): IEvent<void> { return this._core.onWriteParsed; }
   public get onFoldsChanged(): IEvent<void> { return this._core.onFoldsChanged; }  // Termpaper (patch 40)
+  public get onScrollbackTrim(): IEvent<string[]> { return this._core.onScrollbackTrim; }  // Termpaper (patch 41)
+  public get onScrollbackClear(): IEvent<void> { return this._core.onScrollbackClear; }  // Termpaper (patch 41)
+  public get prependedScrollback(): number { return this._core.prependedScrollback; }  // Termpaper (patch 41)
 
   public get element(): HTMLElement | undefined { return this._core.element; }
   public get parser(): IParser {
@@ -236,6 +239,14 @@ export class Terminal extends Disposable implements ITerminalApi {
   /** Termpaper (patch 40) */
   public registerFold(start: IMarker, count: number): IFold | undefined {
     return this._core.registerFold(start, count);
+  }
+  /** Termpaper (patch 41) */
+  public prependScrollback(records: string[]): number {
+    return this._core.prependScrollback(records);
+  }
+  /** Termpaper (patch 41) */
+  public releaseScrollback(): number {
+    return this._core.releaseScrollback();
   }
   public registerDecoration(decorationOptions: IDecorationOptions): IDecoration | undefined {
     this._checkProposedApi();

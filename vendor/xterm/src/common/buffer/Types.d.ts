@@ -39,6 +39,11 @@ export interface IBuffer {
   readonly folds: IFoldState[];
   addFold(marker: IMarker, count: number): IFoldState | undefined;
   clearFolds(): void;
+  // Termpaper (patch 41): the scrollback store's rows put back, released, and the scrollback cleared.
+  readonly prepended: number;
+  prependScrollback(records: string[]): number;
+  releaseScrollback(): number;
+  clearScrollback(): void;
   checkFolds(): void;
   foldedRowsBefore(row: number): number;
   displayRow(row: number): number;

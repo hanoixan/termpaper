@@ -13,6 +13,8 @@ import { log } from './log';
 import { TEXT_GUTTER_PX } from './scroll-bar';
 import { timed } from './frame-trace';
 import { isExperimentalEnabled } from './experimental';
+import { getSettings } from './settings';
+import { memoryRows } from './scrollback';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -116,6 +118,8 @@ export function createTerminal(
     // Option+drag selects past a program's mouse reporting on the Mac, as Shift+drag does everywhere
     // (vendor/xterm PATCHES.md 26).
     macOptionClickForcesSelection: true,
+    // The rows kept in memory (scrollback.ts); older ones go to the pane's scrollback store.
+    scrollback: memoryRows(getSettings().scrollbackLines),
     ...terminalOptions(conptyBuild),
     // Command blocks' marks and folds (experimental) use xterm's decorations and folds, which it calls proposed.
     ...(isExperimentalEnabled('commandBlocks') ? { allowProposedApi: true } : {}),

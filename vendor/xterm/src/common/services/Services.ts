@@ -24,6 +24,14 @@ export interface IBufferService {
   scrollLines(disp: number, suppressScrollEvent?: boolean, source?: ScrollSource): void;
   resize(cols: number, rows: number): void;
   reset(): void;
+  /** Termpaper (patch 41): told the normal buffer's rows that leave its scrollback, and its clears. */
+  readonly scrollbackSink?: IScrollbackSink;
+}
+
+/** Termpaper (patch 41): where the normal buffer's trimmed rows go (scrollback records), and its clears. */
+export interface IScrollbackSink {
+  trim(records: string[]): void;
+  clear(): void;
 }
 
 export const ICoreMouseService = createDecorator<ICoreMouseService>('CoreMouseService');
