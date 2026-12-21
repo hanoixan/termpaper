@@ -109,6 +109,19 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
       $prev = $global:__termpaperAddToHistory
       if ($prev -is [scriptblock]) { & $prev $line } elseif ($prev) { $prev.Invoke($line) } else { $true }
     }
+    # PSReadLine drops a line equal to the last one (HistoryNoDuplicates) before the handler runs: its C
+    # comes as the line is returned.
+    if (Test-Path Function:\PSConsoleHostReadLine) {
+      $global:__termpaperReadLine = $function:PSConsoleHostReadLine
+      function global:PSConsoleHostReadLine {
+        $line = & $global:__termpaperReadLine
+        if (-not $global:__termpaperRan -and -not [string]::IsNullOrWhiteSpace($line)) {
+          $global:__termpaperRan = $true
+          [Console]::Write("$([char]27)]133;C$([char]7)")
+        }
+        $line
+      }
+    }
   }
   function global:prompt {
     $ok = $global:?
