@@ -16,8 +16,8 @@ mod background_files;
 mod background_page;
 mod bar_cover;
 mod preview;
-mod ssh_hosts;
 mod spill;
+mod ssh_hosts;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
 #[cfg(all(feature = "dev-harness", target_os = "linux"))]

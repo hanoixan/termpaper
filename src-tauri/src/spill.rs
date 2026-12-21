@@ -35,7 +35,9 @@ fn indexes() -> &'static Mutex<HashMap<PathBuf, Index>> {
 pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 128
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn path_of(dir: &Path, key: &str) -> Result<PathBuf, String> {
@@ -101,7 +103,11 @@ pub fn append(dir: &Path, key: &str, records: &[String], max: Option<u64>) -> Re
             return Ok(index.len());
         }
         fs::create_dir_all(path.parent().unwrap())?;
-        let mut file = OpenOptions::new().create(true).write(true).truncate(false).open(&path)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)?;
         // Over a line cut short by a crash.
         file.set_len(index.end)?;
         file.seek(SeekFrom::Start(index.end))?;
@@ -160,7 +166,11 @@ pub fn read(dir: &Path, key: &str, start: u64, count: u64) -> Result<Vec<String>
         }
         let last = (start + count).min(len);
         let from = index.starts[start as usize];
-        let to = if last == len { index.end } else { index.starts[last as usize] };
+        let to = if last == len {
+            index.end
+        } else {
+            index.starts[last as usize]
+        };
         let mut file = File::open(&path)?;
         file.seek(SeekFrom::Start(from))?;
         let mut buf = vec![0u8; (to - from) as usize];
@@ -192,11 +202,15 @@ pub fn delete(dir: &Path, key: &str) -> Result<(), String> {
 /// Removes every file but those of `keep` (the panes a saved session or an open window still has).
 pub fn prune(dir: &Path, keep: &[String]) -> Result<u32, String> {
     let folder = dir.join(FOLDER);
-    let Ok(entries) = fs::read_dir(&folder) else { return Ok(0) };
+    let Ok(entries) = fs::read_dir(&folder) else {
+        return Ok(0);
+    };
     let mut removed = 0;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(key) = name.strip_suffix(".jsonl") else { continue };
+        let Some(key) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
         if keep.iter().any(|k| k == key) {
             continue;
         }
@@ -223,7 +237,11 @@ pub fn search(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let needle = if case_sensitive { query.to_owned() } else { query.to_lowercase() };
+    let needle = if case_sensitive {
+        query.to_owned()
+    } else {
+        query.to_lowercase()
+    };
     let run = || -> std::io::Result<Vec<u64>> {
         let index = index_of(&path)?;
         let end = before.unwrap_or(index.len()).min(index.len());
@@ -249,7 +267,11 @@ pub fn search(
         }
         let mut found = Vec::new();
         for (row, text) in joined.iter().rev() {
-            let hay = if case_sensitive { text.clone() } else { text.to_lowercase() };
+            let hay = if case_sensitive {
+                text.clone()
+            } else {
+                text.to_lowercase()
+            };
             if hay.contains(&needle) {
                 found.push(*row);
                 if found.len() as u32 >= limit {
@@ -276,7 +298,9 @@ fn record_text(line: &str) -> (String, bool) {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn dir_of(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -306,13 +330,19 @@ pub async fn scrollback_store_read(
 }
 
 #[tauri::command]
-pub async fn scrollback_store_len(app_handle: tauri::AppHandle, key: String) -> Result<u64, String> {
+pub async fn scrollback_store_len(
+    app_handle: tauri::AppHandle,
+    key: String,
+) -> Result<u64, String> {
     let dir = dir_of(&app_handle)?;
     blocking(move || len(&dir, &key)).await
 }
 
 #[tauri::command]
-pub async fn scrollback_store_delete(app_handle: tauri::AppHandle, key: String) -> Result<(), String> {
+pub async fn scrollback_store_delete(
+    app_handle: tauri::AppHandle,
+    key: String,
+) -> Result<(), String> {
     let dir = dir_of(&app_handle)?;
     blocking(move || delete(&dir, &key)).await
 }
@@ -385,9 +415,15 @@ mod tests {
         let d = dir();
         let rows: Vec<String> = (0..3000).map(|i| rec(&format!("r{i}"), false)).collect();
         // Not over max + 1000 yet: kept whole.
-        assert_eq!(append(d.path(), "p", &rows[..2000], Some(1000)).unwrap(), 2000);
+        assert_eq!(
+            append(d.path(), "p", &rows[..2000], Some(1000)).unwrap(),
+            2000
+        );
         // Over it: the last 1000 kept.
-        assert_eq!(append(d.path(), "p", &rows[2000..], Some(1000)).unwrap(), 1000);
+        assert_eq!(
+            append(d.path(), "p", &rows[2000..], Some(1000)).unwrap(),
+            1000
+        );
         assert_eq!(read(d.path(), "p", 0, 1).unwrap(), vec![rows[2000].clone()]);
         forget(&path_of(d.path(), "p").unwrap());
         assert_eq!(len(d.path(), "p").unwrap(), 1000);
@@ -401,7 +437,10 @@ mod tests {
         fs::write(&path, format!("{}\n{{\"t\":\"cut", rec("a", false))).unwrap();
         assert_eq!(len(d.path(), "p").unwrap(), 1);
         assert_eq!(append(d.path(), "p", &[rec("b", false)], None).unwrap(), 2);
-        assert_eq!(read(d.path(), "p", 0, 5).unwrap(), vec![rec("a", false), rec("b", false)]);
+        assert_eq!(
+            read(d.path(), "p", 0, 5).unwrap(),
+            vec![rec("a", false), rec("b", false)]
+        );
     }
 
     #[test]
@@ -429,11 +468,25 @@ mod tests {
             rec("NEEDLE caps", false),
         ];
         append(d.path(), "p", &rows, None).unwrap();
-        assert_eq!(search(d.path(), "p", "needle", false, None, 10).unwrap(), vec![5, 3, 1]);
-        assert_eq!(search(d.path(), "p", "needle", true, None, 10).unwrap(), vec![3, 1]);
-        assert_eq!(search(d.path(), "p", "needle", false, Some(3), 10).unwrap(), vec![1]);
-        assert_eq!(search(d.path(), "p", "needle", false, None, 1).unwrap(), vec![5]);
-        assert!(search(d.path(), "p", "absent", false, None, 10).unwrap().is_empty());
+        assert_eq!(
+            search(d.path(), "p", "needle", false, None, 10).unwrap(),
+            vec![5, 3, 1]
+        );
+        assert_eq!(
+            search(d.path(), "p", "needle", true, None, 10).unwrap(),
+            vec![3, 1]
+        );
+        assert_eq!(
+            search(d.path(), "p", "needle", false, Some(3), 10).unwrap(),
+            vec![1]
+        );
+        assert_eq!(
+            search(d.path(), "p", "needle", false, None, 1).unwrap(),
+            vec![5]
+        );
+        assert!(search(d.path(), "p", "absent", false, None, 10)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
