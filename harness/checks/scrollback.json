@@ -48,7 +48,7 @@
       "required": "the store on disk is the feature: it must work on every platform",
       "run": [
         { "method": "pane.run", "params": { "command": "Clear-Host; 1..15000 | % { \"sb-$_\" }" }, "platforms": ["windows"] },
-        { "method": "pane.run", "params": { "command": "printf '\\033[3J'; seq -f 'sb-%g' 15000" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.run", "params": { "command": "printf '\\033[H\\033[2J\\033[3J'; seq -f 'sb-%g' 15000" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^sb-15000$", "timeoutMs": 60000 } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
         { "method": "pane.scrollback", "expect": "\"disk\":(4\\d{3}|5\\d{3}),.*\"prepended\":0,\"rows\":10000,\"stored\":(4\\d{3}|5\\d{3})," },
@@ -92,12 +92,13 @@
     {
       "id": "clear-clears-store",
       "title": "Clearing the scrollback (ESC[3J) clears the store",
-      "text": "The shell clears its scrollback: ESC[3J sent by printf, and on Windows Clear-Host (ConPTY sends ESC[3J for it): the pane's store on disk is gone with its scrollback.",
+      "text": "The shell clears its scrollback: ESC[H ESC[2J ESC[3J sent by printf, as clear sends, and on Windows Clear-Host (ConPTY sends ESC[3J for it): the pane's store on disk is gone with its scrollback.",
       "kind": "auto",
       "required": "clearing is in the prompt: it must hold on every platform",
       "run": [
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
         { "method": "pane.run", "params": { "command": "Clear-Host" }, "platforms": ["windows"] },
-        { "method": "pane.run", "params": { "command": "printf '\\033[3J'" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.run", "params": { "command": "printf '\\033[H\\033[2J\\033[3J'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 1000 } },
         { "method": "pane.scrollback", "expect": "\"disk\":0,.*\"stored\":0," }
       ],
@@ -109,6 +110,7 @@
       "text": "Lines printed past memory again (12,000), the store holds rows; the pane split, and the first pane closed: its store's file is gone.",
       "kind": "auto",
       "run": [
+        { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
         { "method": "pane.run", "params": { "command": "1..12000 | % { \"cl-$_\" }" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "seq -f 'cl-%g' 12000" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^cl-12000$", "timeoutMs": 60000 } },
