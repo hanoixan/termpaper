@@ -32,7 +32,7 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Panes', [
     ['paneBarTextSizePt', 'Pane bar text size'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
     ['equalizePanes', 'Equal pane sizes on split/close'], ['miniSplitRows', 'Mini split rows'], ['hideScrollbar', 'Hide scroll bar'],
-    ['scrollbarWidth', 'Scroll bar width'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
+    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
     ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],
   ]],
   ['Tabs', [

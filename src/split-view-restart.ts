@@ -88,6 +88,8 @@ export class PaneRestarts {
         return null;
       }
       const history = keepHistory ? paneHistory(leaf) : null;
+      // Its history cleared: its older rows on disk too, before the new pane (the same id) looks for them.
+      if (!keepHistory) await leaf.scrollbackStore?.deleteFile();
       const made = this.host.createLeaf(sessionId, leaf.container.parentElement!, shellPath, {
         // Shown until the shell reports its folder: the pane's, not the one asked for (it may not exist).
         paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand, runCommand: true, cwd: leaf.cwd, scrollback: history,

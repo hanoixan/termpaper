@@ -55,6 +55,8 @@ import type { MenuPlace } from './pane-menu';
 import { wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
 import { warnWith } from './log';
+import { ScrollbackStore } from './scrollback-store';
+import { storeRows } from './scrollback';
 import { bindings } from './key-bindings';
 import { clipboardAction, copyFrom, copyOfNow, hasSelectionIn, isTerminalInput, keysPlatform, macClicks, typingTerminal } from './split-view-keys';
 import { leafStartup, paneTitle, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
@@ -435,6 +437,12 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   // SSH hosts (experimental: ssh/ssh-pane.ts): a host not yet asked about asks about its prompt marks.
   if (isExperimentalEnabled('sshHosts')) sshPaneStarted(leaf);
 
+  // Its older scrollback on disk (scrollback-store.ts): a pane that had a life before (restored, carried, or
+  // restarted with its history) finds its file again. Kept when its parts are released (the window closing,
+  // the pane carried away); deleted when the pane closes (split-view.ts disposeLeaf).
+  const scrollbackStore = new ScrollbackStore(terminal, paneId, storeRows(getSettings().scrollbackLines), !!opts.paneId);
+  leaf.scrollbackStore = scrollbackStore;
+
   // Released in this order (disposeLeafParts): the protocol before the segment manager, whose frames
   // its line feed handler removes through it; the terminal last.
   leaf.disposables.push(
@@ -461,6 +469,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     input,
     output,
     segmentManager,
+    scrollbackStore,
     terminal,
     { dispose: () => releasePaneHeader(header) },
   );

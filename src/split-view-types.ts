@@ -16,7 +16,8 @@ import { KeyModes, type KeyModesState } from './keys/modes';
 import { PaneKeys } from './keys/pane-keys';
 import { getSettings } from './settings';
 import { shellCommandOf } from './shell-picker';
-import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
+import { MEMORY_ROWS, restoredScrollback, savedRows } from './scrollback';
+import type { ScrollbackStore } from './scrollback-store';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import type { CommandBlockView } from './command-block-view';
@@ -49,6 +50,8 @@ export interface ViewLeaf extends PaneMeta {
   paneId: string;
   sessionId: string;
   terminal: Terminal;
+  /** Its older scrollback on disk (scrollback-store.ts). */
+  scrollbackStore?: ScrollbackStore;
   segmentManager: SegmentManager;
   /** The Termpaper protocol for this pane (RFC). */
   protocol: PaneProtocol;
@@ -206,15 +209,20 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
  */
 export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> } & Parameters<typeof blocksTrailer>[0]): string | null {
   if (leaf.keptScrollback !== undefined) return leaf.keptScrollback;
-  const text = leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+  const text = leaf.serializer.serialize({ scrollback: historyRows(leaf.terminal), excludeModes: true, excludeAltBuffer: true });
   return text + blocksTrailer(leaf);
 }
 
+/** The scrollback rows a pane's saved history keeps (scrollback.ts savedRows); MEMORY_ROWS with no buffer to read. */
+function historyRows(terminal: Parameters<typeof savedRows>[0] | { rows: number; buffer?: undefined } | undefined): number {
+  return terminal?.buffer ? savedRows(terminal as Parameters<typeof savedRows>[0]) : MEMORY_ROWS;
+}
+
 /** A pane's command blocks to save after its serialized history (command-blocks.ts), or ''. */
-export function blocksTrailer(leaf: { commandBlocks?: CommandBlockView; terminal?: { rows: number; buffer?: { normal: { length: number } } } }): string {
+export function blocksTrailer(leaf: { commandBlocks?: CommandBlockView; terminal?: { rows: number; prependedScrollback?: number; options?: { scrollback?: number }; buffer?: { normal: { length: number } } } }): string {
   const terminal = leaf.terminal;
   if (!leaf.commandBlocks || !terminal?.buffer) return '';
-  return leaf.commandBlocks.blocks.savedTrailer(serializedFirstRow({ rows: terminal.rows, buffer: terminal.buffer }, SCROLLBACK_LINES));
+  return leaf.commandBlocks.blocks.savedTrailer(serializedFirstRow({ rows: terminal.rows, buffer: terminal.buffer }, historyRows(terminal)));
 }
 
 /** A pane as session and preset files save it: what a restart of the app keeps of it (`captureLayout`). */

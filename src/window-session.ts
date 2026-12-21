@@ -32,7 +32,7 @@ import { invoke } from './invoke';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, availableMonitors, LogicalPosition } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseScrollback, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, paneLayouts, parseScrollback, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 import { CHECKPOINT_ASKED } from './output-flow';
@@ -724,6 +724,29 @@ export class WindowSession {
   /** Deletes session files (`LastState.drop`). */
   static async discardFiles(paths: string[]): Promise<void> {
     for (const path of paths) await deleteConfig(path);
+    await WindowSession.pruneScrollbackStores();
+  }
+
+  /**
+   * The panes' scrollback stores on disk (scrollback-store.ts) that no saved window has a pane for go: a
+   * closed pane's file goes at once, but a crash, or a window discarded at the start, leaves its files.
+   */
+  static async pruneScrollbackStores(): Promise<void> {
+    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] | null => null);
+    // The session folder unreadable: nothing is known to be unused, so nothing goes.
+    if (!names) return;
+    const keep: string[] = [];
+    for (const name of names) {
+      if (name.endsWith('.scrollback')) continue;
+      const layout = parseWindowLayout(await readJson(layoutPath(name)));
+      if (!layout) {
+        // A file that cannot be read may still be a window's: keep every store rather than lose its panes'.
+        if (await invoke('read_config', { path: layoutPath(name) }).catch(() => null)) return;
+        continue;
+      }
+      for (const tab of layout.tabs) keep.push(...paneLayouts(tab.root).map((p) => p.id));
+    }
+    await invoke<number>('scrollback_store_prune', { keep }).catch((e) => log.warn('scrollback', 'Could not prune the scrollback stores:', e));
   }
 
   /**
