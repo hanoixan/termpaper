@@ -227,6 +227,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const commandBlocks = isExperimentalEnabled('commandBlocks')
     ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
     : undefined;
+  if (commandBlocks) commandBlocks.notice = (text) => withLeaf((leaf) => leaf.input.notice(text), undefined);
   // Recipes run at its prompt (experimental: recipes/runner.ts): absent while the flag is off.
   const recipes = isExperimentalEnabled('recipes') ? new RecipeRunner(terminal, (data) => send(data)) : undefined;
   if (recipes) refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));

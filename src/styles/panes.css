@@ -343,22 +343,26 @@ html.tp-background-image .xterm-viewport { background-color: transparent !import
 html.tp-background-page .xterm-viewport { background-color: transparent !important; }
 html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--tp-mini-split-clip, 0px) 0); }
 
-/* Command blocks (experimental: command-block-view.ts): a thin mark at each finished command's row, by its exit. */
+/*
+ * Command blocks (experimental: command-block-view.ts): a mark on the edges of the first cell of each finished
+ * command's row, by its exit, never over the character itself, so it shows at 0 px terminal padding too.
+ * Unfolded, a dotted corner: the cell's top edge and its left edge. Folded, a solid bracket: its top, left and
+ * bottom edges. The cell is what a click folds by.
+ */
 .command-block-decoration { pointer-events: none; overflow: visible; }
 .command-block-mark {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 3px;
-  height: 100%;
-  border-radius: 1px;
+  inset: 0;
+  box-sizing: border-box;
+  border-top: 1px dotted currentColor;
+  border-left: 1px dotted currentColor;
   pointer-events: auto;
   cursor: pointer;
-  background: var(--tp-subtext0);
+  color: var(--tp-subtext0);
 }
-.command-block-mark.command-block-ok { background: var(--tp-block-ok); }
-.command-block-mark.command-block-failed { background: var(--tp-red); }
-.command-block-mark.command-block-folded { box-shadow: 0 0 0 1px currentColor; height: 140%; }
+.command-block-mark.command-block-ok { color: var(--tp-block-ok); }
+.command-block-mark.command-block-failed { color: var(--tp-red); }
+.command-block-mark.command-block-folded { border-style: solid; border-bottom: 1px solid currentColor; }
 
 /* A recipe's form over its pane (experimental: recipes/recipe-form.ts). */
 .recipe-form {

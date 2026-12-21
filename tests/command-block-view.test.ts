@@ -39,4 +39,34 @@ describe('command blocks on the vendored xterm', () => {
     expect(view.setFolded(one, false)).toBe(true);
     t.dispose();
   });
+
+  it('folds the part of the output that has scrolled off, and a click on the mark folds and unfolds', async () => {
+    const { t, view, host } = opened();
+    // 20 rows of output in a 5-row view: the last of them are still on screen.
+    await write(t, run('long', Array.from({ length: 20 }, (_, i) => `r${i}`).join('\r\n')));
+    const block = view.blocks.blocks[0]!;
+    expect(view.canFold(block)).toBe(true);
+    t.scrollToTop();
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    const mark = host.querySelector<HTMLElement>('.command-block-mark');
+    expect(mark).not.toBeNull();
+    mark!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(block.folded).toBe(true);
+    expect(mark!.classList.contains('command-block-folded')).toBe(true);
+    mark!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(block.folded).toBe(false);
+    t.dispose();
+  });
+
+  it('says why a block whose output is all on screen does not fold', async () => {
+    const said: string[] = [];
+    const { t, view } = opened();
+    view.notice = (text) => said.push(text);
+    await write(t, run('short', 'o'));
+    const block = view.blocks.blocks[0]!;
+    expect(view.canFold(block)).toBe(false);
+    expect(view.toggleFold(block)).toBe(false);
+    expect(said[0]).toMatch(/scroll/);
+    t.dispose();
+  });
 });
