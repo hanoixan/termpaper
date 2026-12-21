@@ -88,6 +88,21 @@
       "verify": "Unfolded, the mark is a dotted corner on the first cell's top and left edges; folded, a solid bracket with its bottom edge too, never over the character."
     },
     {
+      "id": "same-twice",
+      "title": "A command run twice is two blocks",
+      "text": "The same command run twice in a row: each run is a block with its mark (PowerShell's PSReadLine keeps no repeat in its history, and the mark came from there).",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "echo twice-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^twice-{{run}}", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "command": "echo twice-{{run}}" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.commandBlocks", "expect": "\"command\":\"echo twice-{{run}}\",\"exit\":0.*\"command\":\"echo twice-{{run}}\",\"exit\":0" }
+      ],
+      "verify": "Both runs of the echo have a mark."
+    },
+    {
       "id": "restored",
       "title": "Blocks come back after a restart",
       "text": "Start Termpaper again and reopen the last windows: the pane's blocks are back with its history.",
