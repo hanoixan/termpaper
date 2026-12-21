@@ -40,7 +40,8 @@ export class ScrollbackStore {
   /** Rows in the file (its appends and clears queued in order, this counted as they are queued). */
   private rows = 0;
   private queue: Promise<unknown> = Promise.resolve();
-  private loading = false;
+  private loading: Promise<number> | null = null;
+  private pending: string[] = [];
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subscriptions: { dispose(): void }[] = [];
   private disposed = false;
@@ -99,17 +100,27 @@ export class ScrollbackStore {
     if (this.disposed || this.max === 0 || !records.length) return;
     this.rows += records.length;
     if (this.max !== null && this.rows > this.max) this.rows = this.max;
-    const max = this.max;
-    this.enqueue(async () => {
-      const len = await this.file.append(this.key, records, max);
-      // The file trims its oldest rows past `max` now and then (spill.rs): its count is the truth.
-      this.rows = len;
-    });
+    // Gathered and written once a task: a burst of output trims a row at a time.
+    const first = !this.pending.length;
+    this.pending.push(...records);
+    if (first) this.enqueue(() => this.flush());
+  }
+
+  /** The rows trimmed since the last write, written in one append. */
+  private async flush(): Promise<void> {
+    await new Promise<void>((r) => setTimeout(r, 0));
+    const records = this.pending;
+    this.pending = [];
+    if (!records.length) return;
+    const len = await this.file.append(this.key, records, this.max);
+    // The file trims its oldest rows past `max` now and then (spill.rs): its count is the truth.
+    if (!this.pending.length) this.rows = len;
   }
 
   /** The scrollback cleared: the file's rows go too. */
   clear(): void {
     this.rows = 0;
+    this.pending = [];
     this.enqueue(() => this.file.delete(this.key));
   }
 
@@ -143,10 +154,19 @@ export class ScrollbackStore {
    * back. The file's appends are waited for first, so the rows read are the ones just above the top.
    */
   async putBack(count: number): Promise<number> {
-    if (this.loading || this.disposed) return 0;
+    // One read at a time: a second asker waits for the one under way.
+    while (this.loading) await this.loading;
+    if (this.disposed || PUT_BACK_ROWS - this.terminal.prependedScrollback <= 0) return 0;
+    this.loading = this.load(count);
+    try {
+      return await this.loading;
+    } finally {
+      this.loading = null;
+    }
+  }
+
+  private async load(count: number): Promise<number> {
     const room = PUT_BACK_ROWS - this.terminal.prependedScrollback;
-    if (room <= 0) return 0;
-    this.loading = true;
     try {
       await this.queue;
       const unseen = this.unseen;
@@ -158,8 +178,6 @@ export class ScrollbackStore {
     } catch (e) {
       log.warn('scrollback', 'Could not read the scrollback store:', e);
       return 0;
-    } finally {
-      this.loading = false;
     }
   }
 

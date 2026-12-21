@@ -47,7 +47,7 @@
       "kind": "auto",
       "required": "the store on disk is the feature: it must work on every platform",
       "run": [
-        { "method": "pane.run", "params": { "command": "[Console]::Write(\"$([char]27)[3J\"); 1..15000 | % { \"sb-$_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "Clear-Host; 1..15000 | % { \"sb-$_\" }" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "printf '\\033[3J'; seq -f 'sb-%g' 15000" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^sb-15000$", "timeoutMs": 60000 } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
@@ -92,11 +92,11 @@
     {
       "id": "clear-clears-store",
       "title": "Clearing the scrollback (ESC[3J) clears the store",
-      "text": "The shell sends ESC[3J (as clear does): the pane's store on disk is gone with its scrollback.",
+      "text": "The shell clears its scrollback: ESC[3J sent by printf, and on Windows Clear-Host (ConPTY sends ESC[3J for it): the pane's store on disk is gone with its scrollback.",
       "kind": "auto",
       "required": "clearing is in the prompt: it must hold on every platform",
       "run": [
-        { "method": "pane.run", "params": { "command": "[Console]::Write(\"$([char]27)[3J\")" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "Clear-Host" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "printf '\\033[3J'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 1000 } },
         { "method": "pane.scrollback", "expect": "\"disk\":0,.*\"stored\":0," }
