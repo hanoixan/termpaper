@@ -34,7 +34,7 @@
         { "method": "pane.run", "params": { "command": "seq -f 'lim-%g' 3000" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^lim-3000$", "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 500 } },
-        { "method": "pane.scrollback", "expect": "\"rows\":1000,.*\"stored\":0,\"disk\":0," },
+        { "method": "pane.scrollback", "expect": "\"disk\":0,.*\"rows\":1000,\"stored\":0," },
         { "method": "settings.set", "params": { "key": "scrollbackLines", "value": "unlimited" }, "expect": "unlimited" },
         { "method": "pane.scrollback", "expect": "\"memory\":10000," }
       ],
@@ -51,11 +51,11 @@
         { "method": "pane.run", "params": { "command": "printf '\\033[3J'; seq -f 'sb-%g' 15000" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^sb-15000$", "timeoutMs": 60000 } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "pane.scrollback", "expect": "\"rows\":10000,\"prepended\":0,\"stored\":(4\\d{3}|5\\d{3}),\"disk\":(4\\d{3}|5\\d{3})," },
-        { "method": "pane.scrollback", "params": { "scroll": "top" }, "expect": "\"prepended\":(4\\d{3}|5\\d{3}),.*\"unseen\":0,.*\"first\":\"sb-1\"" },
+        { "method": "pane.scrollback", "expect": "\"disk\":(4\\d{3}|5\\d{3}),.*\"prepended\":0,\"rows\":10000,\"stored\":(4\\d{3}|5\\d{3})," },
+        { "method": "pane.scrollback", "params": { "scroll": "top" }, "expect": "\"first\":\"sb-1\",.*\"prepended\":(4\\d{3}|5\\d{3}),.*\"unseen\":0," },
         { "method": "pane.scrollback", "params": { "scroll": "bottom" } },
         { "method": "harness.wait", "params": { "ms": 2500 } },
-        { "method": "pane.scrollback", "expect": "\"rows\":10000,\"prepended\":0," }
+        { "method": "pane.scrollback", "expect": "\"prepended\":0,\"rows\":10000," }
       ],
       "verify": "About 5,000 rows on disk; at the top the buffer starts at sb-1; at the bottom the rows put back are released."
     },
@@ -65,7 +65,7 @@
       "text": "Find (as Ctrl+Shift+F opens it) for sb-123: the newest match is in memory (sb-12300 and after); going on to older matches reaches sb-123 itself, on disk, which is put back, selected and scrolled to.",
       "kind": "auto",
       "run": [
-        { "method": "pane.find", "params": { "query": "sb-123" }, "expect": "\"status\":\"1 of \\d+\",\"selection\":\"sb-123\"" },
+        { "method": "pane.find", "params": { "query": "sb-123" }, "expect": "\"selection\":\"sb-123\",\"status\":\"1 of \\d+\"" },
         { "method": "pane.find", "params": { "query": "sb-123", "steps": -1, "close": true }, "expect": "\"selection\":\"sb-123\"" },
         { "method": "pane.scrollback", "expect": "\"prepended\":[1-9]" },
         { "method": "pane.scrollback", "params": { "scroll": "bottom" } }
@@ -83,7 +83,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-last" } },
         { "method": "pane.waitFor", "params": { "pattern": "restored", "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "pane.scrollback", "expect": "\"stored\":(4\\d{3}|5\\d{3}),\"disk\":(4\\d{3}|5\\d{3})," },
+        { "method": "pane.scrollback", "expect": "\"disk\":(4\\d{3}|5\\d{3}),.*\"stored\":(4\\d{3}|5\\d{3})," },
         { "method": "pane.scrollback", "params": { "scroll": "top" }, "expect": "\"first\":\"sb-1\"" },
         { "method": "pane.scrollback", "params": { "scroll": "bottom" } }
       ],
@@ -99,7 +99,7 @@
         { "method": "pane.run", "params": { "command": "[Console]::Write(\"$([char]27)[3J\")" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "printf '\\033[3J'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 1000 } },
-        { "method": "pane.scrollback", "expect": "\"stored\":0,\"disk\":0," }
+        { "method": "pane.scrollback", "expect": "\"disk\":0,.*\"stored\":0," }
       ],
       "verify": "No rows on disk after the clear."
     },
