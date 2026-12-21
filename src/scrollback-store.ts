@@ -194,6 +194,13 @@ export class ScrollbackStore {
     });
   }
 
+  /** Puts back every row the scroll view can take (PUT_BACK_ROWS in all), oldest last; the rows put back. */
+  async putBackAll(): Promise<number> {
+    let total = 0;
+    for (let got = await this.putBack(PUT_BACK_ROWS); got > 0; got = await this.putBack(PUT_BACK_ROWS)) total += got;
+    return total;
+  }
+
   /**
    * Puts back the rows from file row `row` to the buffer's top, so `row` is the buffer's first; false when
    * that is more than PUT_BACK_ROWS in all (beyond the scroll view's reach).

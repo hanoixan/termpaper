@@ -122,6 +122,19 @@ describe('ScrollbackStore', () => {
     expect(store.unseen).toBe(25);
   });
 
+  it('puts every row on disk back at once, for the scrollback’s top (Shift+Home)', async () => {
+    const { file } = fakeFile();
+    const t = opened(10);
+    const store = new ScrollbackStore(t as unknown as StoreTerminal, 'p1', null, false, file);
+    await write(t, lines(0, 1200));
+    await store.settled();
+    expect(store.unseen).toBe(1185);
+    expect(await store.putBackAll()).toBe(1185);
+    t.scrollToTop();
+    expect(store.unseen).toBe(0);
+    expect(text(t, t.buffer.normal.viewportY)).toBe('L0');
+  });
+
   it('finds rows on disk and reveals one as the buffer’s first row', async () => {
     const { file } = fakeFile();
     const t = opened(10);
