@@ -183,6 +183,51 @@
 .pane-top-bar-text { flex: 1; }
 .pane-top-bar-close { background: none; border: none; color: var(--tp-subtext0); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 4px; }
 
+/* Find in the pane (find-bar.ts): over the top right of the pane's text, so the pane keeps its rows
+   (a resize would release the scrollback rows put back from disk). */
+.find-bar {
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px var(--tp-shadow);
+  color: var(--tp-text);
+  font: 12px var(--tp-font-ui);
+}
+.find-bar[hidden] { display: none; }
+/* The terminal's host, which the bar is placed in. */
+.find-bar-host { position: relative; }
+.find-bar-input {
+  width: 180px;
+  padding: 2px 6px;
+  background: var(--tp-base, transparent);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  font: inherit;
+}
+.find-bar-input:focus { outline: 1px solid var(--tp-blue); }
+.find-bar-status { min-width: 64px; color: var(--tp-subtext0); white-space: nowrap; }
+.find-bar-button {
+  min-width: 22px;
+  padding: 1px 4px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--tp-text);
+  font: inherit;
+  cursor: pointer;
+}
+.find-bar-button:hover { background: var(--tp-surface1); }
+.find-bar-button.find-bar-on { border-color: var(--tp-blue); }
+
 /* The selection cursor and a rectangle selection's rows (selection-cursor.ts). */
 .selection-cursor {
   position: absolute;

@@ -18,6 +18,7 @@ import { getSettings } from './settings';
 import { shellCommandOf } from './shell-picker';
 import { MEMORY_ROWS, restoredScrollback, savedRows } from './scrollback';
 import type { ScrollbackStore } from './scrollback-store';
+import type { FindBar } from './find-bar';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
 import type { CommandBlockView } from './command-block-view';
@@ -52,6 +53,8 @@ export interface ViewLeaf extends PaneMeta {
   terminal: Terminal;
   /** Its older scrollback on disk (scrollback-store.ts). */
   scrollbackStore?: ScrollbackStore;
+  /** Find in the pane (find-bar.ts), made the first time it is opened. */
+  findBar?: FindBar;
   segmentManager: SegmentManager;
   /** The Termpaper protocol for this pane (RFC). */
   protocol: PaneProtocol;

@@ -29,7 +29,8 @@ export type ActionId =
   | 'resizeLeft' | 'resizeRight' | 'resizeUp' | 'resizeDown'
   | 'toggleMaximized'
   | 'previousBlock' | 'nextBlock' | 'copyBlockOutput' | 'copyBlockCommand' | 'foldBlock'
-  | 'hints';
+  | 'hints'
+  | 'find';
 
 export interface ActionDef {
   id: ActionId;
@@ -92,6 +93,7 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'focusRight', label: 'Pane to the right', group: 'Panes', defaults: () => ['Alt+ArrowRight'] },
   { id: 'focusUp', label: 'Pane above (the tab strip from the top)', group: 'Panes', defaults: () => ['Alt+ArrowUp'] },
   { id: 'focusDown', label: 'Pane below', group: 'Panes', defaults: () => ['Alt+ArrowDown'] },
+  { id: 'find', label: 'Find in the pane', group: 'Panes', defaults: both(['Ctrl+Shift+F'], ['Cmd+F']) },
   { id: 'resizeLeft', label: 'Grow the pane left', group: 'Panes', defaults: () => ['Alt+Shift+ArrowLeft'] },
   { id: 'resizeRight', label: 'Grow the pane right', group: 'Panes', defaults: () => ['Alt+Shift+ArrowRight'] },
   { id: 'resizeUp', label: 'Grow the pane up', group: 'Panes', defaults: () => ['Alt+Shift+ArrowUp'] },
