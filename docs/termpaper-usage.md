@@ -564,6 +564,8 @@ Your file adds shells and changes or hides Termpaper's, by id. It is JSON, like 
 
 **Icons made from a shell's name.** Termpaper ships no icon files: the first time a shell is listed with no icon of its own, Termpaper makes one and saves it in the config folder's `shell-icons` folder, named for the shell (`shell-icons/windows-powershell.svg`). Its own shells and some common others get their own glyph and colors: a prompt for PowerShell (dark blue) and Windows PowerShell (lighter blue), `C:\` for Command Prompt, `$` for Bash, `%` for Zsh, a fish for Fish, a branch for Git Bash, and marks of their own for Ubuntu, Debian, WSL, Nushell, Elvish, xonsh, SSH, Python and Node. Any other shell gets its name's first letter on a color, with a border, both picked from its name, so the same name always looks the same. The file is used as it is from then on, so you can edit it; delete it and it is made again. An `icon` in a shells file always wins.
 
+**Recipe shells.** A shells file may also have `recipeShells`, beside `shells`: each name a [recipe](#recipes-experimental)'s code block may give, and the programs it stands for (`"pwsh": ["pwsh", "powershell"]`). Yours replace Termpaper's by name; see [Recipes](#recipes-experimental).
+
 A change to the file applies at once: the lists show it within a second. An icon that is missing, too big, or not an `.svg` or `.png` is one of the file's problems, and the shell shows the icon made from its name instead. A file that cannot be read adds nothing (Termpaper's shells are offered as they are), and a shell in it that cannot be taken is left out: **+** and **[+]** then say "Shells file has problems (see Settings)" under the shells, Settings lists the problems under **Shells file**, and the log has them. Panes, window sets and Settings keep a shell as its program (`cmd.exe`), or, for one with arguments, a folder or variables, its program and id (`wsl.exe#wsl-ubuntu`); such a pane whose shell has gone from the file starts its program alone.
 
 ---
@@ -596,11 +598,62 @@ Between **Updates** and **About Termpaper**, **Experimental** lists features sti
 
 #### Command blocks (experimental)
 
-With **Command blocks** on, each command the shell marks (its prompt marks, OSC 133: Termpaper's own prompt hook in bash, zsh and PowerShell, or the shell's own integration) is a block. A thin mark at the left of the command's row shows how it ended: green when it succeeded, red when it failed, gray when the shell did not say. Hovering the mark shows the command, its folder, how long it took and its exit status; clicking it folds the command's output to its command line, or unfolds it. Only output that has scrolled up off the screen folds; a fold comes undone when the pane's width changes or its scrollback is cleared. Folded rows stay in the buffer: copying and saving still have them. The pane menu offers **Copy Command Output**, **Copy Command** and **Fold Command Output** for the block under the click (else the latest). **Ctrl+Shift+↑** and **Ctrl+Shift+↓** (**Cmd+↑** and **Cmd+↓** on the Mac) jump to the previous and next block; copying and folding by key can be bound in Settings > Keyboard. A pane's blocks are saved with its history and come back with it. cmd.exe, and a shell over ssh without Termpaper's hook, have none.
+With **Command blocks** on, each command the shell marks (its prompt marks, OSC 133: Termpaper's own prompt hook in bash, zsh and PowerShell, or the shell's own integration) is a block. A mark on the edges of the first cell of the command's row shows how it ended: green when it succeeded, red when it failed, gray when the shell did not say. It is drawn on the cell's edges, never over the character, so it shows at 0 px terminal padding too: a dotted corner (the cell's top and left edges) while the output shows, a solid bracket (its top, left and bottom edges) while it is folded. Hovering the mark shows the command, its folder, how long it took and its exit status. Clicking it folds the command's output to its command line, or unfolds it; right-clicking it opens the pane menu for that block. Only the output that has scrolled up off the screen folds, so the screen never moves under a program: a command whose output is all still on screen says so in the pane's strip instead. A fold comes undone when the pane's width changes or its scrollback is cleared. Folded rows stay in the buffer: copying and saving still have them. The pane menu offers **Copy Command Output**, **Copy Command** and **Fold Command Output** for the block under the click (else the latest). **Ctrl+Shift+↑** and **Ctrl+Shift+↓** (**Cmd+↑** and **Cmd+↓** on the Mac) jump to the previous and next block; copying and folding by key can be bound in Settings > Keyboard. A pane's blocks are saved with its history and come back with it. cmd.exe, and a shell over ssh without Termpaper's hook, have none.
 
 #### Recipes (experimental)
 
-With **Recipes** on, the pane menu has **Recipes**: saved commands and workflows, each a markdown file in the `recipes` folder of Termpaper's data folder (beside `settings.json`). A recipe's fenced code blocks marked `sh`, `pwsh` or `cmd` are its steps, and `{{name}}` or `{{name:default}}` in them are values it asks for; its first `#` heading is its title. Choosing a recipe shows its form over the pane: a field for each value, and the steps as they will be typed. **Run** types each line at the prompt with Enter and waits for it to end before the next, stopping at the first that fails (only where the shell marks its prompts; elsewhere Run is off). **Type** puts the first line at the prompt without Enter. A recipe never runs by itself: not at a start, from a link, or from a program. The first time recipes are listed, a few starting recipes for your platform are written into the folder (git, ssh keys, ports in use, disk use, processes); delete or change them as you like, they are not written again. With Command blocks on too, a block's menu has **Save as Recipe…**, which saves its command, where you can write `{{name}}` for a value to ask each time.
+With **Recipes** on, the pane menu has **Recipes**: saved commands and workflows, each a markdown file in the `recipes` folder of Termpaper's data folder (beside `settings.json`). The menu lists only the recipes that have steps for the pane's shell. The first time recipes are listed, a few starting recipes for your platform are written into the folder (git, ssh keys, ports in use, disk use, processes); delete or change them as you like, they are not written again.
+
+A recipe is ordinary markdown, so it reads as documentation outside Termpaper too:
+
+- its first `#` heading is its title, and the text before its first step its description;
+- each fenced code block is a step, run in the order written. The fence names the shells it is for, a comma-separated list after the backticks: ` ```sh `, ` ```pwsh,cmd `. A pane uses only the steps for its own shell;
+- `{{name}}` in a step is a value the recipe asks for, and `{{name:default}}` one with a default. The form asks only for the values of the steps it shows.
+
+For example, `recipes/Deploy.md`:
+
+````markdown
+# Deploy a branch
+
+Switches to a branch and deploys it.
+
+```sh
+git switch {{branch}}
+make deploy ENV={{env:staging}}
+```
+
+```pwsh,cmd
+git switch {{branch}}
+.\deploy.ps1 -Env {{env:staging}}
+```
+````
+
+In a bash, zsh or ssh pane, Deploy asks for `branch` and `env` and runs the `sh` step; in PowerShell or Command Prompt, the `pwsh,cmd` one. A code block with no name after its backticks is no step, nor one whose names stand for no shell you run (` ```text `).
+
+**Which shells a name stands for.** `sh`, `pwsh` and `cmd` are recipe shells: names for a list of programs, set in the shells files as `recipeShells` (see [Shells files](#shells-files)). Termpaper's own file sets:
+
+| Name | Programs |
+|------|----------|
+| `sh` | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `fish`, `wsl`, `ssh` |
+| `pwsh` | `pwsh`, `powershell` |
+| `cmd` | `cmd` |
+
+A program is its file's name, without the folder or `.exe`: `C:\Program Files\Git\bin\bash.exe` is `bash`. Define your own recipe shells, or change these, in your `shells.json`; yours replace Termpaper's of the same name. A name that is no recipe shell stands for the program of that name, so ` ```nu ` is for Nushell panes alone:
+
+```json
+{
+  "recipeShells": {
+    "sh": ["bash", "zsh", "wsl"],
+    "posix": ["bash", "zsh", "dash", "ssh"],
+    "nushell": ["nu"]
+  },
+  "shells": []
+}
+```
+
+Here `sh` steps no longer run in fish or ssh panes, ` ```posix ` steps run in bash, zsh, dash and ssh panes, and ` ```nushell ` ones in Nushell.
+
+**Running one.** Choosing a recipe shows its form over the pane: a field for each value, and the steps as they will be typed. **Run** types each line at the prompt with Enter and waits for it to end before the next, stopping at the first that fails (only where the shell marks its prompts; elsewhere Run is off). **Type** puts the first line at the prompt without Enter. A recipe never runs by itself: not at a start, from a link, or from a program. With Command blocks on too, a block's menu has **Save as Recipe…**, which saves its command as a step for the pane's recipe shell (` ```sh ` in bash), where you can write `{{name}}` for a value to ask each time.
 
 ### Settings > Keyboard
 
@@ -628,7 +681,7 @@ Standard terminal input is active. The following shortcuts are intercepted befor
 
 #### Hints (experimental)
 
-With **Hints** on in Settings > Experimental (it applies at the next start), **Ctrl+Shift+Space** (Shift+Cmd+Space on the Mac; change it in Settings > Keyboard) labels what the pane shows with one or two letters: URLs, email addresses, paths (absolute, from `~`, or relative to the pane's folder), `file:line[:col]`, git hashes and IP addresses. Type a label to act on its match:
+With **Hints** on in Settings > Experimental (it applies at the next start), **Ctrl+Shift+Space** (Shift+Cmd+Space on the Mac; change it in Settings > Keyboard) labels what the pane shows with one or two letters: URLs, email addresses, paths (absolute, from `~`, or relative to the pane's folder; a drive is one letter standing alone, `C:\x` or `C:/x`, so `Fux:/mnt` is no drive), `file:line[:col]`, git hashes and IP addresses. Type a label to act on its match:
 
 - a URL or an email opens as a Ctrl+click on it would, asked about or refused the same way;
 - a path opens as a file link, except an image or a short text file (Markdown included), which shows in a panel over the pane (Escape or a click closes it);
@@ -657,6 +710,16 @@ In a pane's menu, **Pane Theme** draws that pane with a theme (its colors, font,
 #### Find
 
 **Ctrl+Shift+F** (Mac: **Cmd+F**) opens a find bar over the pane's top right, holding the selection if one line is selected. It finds text in the whole scrollback, the lines on disk included, newest first: **Enter** or **↑** goes to the next older match, **Shift+Enter** or **↓** to the next newer one, and the match is selected and scrolled to. **Aa** matches case. A match more than 20,000 lines above the lines in memory is counted, and the bar says how far up it is. **Escape** closes it and gives the pane its keyboard back.
+
+#### Scrolling
+
+| Shortcut | Action |
+|----------|--------|
+| `Shift+PageUp`, `Shift+PageDown` | Scroll the pane a page up or down |
+| `Shift+Home` | Scroll to the top of the scrollback, the lines on disk included (as far as the 20,000 lines above those in memory that scrolling reaches) |
+| `Shift+End` | Scroll to the bottom |
+
+Shift+Home and Shift+End can be changed in Settings > Keyboard. On a full-screen program's screen (vim, less), which has no scrollback, they are the program's.
 
 #### Clipboard
 
