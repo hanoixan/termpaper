@@ -44,7 +44,7 @@
         { "method": "harness.wait", "params": { "ms": 1000 } },
         { "method": "window.new" },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
-        { "method": "window.list", "expect": "\"label\":\"termpaper-[^}]*\"width\":900(\\.0)?,\"height\":600(\\.0)?," },
+        { "method": "window.list", "expect": "\"height\":600(\\.0)?,\"label\":\"termpaper-[^}]*\"width\":900(\\.0)?," },
         { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "window.list", "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$" },
