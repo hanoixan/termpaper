@@ -7,12 +7,12 @@
  */
 import { sshPaneExited } from './ssh/ssh-pane';
 import { attachStripWheel } from './strip-wheel';
-import { newWindowOptions } from './window-options';
+import { newWindowOptions, newWindowPlace } from './window-options';
 import { setText } from './set-text';
 import { invoke } from './invoke';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf } from './split-view';
 import type { SplitViewCallbacks } from './split-view';
 import { spawnSession } from './session';
@@ -32,7 +32,6 @@ import { centerCaps } from './text-center';
 import { EMPTY_GLYPH, TabGlyph, type Glyph } from './activity-glyph';
 import { chromeGlyphColors } from './chrome';
 import { warnWith } from './log';
-import { windowSize } from './window-options';
 import { TabHover } from './tab-hover';
 import { fitLine, TabFits } from './tab-fit';
 import { TabCarrier } from './tab-carry';
@@ -521,20 +520,27 @@ export class TabManager {
     return this.drops.tearOffTab(tabId, screenX, screenY, anchor);
   }
 
-  /** Open a new window, offset from this one, whose first tab runs `shellPath`. */
+  /**
+   * Open a new window whose first tab runs `shellPath`: the default size, offset from this one and kept on
+   * its screen (newWindowPlace), not this window's size, which may fill the screen.
+   */
   async createWindow(shellPath: string, shellName: string): Promise<void> {
     const win = getCurrentWindow();
     const scale = await win.scaleFactor();
     const pos = await win.outerPosition();
-    const size = await windowSize(win);
+    const monitor = await currentMonitor().catch(() => null);
+    const area = monitor && {
+      x: monitor.workArea.position.x / scale,
+      y: monitor.workArea.position.y / scale,
+      width: monitor.workArea.size.width / scale,
+      height: monitor.workArea.size.height / scale,
+    };
+    const place = newWindowPlace({ x: pos.x / scale, y: pos.y / scale }, area);
     const params = new URLSearchParams({ shell: shellPath, shellName });
     new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
       url: `index.html?${params}`,
       title: 'Termpaper',
-      width: size.width / scale,
-      height: size.height / scale,
-      x: pos.x / scale + 32,
-      y: pos.y / scale + 32,
+      ...place,
       decorations: false,
     }));
   }
