@@ -436,6 +436,16 @@ With no cover nothing changes. Termpaper's pane draws its default background tra
 
 **Solution.** The circular list fires `onWillTrim` before rows leave its start, while they are still the rows that go; the normal buffer turns them into scrollback records (JSON: the text, the wrap, the cells as base64, combined characters and underline styles; a link id and a texture binding are left out, as their registries free them with the row) and tells them through `onScrollbackTrim`. `prependScrollback(records)` puts records back at the top, the buffer growing by them, `ybase` and the view moved down by as many so the view shows the rows it did, markers and folds shifted by the insert and a selection moved with it; they are counted in `prependedScrollback`, trimmed first and untold when output fills the buffer, and dropped untold by `releaseScrollback()` or a resize. ED 3, a reset and a clear of the buffer fire `onScrollbackClear`. Undefined on the alternate buffer: nothing is put back while it is active (tests/xterm-scrollback-store.test.ts).
 
+### 42. Unicode 11 widths
+
+**Files:** `common/input/UnicodeV11.ts` (new, from `@xterm/addon-unicode11` 0.8.0), `common/services/UnicodeService.ts` (constructor)
+
+**Situation.** Programs measure text with their C library's `wcwidth`, whose tables follow Unicode 9 or later, and full-screen programs place the cursor by those widths.
+
+**Problem.** Upstream's default width table is Unicode 6, under which most emoji (📁, 📄, 🙂) are one column. A program counting them as two drew the rest of the line a column to the left, and its idea of the screen stopped matching the terminal's (issue #24). The addon that fixes it goes through `terminal.unicode`, which is proposed API, and would have to be loaded into every terminal (a pane's and its mini split's).
+
+**Solution.** The unicode service registers the addon's Unicode 11 provider and makes it the active one; Unicode 6 stays registered, so `activeVersion = '6'` still works (tests/xterm-unicode-widths.test.ts).
+
 ## Not patched: the keyboard modes
 
 xterm 5.5 knows neither win32-input-mode (DECSET 9001, which ConPTY asks for), nor the kitty keyboard protocol, nor modifyOtherKeys: Enter is CR whatever the modifiers (`common/input/Keyboard.ts`), so Ctrl+Enter and Shift+Enter reached a program as Enter. Termpaper reads the modes and encodes the keys itself (`src/keys/`), through the public parser hooks and the custom key handler, because a pane's keys come from two terminals (its own and its mini split's) and must go through its key page first (RFC 7.4). Nothing here changed for it, but Termpaper imports one internal module, `common/input/Keyboard` (`evaluateKeyboardEvent`, for a key's legacy bytes): a fork must keep it, or the fork can take the encoders in and give them a public API.

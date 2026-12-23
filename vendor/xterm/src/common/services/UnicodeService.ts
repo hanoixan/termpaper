@@ -5,6 +5,7 @@
 
 import { EventEmitter } from 'common/EventEmitter';
 import { UnicodeV6 } from 'common/input/UnicodeV6';
+import { UnicodeV11 } from 'common/input/UnicodeV11';
 import { IUnicodeService, IUnicodeVersionProvider, UnicodeCharProperties, UnicodeCharWidth } from 'common/services/Services';
 
 export class UnicodeService implements IUnicodeService {
@@ -33,8 +34,11 @@ export class UnicodeService implements IUnicodeService {
   constructor() {
     const defaultProvider = new UnicodeV6();
     this.register(defaultProvider);
-    this._active = defaultProvider.version;
-    this._activeProvider = defaultProvider;
+    // Unicode 11 is the default, as programs' wcwidth counts (PATCHES.md 42); 6 stays registered.
+    const v11 = new UnicodeV11();
+    this.register(v11);
+    this._active = v11.version;
+    this._activeProvider = v11;
   }
 
   public dispose(): void {
