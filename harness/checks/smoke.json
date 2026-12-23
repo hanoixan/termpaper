@@ -37,17 +37,20 @@
     {
       "id": "windows",
       "title": "A second window, opened and closed",
-      "text": "The harness opens a second Termpaper window, then closes it.",
+      "text": "The harness makes the first window large (1300 x 850), opens a second Termpaper window, then closes it. The second opens at the default size, 900 x 600, not the first's (issue #23).",
       "kind": "auto",
       "run": [
+        { "method": "window.move", "params": { "window": "main", "x": 40, "y": 40, "width": 1300, "height": 850 } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
         { "method": "window.new" },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
-        { "method": "window.list", "expect": "\"label\":\"termpaper-" },
+        { "method": "window.list", "expect": "\"height\":600(\\.0)?,\"label\":\"termpaper-[^}]*\"width\":900(\\.0)?," },
         { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "window.list", "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$" }
+        { "method": "window.list", "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$" },
+        { "method": "window.move", "params": { "window": "main", "x": 40, "y": 40, "width": 900, "height": 600 } }
       ],
-      "verify": "The second window opened, then closed; the first is still open.",
+      "verify": "The second window opened at 900 x 600 though the first was larger, then closed; the first is still open.",
       "shots": { "windows": "all" }
     },
     {
