@@ -61,6 +61,9 @@ export async function drawHtml(): Promise<SceneResult> {
     await pane.send(`td;k=${pane.k};t=1;v=1;r=2;c=4;a=stretch`);
     await pane.send(`dr;k=${pane.k};t=1`);
     await pane.settle(800);
+    // The page paints twice: drawHTML's snapshot, then (once it has read it back) green or red below. On a
+    // busy CI runner the second had not shown by 800 ms (the background there): wait for it, not a guess.
+    for (const end = performance.now() + 8000; near(at(pane, 2, 1), BACKGROUND) && performance.now() < end; ) await pane.settle(200);
     const html = at(pane, 2, 0);
     const readBack = at(pane, 2, 1);
     const errors = frameErrors(pane);
