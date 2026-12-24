@@ -14,6 +14,16 @@ const MAX_UNPARSED = OUTPUT_HIGH_WATER + READ_CHUNK + ACK_BATCH_BYTES;
 /** After this, a draining paste's strip shows (PROGRESS_AFTER_MS and a poll). */
 const PROGRESS_SHOWS_BY = 1400;
 
+/**
+ * How long a flood of 8000 lines may take. cmd.exe's own `for /L` echo is the bottleneck (about 0.6 MB/s,
+ * some 3 s), and on a busy CI runner it took over 9 s: neither scene asserts a rate against the clock.
+ */
+const FLOOD_MS = 30000;
+
+/** The scenes' own limits (runner.ts), past their floods' waits; exported for index.ts. */
+export const SESSION_IO_TIMEOUT_MS = 60000;
+export const MINIMIZED_TIMEOUT_MS = 90000;
+
 /** A real cmd.exe session in an unseen pane, through the app's own input and output paths. */
 async function openSession() {
   const failures: string[] = [];
@@ -101,14 +111,16 @@ export async function sessionIo(): Promise<SceneResult> {
     t.input.send('echo termpaper-%OS%-ok\r');
     if (await t.until('the echo', 3000, () => t.s.tail.includes('termpaper-Windows_NT-ok'))) notes.push(`round trip ${(performance.now() - t0).toFixed(0)} ms`);
 
-    const f = await t.flood(8000, 9000);
+    const f = await t.flood(8000, FLOOD_MS);
     if (f) notes.push(`flood ${f.mb.toFixed(2)} MB at ${f.rate.toFixed(2)} MB/s`);
     notes.push(`most unparsed ${(t.s.maxUnparsed / 1024).toFixed(0)} KiB`);
     if (t.s.maxUnparsed > MAX_UNPARSED) t.failures.push(`${t.s.maxUnparsed} bytes unparsed at once`);
 
     // A big paste to a program that does not read it: it drains slowly, the strip shows, Esc drops the rest.
     t.input.send('ping -n 30 127.0.0.1 >nul\r');
-    await sleep(300);
+    // Long enough for a slow cmd.exe to have started ping: until then cmd reads the paste itself, which
+    // drained before the strip could show (once on a CI runner).
+    await sleep(1500);
     const t2 = performance.now();
     t.input.send(`${' '.repeat(79)}\r`.repeat((2 * 1024 * 1024) / 80));
     notes.push(`2 MiB paste handed over in ${(performance.now() - t2).toFixed(0)} ms`);
@@ -141,11 +153,11 @@ export async function minimizedKeepsPace(): Promise<SceneResult> {
   const t = await openSession();
   try {
     await t.until('the prompt', 6000, () => t.s.tail.includes('>'));
-    const shown = await t.flood(8000, 9000);
+    const shown = await t.flood(8000, FLOOD_MS);
     await show(null, SW.SHOWMINNOACTIVE);
     await sleep(500);
     notes.push(`minimized: document.hidden ${document.hidden} (${document.visibilityState})`);
-    const hidden = await t.flood(8000, 12000);
+    const hidden = await t.flood(8000, FLOOD_MS);
     if (shown && hidden) {
       notes.push(`shown ${shown.rate.toFixed(2)} MB/s, minimized ${hidden.rate.toFixed(2)} MB/s`);
       if (hidden.rate < shown.rate / 2) t.failures.push('output slowed while minimized');
