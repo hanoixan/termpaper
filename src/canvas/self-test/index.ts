@@ -18,7 +18,7 @@ import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
 import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
 import { pageCannotTakeFocus } from './focus';
-import { minimizedKeepsPace, sessionIo } from './session-io';
+import { MINIMIZED_TIMEOUT_MS, minimizedKeepsPace, SESSION_IO_TIMEOUT_MS, sessionIo } from './session-io';
 import { contextCap, contextLossRecreated, contextLossRestored, hiddenTabReleases, minimizeKeepsPtySize } from './render';
 import {
   collapseAtPrompt,
@@ -86,9 +86,9 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'exampleBanner', run: exampleBanner },
     { name: 'examplePlayer', run: examplePlayer },
     { name: 'exampleViewer', run: exampleViewer },
-    { name: 'sessionIo', run: sessionIo },
+    { name: 'sessionIo', run: sessionIo, timeoutMs: SESSION_IO_TIMEOUT_MS },
     // Last: it leaves the window minimized.
-    { name: 'minimizedKeepsPace', run: minimizedKeepsPace },
+    { name: 'minimizedKeepsPace', run: minimizedKeepsPace, timeoutMs: MINIMIZED_TIMEOUT_MS },
   ],
   /** Rendering resilience: context loss, hidden tabs, minimizing. */
   render: [
