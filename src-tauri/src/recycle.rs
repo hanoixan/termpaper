@@ -750,7 +750,7 @@ fn process_mb(pid: u32) -> Option<f64> {
     // SAFETY: `handle` is the one opened above, closed once. Its failure leaves nothing to do.
     let _ = unsafe { CloseHandle(handle) };
     ok.as_bool()
-        .then(|| counters.PrivateUsage as f64 / 1048576.0)
+        .then_some(counters.PrivateUsage as f64 / 1048576.0)
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
