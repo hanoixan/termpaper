@@ -20,6 +20,8 @@ import { arrowToDirection, type NavigationDirection } from './pane-navigator';
 import { isPaneMenuKey } from './pane-right-click';
 import { pasteChecked } from './paste-warning';
 import type { ViewLeaf } from './split-view-types';
+import { FindBar } from './find-bar';
+import type { CommandBlockView } from './command-block-view';
 
 /** Termpaper's actions a pane's key may do that are the window's or the app's (app-actions.ts), and Pane Settings. */
 const APP_ACTIONS = ['openSettings', 'openPaneSettings', 'openWindowSets', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'newWindow'] as const satisfies readonly ActionId[];
@@ -63,8 +65,24 @@ export function handleMiniSplitKey(host: PaneKeyHost, event: KeyboardEvent, leaf
   // selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
   if (leaf.fontKeys.handle(event)) return true;
   if (leaf.clipboardKeys.handle(event)) return true;
-  if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks()) && !bindings().actionOf(event)) return false;
+  if (!event.altKey && !leaf.selectionCursor.active && !leaf.hints?.active && !isPaneMenuKey(event, macClicks()) && !bindings().actionOf(event)) return false;
   return handleKeyAccelerator(host, event, leaf);
+}
+
+/** Command blocks' actions (experimental `commandBlocks`). */
+const BLOCK_ACTIONS = ['previousBlock', 'nextBlock', 'copyBlockOutput', 'copyBlockCommand', 'foldBlock'] as const satisfies readonly ActionId[];
+
+/** Does a command block action: jump, copy the target block's output or command, or fold it. */
+export function runBlockAction(view: CommandBlockView, action: (typeof BLOCK_ACTIONS)[number]): void {
+  if (action === 'previousBlock') { view.jump(-1); return; }
+  if (action === 'nextBlock') { view.jump(1); return; }
+  const block = view.target();
+  if (!block) return;
+  if (action === 'foldBlock') view.toggleFold(block);
+  else {
+    const text = action === 'copyBlockOutput' ? view.blocks.outputText(block) : block.command;
+    if (text) copyText(text, 'copy a command block');
+  }
 }
 
 /** A key in a pane's terminal: true when it was one of the pane's own and goes no further (not to its program). */
@@ -92,6 +110,54 @@ export function handleKeyAccelerator(host: PaneKeyHost, event: KeyboardEvent, le
         // Open only: shown already, they take the keyboard (Escape alone closes them).
         if (app === 'openPaneSettings') { if (!focusPaneConfigIn(leaf.container)) host.openPaneSettings(leaf); }
         else runAppAction(app);
+      }
+    }
+    return true;
+  }
+
+  // Command blocks' keys (experimental: command-block-view.ts): only while the pane has them.
+  const blocks = leaf.commandBlocks;
+  const blockAction = blocks ? keys.actionOf(event, BLOCK_ACTIONS) : null;
+  if (blocks && blockAction) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      runBlockAction(blocks, blockAction as (typeof BLOCK_ACTIONS)[number]);
+    }
+    return true;
+  }
+
+  // Find in the pane (find-bar.ts): its bar takes the keyboard; a one-row selection is what it finds.
+  if (keys.matches('find', event)) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      if (!event.repeat) {
+        leaf.keys.releaseAll();
+        openFind(leaf);
+      }
+    }
+    return true;
+  }
+
+  // Shift+Home and Shift+End (or as bound): the scrollback's top, its rows on disk put back first, and the
+  // bottom. On the alternate screen (a full-screen program's, with no scrollback) the program has them.
+  const edge = keys.matches('scrollTop', event) ? 'top' : keys.matches('scrollBottom', event) ? 'bottom' : null;
+  if (edge && leaf.terminal.buffer.active.type === 'normal') {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      scrollToEdge(leaf, edge).catch(warnWith('scrollback', 'Could not read the scrollback store:'));
+    }
+    return true;
+  }
+
+  // Hints (experimental: hints/): their key labels what is shown; while shown, they take the keys.
+  const hints = leaf.hints;
+  if (hints?.active) return hints.handleKey(event);
+  if (hints && keys.matches('hints', event)) {
+    if (event.type === 'keydown') {
+      event.preventDefault();
+      if (!event.repeat) {
+        leaf.keys.releaseAll();
+        if (!hints.enter()) leaf.input.notice('Nothing to label here.');
       }
     }
     return true;
@@ -257,4 +323,32 @@ export function typeCommand(leaf: ViewLeaf, command: string): void {
 /** The clipboard pasted into `leaf`, where its keys type (paste-warning.ts asks first before more than one line). */
 export function pasteInto(leaf: ViewLeaf): void {
   pasteClipboard(typingTerminal(leaf), (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
+}
+
+/**
+ * `leaf`'s view at the scrollback's top, every row its store on disk can put back put back first (as far as
+ * the scroll view reaches, scrollback-store.ts PUT_BACK_ROWS), or at the bottom.
+ */
+function scrollToEdge(leaf: ViewLeaf, edge: 'top' | 'bottom'): Promise<void> {
+  const terminal = leaf.terminal;
+  if (edge === 'bottom') {
+    terminal.scrollToBottom();
+    return Promise.resolve();
+  }
+  terminal.scrollToTop();
+  const store = leaf.scrollbackStore;
+  if (!store) return Promise.resolve();
+  return store.putBackAll().then(() => terminal.scrollToTop());
+}
+
+/** The pane's find bar, made the first time, opened with its one-row selection as the text to find. */
+export function openFind(leaf: ViewLeaf): void {
+  if (!leaf.findBar) {
+    const host = leaf.terminal.element?.parentElement ?? leaf.container;
+    const bar = new FindBar(host, leaf.terminal, () => leaf.scrollbackStore);
+    leaf.findBar = bar;
+    leaf.disposables.push(bar);
+  }
+  const selected = leaf.terminal.getSelection();
+  leaf.findBar.open(selected && !selected.includes('\n') ? selected : undefined);
 }

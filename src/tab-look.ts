@@ -81,6 +81,14 @@ export function closeButtonSize(titlePt = TAB_TITLE_DEFAULT_PT): number {
   return Math.min(16, tabHeight(titlePt) - 2 * TAB_PAD_Y);
 }
 
+/** The line round a focused tab (and the new tab and new window buttons). */
+export const FOCUS_OUTLINE_STYLES = ['dotted', 'dashed', 'solid'] as const;
+export type FocusOutlineStyle = (typeof FOCUS_OUTLINE_STYLES)[number];
+/** Its color: the tabs' font color, or a color of its own. */
+export type FocusOutlineColor = 'font' | 'custom';
+/** The custom color's default: the lighter orange of the Termpaper logo (the darker is #D26445). */
+export const FOCUS_OUTLINE_DEFAULT_COLOR = '#FF7659';
+
 /** The settings the look takes. */
 interface TabLookSettings {
   tabTitleSizePt: number;
@@ -88,9 +96,13 @@ interface TabLookSettings {
   tabMargin: number;
   tabPadding: number;
   tabCornerRadius: number;
+  /** The focused tab's outline: the defaults' when not given. */
+  focusOutlineStyle?: FocusOutlineStyle;
+  focusOutlineColor?: FocusOutlineColor;
+  focusOutlineCustomColor?: string;
 }
 
-/** The look on the page: the `--tp-tab-*` tokens and `tp-tab-no-title` on the root; the strip's height wanted. */
+/** The look on the page: the `--tp-tab-*` tokens (the focused tab's outline among them) and `tp-tab-no-title` on the root; the strip's height wanted. */
 export function applyTabLook(settings: TabLookSettings, root: HTMLElement = document.documentElement): number {
   root.style.setProperty('--tp-tab-title-size', `${settings.tabTitleSizePt}pt`);
   root.style.setProperty('--tp-tab-width', `${settings.tabWidth}px`);
@@ -99,6 +111,11 @@ export function applyTabLook(settings: TabLookSettings, root: HTMLElement = docu
   root.style.setProperty('--tp-tab-gap', `${settings.tabMargin}px`);
   root.style.setProperty('--tp-tab-pad', `${settings.tabPadding}px`);
   root.style.setProperty('--tp-tab-radius', `${settings.tabCornerRadius}px`);
+  root.style.setProperty('--tp-tab-focus-style', settings.focusOutlineStyle ?? 'solid');
+  root.style.setProperty(
+    '--tp-tab-focus-color',
+    settings.focusOutlineColor === 'font' ? 'var(--tp-chrome-focus)' : (settings.focusOutlineCustomColor ?? FOCUS_OUTLINE_DEFAULT_COLOR),
+  );
   root.classList.toggle('tp-tab-no-title', settings.tabTitleSizePt <= 0);
   return tabStripHeight(settings.tabTitleSizePt, settings.tabMargin, settings.tabPadding);
 }

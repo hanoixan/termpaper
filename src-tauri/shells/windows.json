@@ -1,5 +1,10 @@
 {
   "//": "The shells Termpaper offers on Windows (reference/designs/shell-config.md). Your own shells.json adds to these or changes them by id.",
+  "recipeShells": {
+    "sh": ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "wsl", "ssh"],
+    "pwsh": ["pwsh", "powershell"],
+    "cmd": ["cmd"]
+  },
   "shells": [
     { "id": "pwsh", "name": "PowerShell", "command": "pwsh.exe" },
     { "id": "windows-powershell", "name": "Windows PowerShell", "command": "powershell.exe" },

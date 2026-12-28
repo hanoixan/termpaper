@@ -367,6 +367,33 @@ pub fn list_config(app_handle: tauri::AppHandle, dir: String) -> Result<Vec<Stri
     Ok(json_names(&data_dir(&app_handle)?.join(dir)))
 }
 
+/// Names (without `.md`) of the recipes in `recipes/` (experimental `recipes`: refused while it is off),
+/// sorted; none if the folder is not there yet.
+#[tauri::command]
+pub fn list_recipes(app_handle: tauri::AppHandle) -> Result<Vec<String>, String> {
+    if !crate::experimental::enabled("recipes") {
+        return Err("recipes are an experimental feature that is off".into());
+    }
+    Ok(md_names(&data_dir(&app_handle)?.join("recipes")))
+}
+
+/// Names (without `.md`) of the markdown files in `dir`, those a config path can name, sorted.
+pub(crate) fn md_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+                .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                .filter(|n| is_safe_relative(n))
+                .filter_map(|n| n.strip_suffix(".md").map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
 pub(crate) fn json_names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .map(|entries| {
@@ -467,6 +494,27 @@ fn emit_change(app: &tauri::AppHandle, kind: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipes_are_the_markdown_files_a_config_path_can_name_sorted() {
+        let dir = std::env::temp_dir().join(format!("termpaper-recipes-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("sub.md")).unwrap();
+        for name in [
+            "git status.md",
+            "a-b.md",
+            ".hidden.md",
+            "notes.txt",
+            "bad*name.md",
+        ] {
+            fs::write(dir.join(name), "x").ok();
+        }
+        assert_eq!(
+            md_names(&dir),
+            vec!["a-b".to_string(), "git status".to_string()]
+        );
+        assert!(md_names(&dir.join("missing")).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_detailed_log_follows_settings_json_and_keeps_its_state_over_a_bad_file() {

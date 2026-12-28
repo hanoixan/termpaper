@@ -14,7 +14,8 @@ import type { LeafOptions } from './split-view';
 import type { SavedContent } from './protocol/handlers/line-feed';
 import type { SpawnFailure } from './failed-pane';
 import { exitCode, exitNotice } from './process-exit';
-import { SCROLLBACK_LINES } from './scrollback';
+import { MEMORY_ROWS, savedRows } from './scrollback';
+import { blocksTrailer } from './split-view-types';
 import { log, errorKind } from './log';
 import { encodeBase64 } from './protocol/wire';
 import { parseKeyModesState, type KeyModesState } from './keys/modes';
@@ -64,8 +65,10 @@ interface CarriableLeaf {
   failed?: SpawnFailure;
   keptScrollback?: string | null;
   serializer: Pick<SerializeAddon, 'serialize'>;
-  /** Its size (absent for a leaf without a terminal). */
-  terminal?: { cols: number; rows: number };
+  /** Its command blocks and terminal, carried after its buffer (experimental `commandBlocks`). */
+  commandBlocks?: Parameters<typeof blocksTrailer>[0]['commandBlocks'];
+  /** Its size (absent for a leaf without a terminal), and its buffer's length for its blocks' rows. */
+  terminal?: { cols: number; rows: number; buffer?: { normal: { length: number } } };
   lineFeed: { exportState(): SavedContent[] };
   protocol: { userConsent(): 'y' | 'n' | null; heldOutput(): Uint8Array | null };
   keyModes?: { state(): KeyModesState };
@@ -78,13 +81,18 @@ interface CarriableLeaf {
  * screen and modes), so a program running full screen carries on there.
  * @internal Exported for its tests.
  */
-export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>): string | null {
+export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>, scrollback = MEMORY_ROWS): string | null {
   try {
-    return serializer.serialize({ scrollback: SCROLLBACK_LINES });
+    return serializer.serialize({ scrollback });
   } catch (e) {
     log.warn('tab', 'Could not serialize a torn-off pane:', errorKind(e));
     return null;
   }
+}
+
+/** A moved pane's buffer with its command blocks after it (command-blocks.ts). */
+function withBlocks(text: string | null, leaf: Parameters<typeof blocksTrailer>[0]): string | null {
+  return text === null ? null : text + blocksTrailer(leaf);
 }
 
 /** @internal Exported for its tests. */
@@ -98,7 +106,7 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
   const pane: CarriedPane = {
     paneId: leaf.paneId,
     // A placeholder carries the history it was restored with, as a session file keeps it.
-    scrollback: leaf.failed ? leaf.keptScrollback ?? null : serializeForMove(leaf.serializer),
+    scrollback: leaf.failed ? leaf.keptScrollback ?? null : withBlocks(serializeForMove(leaf.serializer, leaf.terminal?.buffer ? savedRows(leaf.terminal as Parameters<typeof savedRows>[0]) : MEMORY_ROWS), leaf),
     content,
     consent: leaf.protocol.userConsent(),
     ...(leaf.terminal ? { size: { cols: leaf.terminal.cols, rows: leaf.terminal.rows } } : {}),

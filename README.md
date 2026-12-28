@@ -29,7 +29,7 @@ It is built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xterm
 
 Supported platforms: Windows 11, macOS on Apple silicon (no Intel Macs), and Linux on x86-64. Windows 11 is supported; Windows 10 may work, but isn't tested or supported.
 
-No release is published yet: until the first one, build Termpaper from source (below). Once it is out, download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest):
+Termpaper is in alpha, and its releases are published on GitHub. Download the installer for your platform from the [latest release](https://github.com/hanoixan/termpaper/releases/latest), or build Termpaper from source (below):
 
 - **Windows:** `Termpaper_<version>_x64-setup.exe` installs for you alone, with no administrator rights; `Termpaper_<version>_x64_en-US.msi` installs for every user of the machine. Both put `termpaper` on your `PATH`, and their uninstallers take it off.
 - **Linux:** `sudo apt install ./Termpaper_<version>_amd64.deb` (Debian, Ubuntu) or `sudo dnf install ./Termpaper-<version>-1.x86_64.rpm` (Fedora, openSUSE), which put `termpaper` at `/usr/bin/termpaper`; or the AppImage or the Flatpak, on any distribution.
@@ -39,7 +39,7 @@ No release is published yet: until the first one, build Termpaper from source (b
 
 #### Unsigned builds
 
-The first releases are not code signed yet, so Windows and macOS warn before the first start:
+The alpha releases are not code signed yet, so Windows and macOS warn before the first start:
 
 - **Windows SmartScreen** says "Windows protected your PC": click **More info**, then **Run anyway**.
 - **Windows Smart App Control**, when it is on (Windows Security > App & browser control > Smart App Control), blocks unsigned apps outright, with no way past it for one app: Termpaper does not run until Smart App Control is turned off. It is on only on some new installs of Windows 11; most PCs have it off or in evaluation mode.

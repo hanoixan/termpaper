@@ -2,7 +2,7 @@
 
 Three items: a page under the text that draws its visible slice (termpaper.view) and a canvas sized to
 innerHeight, as tall as the whole output (cb=end(0), no reserved rows); then 1500 lines printed, one a
-millisecond, so the page grows to about 900 rows (15,000 CSS px and more; Termpaper keeps 1000 lines of scrollback, and content whose anchor leaves it goes) while the scene times frames; "spike-done" at the end.
+millisecond, so the page grows to about 900 rows (15,000 CSS px and more; Termpaper keeps 10,000 lines of scrollback in memory, and content whose anchor leaves it goes) while the scene times frames; "spike-done" at the end.
 """
 import os
 import sys

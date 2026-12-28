@@ -75,7 +75,7 @@ export class BufferDecorationRenderer extends Disposable {
     element.classList.toggle('xterm-decoration-top-layer', decoration?.options?.layer === 'top');
     element.style.width = `${Math.round((decoration.options.width || 1) * this._renderService.dimensions.css.cell.width)}px`;
     element.style.height = `${(decoration.options.height || 1) * this._renderService.dimensions.css.cell.height}px`;
-    element.style.top = `${(decoration.marker.line - this._bufferService.buffers.active.ydisp) * this._renderService.dimensions.css.cell.height}px`;
+    element.style.top = `${this._bufferService.buffers.active.viewportY(decoration.marker.line) * this._renderService.dimensions.css.cell.height}px`;  // Termpaper (patch 40)
     element.style.lineHeight = `${this._renderService.dimensions.css.cell.height}px`;
 
     const x = decoration.options.x ?? 0;
@@ -89,7 +89,10 @@ export class BufferDecorationRenderer extends Disposable {
   }
 
   private _refreshStyle(decoration: IInternalDecoration): void {
-    const line = decoration.marker.line - this._bufferService.buffers.active.ydisp;
+    // Termpaper (patch 40): through the folds; a decoration on a folded row is not shown.
+    const buffer = this._bufferService.buffers.active;
+    const row = decoration.marker.line;
+    const line = buffer.displayRow(row + 1) === buffer.displayRow(row) ? -1 : buffer.viewportY(row);
     if (line < 0 || line >= this._bufferService.rows) {
       // outside of viewport
       if (decoration.element) {

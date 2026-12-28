@@ -1012,9 +1012,23 @@ fn runtime(offline: bool, boot: &str) -> String {
     const what = e.data.termpaperBackground;
     if (what === 'hide') {{ told = true; hide(); }}
     else if (what === 'show') {{ told = false; if (document.visibilityState !== 'hidden' && held) show(); }}
-    else if (what === 'sound' && Array.isArray(e.data.bands)) {{
+    else if (what === 'sound' && Array.isArray(e.data.spectrum)) {{
       heard++;
-      const frame = Object.freeze({{ bands: Float32Array.from(e.data.bands), level: +e.data.level || 0, at: +e.data.at || Date.now() }});
+      const d = e.data;
+      const num = (v) => (Number.isFinite(+v) ? +v : 0);
+      const range = (r) => Object.freeze({{ level: num(r && r.level), rel: num(r && r.rel), presence: num(r && r.presence), flux: num(r && r.flux) }});
+      const rs = d.ranges || {{}};
+      const b = d.beat || {{}};
+      const frame = Object.freeze({{
+        at: num(d.at) || Date.now(),
+        level: num(d.level),
+        spectrum: Float32Array.from(d.spectrum),
+        ranges: Object.freeze({{ bass: range(rs.bass), mid: range(rs.mid), midHigh: range(rs.midHigh), high: range(rs.high) }}),
+        onsets: Object.freeze((Array.isArray(d.onsets) ? d.onsets : []).map((o) => Object.freeze({{ t: num(o && o.t), range: String(o && o.range), strength: num(o && o.strength) }}))),
+        beat: Object.freeze({{ bpm: num(b.bpm), confidence: num(b.confidence), phase: num(b.phase), count: num(b.count), last: num(b.last) }}),
+        brightness: num(d.brightness),
+        intensity: num(d.intensity),
+      }});
       for (const f of hearing) try {{ f(frame); }} catch (x) {{}}
     }} else if (what === 'params' && e.data.params && typeof e.data.params === 'object') {{
       const p = e.data.params;

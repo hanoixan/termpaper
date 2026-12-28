@@ -27,6 +27,8 @@ export interface PaneLayout {
   background?: PaneBackground;
   /** When the pane last received bytes (ms since the epoch): its bar's change time once restored. */
   changedAt?: number;
+  /** The pane's own theme's name (experimental `themes`): a file in themes/. */
+  theme?: string;
 }
 
 /**
@@ -205,12 +207,14 @@ function parseLayoutNode(raw: unknown, depth = 0): LayoutNode | null {
     const history = commands(r.history);
     const background = parsePaneBackground(r.background);
     const changedAt = positive(r.changedAt) ?? undefined;
+    const theme = typeof r.theme === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(r.theme) ? r.theme : null;
     return {
       type: 'pane', id: paneId, shell: path(r.shell), startCwd: path(r.startCwd), cwd: path(r.cwd), command: command(r.command),
       ...(lastCommand ? { lastCommand } : {}),
       ...(history.length > 0 ? { history } : {}),
       ...(background ? { background } : {}),
       ...(changedAt !== undefined ? { changedAt } : {}),
+      ...(theme ? { theme } : {}),
     };
   }
   if (r.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)) {

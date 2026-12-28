@@ -508,8 +508,10 @@ export class InputHandler extends Disposable implements IInputHandler {
 
     // Refresh any dirty rows accumulated as part of parsing, fire only for rows within the
     // _viewport_ which is relative to ydisp, not relative to ybase.
-    const viewportEnd = this._dirtyRowTracker.end + (this._bufferService.buffer.ybase - this._bufferService.buffer.ydisp);
-    const viewportStart = this._dirtyRowTracker.start + (this._bufferService.buffer.ybase - this._bufferService.buffer.ydisp);
+    // Termpaper (patch 40): the screen's offset in the viewport skips folded rows.
+    const screenOffset = this._bufferService.buffer.viewportY(this._bufferService.buffer.ybase);
+    const viewportEnd = this._dirtyRowTracker.end + screenOffset;
+    const viewportStart = this._dirtyRowTracker.start + screenOffset;
     if (viewportStart < this._bufferService.rows) {
       this._onRequestRefreshRows.fire(Math.min(viewportStart, this._bufferService.rows - 1), Math.min(viewportEnd, this._bufferService.rows - 1));
     }
@@ -1247,11 +1249,10 @@ export class InputHandler extends Disposable implements IInputHandler {
         break;
       case 3:
         // Clear scrollback (everything not in viewport)
+        // Termpaper (patch 41): through the buffer, which tells the scrollback store to clear its own.
         const scrollBackSize = this._activeBuffer.lines.length - this._bufferService.rows;
+        this._activeBuffer.clearScrollback();
         if (scrollBackSize > 0) {
-          this._activeBuffer.lines.trimStart(scrollBackSize);
-          this._activeBuffer.ybase = Math.max(this._activeBuffer.ybase - scrollBackSize, 0);
-          this._activeBuffer.ydisp = Math.max(this._activeBuffer.ydisp - scrollBackSize, 0);
           // Force a scroll event to refresh viewport
           this._onScroll.fire(0);
         }

@@ -135,6 +135,8 @@
 .launch-row { display: flex; align-items: center; gap: 12px; }
 .launch-label { color: var(--tp-subtext0); font-size: 13px; white-space: nowrap; }
 .launch-shells { display: flex; flex-wrap: wrap; gap: 6px; }
+/* A group's heading (SSH hosts): its own line, its shells after it. */
+.launch-group { flex-basis: 100%; margin-top: 4px; color: var(--tp-overlay0); font-family: var(--tp-font-ui); font-size: 11px; }
 .launch-button, .wsm-button {
   background: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);

@@ -6,6 +6,7 @@ import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
 import { copySelection } from './clipboard';
 import { cellMetrics } from './cell-metrics';
+import { isTerminalReply } from './terminal-replies';
 
 /** The pane's terminal while its strip is open: over the background webpage, cut off where the strip begins. */
 const UNDER_STRIP = 'tp-under-mini-split';
@@ -467,7 +468,10 @@ export class MiniSplit {
     applyPaneBackgrounds(box);
     this.renderer = this.hooks.renderer?.(term) ?? null;
     traceTerminal(term);
-    term.attachCustomKeyEventHandler((e) => !(this.hooks.onKey(e) || (this.hooks.encodeKey?.(e, (d, user) => term.input(d, user)) ?? false)));
+    // Keys the pane encodes go in through term.input: the strip's own, as a key xterm types is.
+    let encoding = false;
+    const encoded = (d: string, user?: boolean) => { encoding = true; try { term.input(d, user); } finally { encoding = false; } };
+    term.attachCustomKeyEventHandler((e) => !(this.hooks.onKey(e) || (this.hooks.encodeKey?.(e, encoded) ?? false)));
     // A wheel over the strip is the box's, which scrolls the pane: xterm leaves it alone on the normal
     // buffer, where a terminal without scrollback (this one) turns the wheel into arrow keys for the
     // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports),
@@ -479,6 +483,10 @@ export class MiniSplit {
     term.onData((data) => {
       const typed = keyTyped;
       keyTyped = null;
+      // The strip is given the pane's output too, so it answers the program's queries as the pane does
+      // (a cursor position report, say): the program has the pane's answer, and a second would reach it as
+      // typed text. Only what was typed in the strip goes on.
+      if (!typed && !encoding && isTerminalReply(data)) return;
       this.hooks.input(data, typed && typed.key === data ? typed.event : null);
     });
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());

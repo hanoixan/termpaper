@@ -17,6 +17,8 @@ pub struct Listing {
     pub user_file_exists: bool,
     /// The installed shipped file read, or None for the built-in copy.
     pub shipped_file: Option<PathBuf>,
+    /// The recipe shells (shell_config.rs `recipe_shells`): a name a recipe's code block gives, its programs.
+    pub recipe_shells: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The shells offered now: the shipped file installed with Termpaper (else its built-in copy) and the
@@ -75,6 +77,12 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
     // Icons are relative to the folder of the file that names them; the built-in copy has none.
     let shipped_dir = installed.as_ref().and_then(|(p, _)| p.parent());
     let user_dir = user_file.as_deref().and_then(Path::parent);
+    let user_text = match &user {
+        UserFile::Text(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let (recipe_shells, mut recipe_problems) =
+        shell_config::recipe_shells(shipped_text, user_text, &user_label);
     let files = shell_config::Files {
         shipped: shipped_text,
         shipped_label: &shipped_label,
@@ -82,13 +90,15 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         user,
         user_label: &user_label,
         user_dir,
+        made: crate::ssh_hosts::from_home(user_dir),
     };
-    let (shells, problems) = shell_config::load(
+    let (shells, mut problems) = shell_config::load(
         files,
         shell_config::PLATFORM,
         locate,
         shell_config::check_icon,
     );
+    problems.append(&mut recipe_problems);
     report(&problems);
     Listing {
         shells,
@@ -96,6 +106,7 @@ pub fn load(shipped_file: Option<PathBuf>, user_file: Option<PathBuf>) -> Listin
         user_file,
         user_file_exists,
         shipped_file: installed.map(|(p, _)| p),
+        recipe_shells,
     }
 }
 
@@ -235,6 +246,8 @@ pub struct Launch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub cwd: Option<String>,
+    /// An SSH host's options (ssh_hosts.rs): its args are made from them for the pane.
+    pub ssh: Option<shell_config::Ssh>,
 }
 
 /// The launch for `reference`: the listed shell it names (shell_config::launch_for), else its command
@@ -248,6 +261,7 @@ pub fn launch_for(app: &tauri::AppHandle, reference: &str) -> Launch {
             args: shell.args.clone(),
             env: shell.env.clone(),
             cwd: shell.cwd.clone(),
+            ssh: shell.ssh.clone(),
         },
         None => {
             // A path with a "#" of its own (`/opt/c#sh`) is no `command#id`: started whole.
@@ -266,6 +280,7 @@ pub fn launch_for(app: &tauri::AppHandle, reference: &str) -> Launch {
                 args: Vec::new(),
                 env: Vec::new(),
                 cwd: None,
+                ssh: None,
             }
         }
     }

@@ -29,6 +29,7 @@
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
+import { saveLookAsTheme, setPaneTheme, themeNames } from '../themes/pane-themes';
 import { emit, emitTo } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import type { TabManager } from '../tab-manager';
@@ -67,6 +68,15 @@ import { appMenuCheck } from './app-menu-check';
 import { BAR_ACCESSORY_EVENT, MENU_BAR_EVENT, SYSTEM_FULL_SCREEN_EVENT } from '../full-screen';
 import { popupOpen, setPopupStandIn, type MenuItem } from '../native-menu';
 import { freezesMade } from '../freeze';
+import { openFind, runBlockAction } from '../split-view-keys';
+import { PAGE_ROWS, tauriStoreFile } from '../scrollback-store';
+
+/** pane.scrollback's remembered store key: a closed pane's, to see its file deleted. */
+let rememberedStore: string | null = null;
+import { recipeStore } from '../recipes/store';
+import { fillStep } from '../recipes/recipe';
+import { linesOf } from '../recipes/runner';
+import { recipeNames, recipeStepsFor, refreshRecipeNames } from '../recipes/pane-recipes';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -350,7 +360,9 @@ function click(root: ParentNode, selector: string, text: string | undefined, atP
     const inView = x >= 0 && y >= 0 && x < doc.documentElement.clientWidth && y < doc.documentElement.clientHeight;
     // On what is there (a button's icon is an SVG element, which has no click()), bubbling to the button.
     if (hit && !dry) there.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: doc.defaultView, clientX: x, clientY: y }));
-    return { clicked: hit && !dry, hit, inView, x: Math.round(x), y: Math.round(y) };
+    // `over`: what is topmost there when it is not the target, to say what covers it.
+    const over = hit || !there ? null : `${there.tagName.toLowerCase()}.${String(there.className).trim().split(/\s+/).join('.')}`;
+    return { clicked: hit && !dry, hit, inView, over, x: Math.round(x), y: Math.round(y) };
   }
   target.click();
   return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
@@ -486,8 +498,11 @@ const SGR_MODIFIERS = 4 | 8 | 16;
  * selected.
  */
 async function paneRightClick(leaf: ViewLeaf, params: Params) {
-  // On the pane's text, or with `on: "bar"` on its bar (where a Shift+right click always opens the menu).
-  const screen = params.on === 'bar' ? leaf.header.el : leaf.container.querySelector<HTMLElement>('.xterm-screen');
+  // On the pane's text, or with `on: "bar"` on its bar (where a Shift+right click always opens the menu), or
+  // with `selector` at the middle of the `index`th element in the pane it matches (a command block's mark).
+  const screen = typeof params.selector === 'string'
+    ? leaf.container.querySelectorAll<HTMLElement>(params.selector)[numberOf(params, 'index') ?? 0] ?? null
+    : params.on === 'bar' ? leaf.header.el : leaf.container.querySelector<HTMLElement>('.xterm-screen');
   if (!screen) throw new Error('the pane has no screen');
   const r = screen.getBoundingClientRect();
   const x = r.left + r.width / 2;
@@ -1571,9 +1586,130 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneCursor(leafOf(tabs, params).terminal, params);
     case 'ui.textOffset':
       return textOffsetOf(root, params);
+    case 'pane.scrollback': {
+      // A pane's scrollback: the rows in memory, those put back from its store on disk, the store's rows
+      // (as counted, and on disk), the view's place and the buffer's first row. With `scroll` ("top" or
+      // "bottom"), the view moved there first, and the rows it puts back waited for; with `remember`, the
+      // pane's store key kept for `remembered`, which reads that store's rows on disk alone (the pane closed).
+      if (params.remembered) return { disk: rememberedStore ? await tauriStoreFile.len(rememberedStore) : -1 };
+      const leaf = leafOf(tabs, params);
+      const terminal = leaf.terminal;
+      const store = leaf.scrollbackStore;
+      if (params.scroll === 'top') {
+        terminal.scrollToTop();
+        // Each page put back moves the top further up: scrolled to it again until no more come.
+        let before = -1;
+        while (terminal.prependedScrollback !== before) {
+          before = terminal.prependedScrollback;
+          await store?.putBack(PAGE_ROWS);
+          terminal.scrollToTop();
+        }
+      } else if (params.scroll === 'bottom') {
+        terminal.scrollToBottom();
+      }
+      await store?.settled();
+      if (params.remember && store) rememberedStore = store.key;
+      const buffer = terminal.buffer.normal;
+      return {
+        memory: terminal.options.scrollback, rows: buffer.length - terminal.rows, prepended: terminal.prependedScrollback,
+        stored: store?.length ?? 0, disk: store ? await tauriStoreFile.len(store.key) : 0, unseen: store?.unseen ?? 0,
+        viewportY: buffer.viewportY, baseY: buffer.baseY, first: buffer.getLine(0)?.translateToString(true) ?? '',
+      };
+    }
+    case 'pane.find': {
+      // Find in a pane (find-bar.ts) as its key opens it: `query` found, `steps` more matches gone to
+      // (older; negative newer): the bar's status, the selection, and the view's place.
+      const leaf = leafOf(tabs, params);
+      openFind(leaf);
+      const bar = leaf.findBar!;
+      bar.element.querySelector<HTMLInputElement>('input')!.value = textOf(params, 'query');
+      await bar.search();
+      const steps = typeof params.steps === 'number' ? params.steps : 0;
+      for (let i = 0; i < Math.abs(steps); i++) await bar.step(steps > 0 ? 1 : -1);
+      const result = {
+        status: bar.element.querySelector('.find-bar-status')?.textContent ?? '', selection: leaf.terminal.getSelection(),
+        open: bar.isOpen, viewportY: leaf.terminal.buffer.normal.viewportY,
+      };
+      if (params.close) bar.close();
+      return result;
+    }
     case 'pane.commandHistory':
       // What the pane keeps for Previous Commands, and what its next layout save would write of it.
       return { commands: [...leafOf(tabs, params).commandHistory.commands] };
+    case 'pane.commandBlocks': {
+      // The pane's command blocks (experimental: command-block-view.ts); null while the flag is off.
+      const view = leafOf(tabs, params).commandBlocks;
+      if (!view) return { blocks: null };
+      return {
+        blocks: view.blocks.blocks.map((b) => ({
+          command: b.command, exit: b.exit, folded: b.folded, row: b.head.line,
+          output: view.blocks.outputText(b), marked: !!b.end,
+        })),
+        marks: leafOf(tabs, params).container.querySelectorAll('.command-block-mark').length,
+      };
+    }
+    case 'recipes.list': {
+      // Every recipe's name, those the pane's menu lists (`shown`: with steps for its program), and the rest (`hidden`).
+      await refreshRecipeNames();
+      const names = await recipeStore().names();
+      const shown = recipeNames(leafOf(tabs, params));
+      return { names, shown, hidden: names.filter((n) => !shown.includes(n)) };
+    }
+    case 'recipes.save': {
+      const name = await recipeStore().save(textOf(params, 'title'), textOf(params, 'text'));
+      // Listed for the next pane menu, as Save as Recipe does.
+      await refreshRecipeNames();
+      return { name };
+    }
+    case 'pane.runRecipe': {
+      // A recipe run as its form's Run runs it (recipes/pane-recipes.ts), its values given.
+      const leaf = leafOf(tabs, params);
+      if (!leaf.recipes) throw new Error('no recipes in this pane');
+      const recipe = await recipeStore().read(textOf(params, 'name'));
+      if (!recipe) throw new Error('no such recipe');
+      const values = (params.values ?? {}) as Record<string, string>;
+      await refreshRecipeNames();
+      const steps = recipeStepsFor(leaf, recipe);
+      return leaf.recipes.run(linesOf(steps.map((s) => fillStep(s.text, values))));
+    }
+    case 'themes.save': {
+      // The window's look saved as a theme (Settings > Themes' Save), `look` over it (a check's own values).
+      const look = (params.look ?? {}) as Partial<Settings>;
+      const name = await saveLookAsTheme(textOf(params, 'name'), { ...getSettings(), ...look });
+      return { name, themes: [...themeNames()] };
+    }
+    case 'pane.setTheme': {
+      // A pane's theme chosen as its menu's Pane Theme does (null: the window's settings); what it draws with.
+      const leaf = leafOf(tabs, params);
+      setPaneTheme(leaf, typeof params.name === 'string' ? params.name : null);
+      await pause(100);
+      return { theme: leaf.theme ?? null, fontSize: leaf.terminal.options.fontSize ?? null };
+    }
+    case 'pane.hints': {
+      // Hints (experimental: hints/): `enter` labels what is shown (as their key does); `choose` acts on a
+      // label (as typing it does, Shift with `copy`); either way the labels shown come back.
+      const hints = leafOf(tabs, params).hints;
+      if (!hints) throw new Error('no hints in this pane');
+      if (params.enter === true) hints.enter();
+      const shown = hints.shown();
+      const chosen = typeof params.choose === 'string' ? hints.choose(params.choose, params.copy === true) : null;
+      // `pressFor`: the label of the match with that text typed as keys, through the pane's own key path.
+      if (typeof params.pressFor === 'string') {
+        const label = shown.find((s) => s.text === params.pressFor)?.label;
+        if (!label) throw new Error(`no hint for ${params.pressFor}`);
+        const leaf = leafOf(tabs, params);
+        for (const key of label) paneKey(leaf, { key, shift: params.copy === true });
+        await pause(100);
+        return { active: hints.active, pressed: label };
+      }
+      return { active: hints.active, chosen: chosen?.text ?? null, shown };
+    }
+    case 'pane.blockAction': {
+      const view = leafOf(tabs, params).commandBlocks;
+      if (!view) throw new Error('no command blocks in this pane');
+      runBlockAction(view, textOf(params, 'action') as Parameters<typeof runBlockAction>[1]);
+      return { viewportY: leafOf(tabs, params).terminal.buffer.active.viewportY };
+    }
     case 'pane.headerText':
       return paneHeaderText(leafOf(tabs, params));
     case 'pane.glyph':

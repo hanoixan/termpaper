@@ -1939,7 +1939,7 @@ impl Soak {
             fullscreen: here.fullscreen,
             loops,
             notes: vec![
-                "Window 3's scrollback is the terminal's own, 1000 rows: Termpaper has no scrollback setting, so this is its largest.".into(),
+                "Window 3's scrollback is Termpaper's default, unlimited: 10,000 rows in memory, the older ones in the pane's store on disk.".into(),
                 format!("Termpaper's log lines heard: {} (in termpaper.log).", self.log_lines.load(Ordering::Relaxed)),
             ],
             front: lock(&self.front_notes).clone(),

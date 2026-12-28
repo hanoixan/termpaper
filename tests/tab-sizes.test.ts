@@ -106,6 +106,28 @@ describe('the tabs\' sizes', () => {
     expect(root.style.getPropertyValue('--tp-tab-gap')).toBe('8px');
     expect(root.style.getPropertyValue('--tp-tab-radius')).toBe('0px');
   });
+  it('outline a focused tab by its style and color: solid in the logo orange by default, or in the font color', () => {
+    const root = document.createElement('div');
+    const look = { tabTitleSizePt: 9, tabWidth: 128, tabMargin: 4, tabPadding: 0, tabCornerRadius: 6 };
+    applyTabLook(look, root);
+    expect(root.style.getPropertyValue('--tp-tab-focus-style')).toBe('solid');
+    expect(root.style.getPropertyValue('--tp-tab-focus-color')).toBe('#FF7659');
+    for (const style of ['dotted', 'dashed', 'solid'] as const) {
+      applyTabLook({ ...look, focusOutlineStyle: style, focusOutlineColor: 'custom', focusOutlineCustomColor: '#123456' }, root);
+      expect(root.style.getPropertyValue('--tp-tab-focus-style')).toBe(style);
+      expect(root.style.getPropertyValue('--tp-tab-focus-color')).toBe('#123456');
+    }
+    applyTabLook({ ...look, focusOutlineStyle: 'dotted', focusOutlineColor: 'font', focusOutlineCustomColor: '#123456' }, root);
+    expect(root.style.getPropertyValue('--tp-tab-focus-color')).toBe('var(--tp-chrome-focus)');
+  });
+  it('keep the outline settings to their choices, anything else the default', () => {
+    const d = parseSettings('{}');
+    expect([d.focusOutlineStyle, d.focusOutlineColor, d.focusOutlineCustomColor]).toEqual(['solid', 'custom', '#FF7659']);
+    const kept = parseSettings('{"focusOutlineStyle":"dashed","focusOutlineColor":"font","focusOutlineCustomColor":"#d26445"}');
+    expect([kept.focusOutlineStyle, kept.focusOutlineColor, kept.focusOutlineCustomColor]).toEqual(['dashed', 'font', '#d26445']);
+    const bad = parseSettings('{"focusOutlineStyle":"wavy","focusOutlineColor":3,"focusOutlineCustomColor":"red"}');
+    expect([bad.focusOutlineStyle, bad.focusOutlineColor, bad.focusOutlineCustomColor]).toEqual(['solid', 'custom', '#FF7659']);
+  });
   it("have no padding by default (the tabs as they were), within Settings' range, anything but a number the default", () => {
     expect(parseSettings('{}').tabPadding).toBe(0);
     expect(defaultSetting('tabPadding')).toBe(0);

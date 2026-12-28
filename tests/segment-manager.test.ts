@@ -70,7 +70,7 @@ describe('SegmentManager', () => {
     manager.insertIframe('test-1', iframe, 5);
 
     const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div');
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item');
     expect(wrapper).toBeTruthy();
     expect(computed(wrapper!).position).toBe('absolute');
     expect(wrapper!.style.height).toBe(`${5 * 17}px`);
@@ -79,12 +79,27 @@ describe('SegmentManager', () => {
     expect(wrapper!.classList.contains('termpaper-content-under')).toBe(true);
   });
 
+  it('clips its content to the screen: a block taller than the pane, scrolled up, leaves the pane bar alone', () => {
+    // (dude --rows 60 in a pane of 22 rows: the block above the screen covered the pane bar, 2026-12-15)
+    manager.insertIframe('tall', document.createElement('iframe'), 60);
+    const screen = root.querySelector('.xterm-screen')!;
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
+    const clip = wrapper.parentElement!;
+    expect(clip.classList.contains('termpaper-content-clip')).toBe(true);
+    expect(clip.parentElement).toBe(screen);
+    expect(computed(clip).position).toBe('absolute');
+    expect(computed(clip).overflow).toBe('clip');
+    // The clip takes no pointer itself: the screen's canvas under it does, and the items in it do.
+    expect(computed(clip).pointerEvents).toBe('none');
+    expect(computed(wrapper).pointerEvents).toBe('auto');
+  });
+
   it('insertIframe appends iframe inside wrapper', () => {
     const iframe = document.createElement('iframe');
     manager.insertIframe('test-1', iframe, 5);
 
     const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
     expect(wrapper.contains(iframe)).toBe(true);
     expect(computed(iframe).width).toBe('100%');
     expect(computed(iframe).height).toBe('100%');
@@ -97,7 +112,7 @@ describe('SegmentManager', () => {
     manager.insertIframe('test-1', iframe, 5);
 
     const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
     expect(wrapper.style.top).toBe(`${4 * 17}px`);
   });
 
@@ -113,7 +128,7 @@ describe('SegmentManager', () => {
     terminal.scrollCallbacks[0](6);
 
     const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
     expect(wrapper.style.display).toBe('block');
     expect(wrapper.style.top).toBe(`${(4 - 6) * 17}px`);
   });
@@ -127,7 +142,7 @@ describe('SegmentManager', () => {
     terminal.scrollCallbacks[0](10);
 
     const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
+    const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
     expect(wrapper.style.display).toBe('none');
   });
 
@@ -152,7 +167,7 @@ describe('SegmentManager', () => {
     const img = Object.assign(document.createElement('img'), { src: 'data:image/png;base64,QQ==' });
     expect(manager.stillOf('test-1')).toBeNull();
     expect(manager.freezeTo('test-1', img)).toBe(true);
-    const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
+    const wrapper = root.querySelector('.xterm-screen')!.querySelector<HTMLElement>('.termpaper-content-item')!;
     expect([wrapper.contains(img), wrapper.contains(iframe)]).toEqual([true, false]);
     expect([computed(img).width, computed(img).height]).toEqual(['100%', '100%']);
     expect(manager.stillOf('test-1')).toBe('data:image/png;base64,QQ==');
@@ -197,7 +212,7 @@ describe('SegmentManager', () => {
   it('sizes content by its last shown width, or by cols × cell width if it was never shown (a hidden tab)', () => {
     manager.insertIframe('c', document.createElement('iframe'), 2);
     expect(manager.sizeOf('c')).toEqual({ width: 80 * 8, height: 2 * 17 });
-    const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
+    const wrapper = root.querySelector('.xterm-screen')!.querySelector<HTMLElement>('.termpaper-content-item')!;
     Object.defineProperty(wrapper, 'offsetWidth', { value: 500, configurable: true });
     terminal.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
     Object.defineProperty(wrapper, 'offsetWidth', { value: 0, configurable: true }); // hidden again
@@ -244,7 +259,7 @@ describe('SegmentManager', () => {
     manager.removeIframe('test-1');
 
     const screen = root.querySelector('.xterm-screen')!;
-    expect(screen.querySelector('div')).toBeNull();
+    expect(screen.querySelector<HTMLElement>('.termpaper-content-item')).toBeNull();
   });
 
   it('removeIframe does nothing for unknown id', () => {
@@ -315,7 +330,7 @@ describe('SegmentManager', () => {
     manager.dispose();
 
     const screen = root.querySelector('.xterm-screen')!;
-    expect(screen.querySelectorAll('div').length).toBe(0);
+    expect(screen.querySelectorAll('.termpaper-content-item').length).toBe(0);
   });
 
   describe('maximize/restore toggle', () => {
@@ -324,7 +339,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector<HTMLElement>('button.termpaper-maximize-toggle');
       expect(btn).toBeTruthy();
       expect(computed(btn!).position).toBe('absolute');
@@ -335,7 +350,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
       expect(computed(btn).opacity).toBe('0');
       // Shown while the item is hovered (jsdom has no :hover; the app suite's uiSnapshots shoots it).
@@ -348,7 +363,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
 
       btn.click();
@@ -365,7 +380,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
 
       btn.click();
@@ -384,7 +399,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
 
       // Maximize
@@ -401,7 +416,7 @@ describe('SegmentManager', () => {
 
     it('puts content over the text with ov, at z-index 10 (RFC 8.4)', () => {
       manager.insertIframe('over', document.createElement('iframe'), { placement: { ...placementOfRows(5), over: true } });
-      const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
+      const wrapper = root.querySelector('.xterm-screen')!.querySelector<HTMLElement>('.termpaper-content-item')!;
       expect(wrapper.style.zIndex).toBe('10');
       expect(wrapper.classList.contains('termpaper-content-under')).toBe(false);
       expect(wrapper.style.height).toBe(`${5 * 17}px`);
@@ -413,7 +428,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
 
       const initialSvg = btn.innerHTML;
@@ -433,7 +448,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const killBtn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
       const chevronBtn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
       expect(killBtn).toBeTruthy();
@@ -446,7 +461,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
       expect(computed(btn).opacity).toBe('0');
       // Shown while the item is hovered (jsdom has no :hover; the app suite's uiSnapshots shoots it).
@@ -459,7 +474,7 @@ describe('SegmentManager', () => {
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
+      const wrapper = screen.querySelector<HTMLElement>('.termpaper-content-item')!;
       const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
 
       expect(btn.innerHTML).toContain('x1="18"');
@@ -569,7 +584,7 @@ describe('SegmentManager anchoring when the cursor is not in column 1', () => {
     t.segments.insertIframe('a', document.createElement('iframe'), 2);
     return t;
   }
-  const wrapper = () => document.querySelector('.xterm-screen > div') as HTMLElement | null;
+  const wrapper = () => document.querySelector('.xterm-screen .termpaper-content-item') as HTMLElement | null;
 
   it('anchors on the next line when the cursor is past column 1', () => {
     const t = at(30, 3);

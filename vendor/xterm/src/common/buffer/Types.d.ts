@@ -35,6 +35,31 @@ export interface IBuffer {
   addMarker(y: number): IMarker;
   clearMarkers(y: number): void;
   clearAllMarkers(): void;
+  // Termpaper (patch 40): folded rows
+  readonly folds: IFoldState[];
+  addFold(marker: IMarker, count: number): IFoldState | undefined;
+  clearFolds(): void;
+  // Termpaper (patch 41): the scrollback store's rows put back, released, and the scrollback cleared.
+  readonly prepended: number;
+  prependScrollback(records: string[]): number;
+  releaseScrollback(): number;
+  clearScrollback(): void;
+  checkFolds(): void;
+  foldedRowsBefore(row: number): number;
+  displayRow(row: number): number;
+  bufferRow(displayRow: number): number;
+  readonly displayLength: number;
+  viewportLine(y: number): number;
+  viewportY(row: number): number;
+}
+
+export interface IFoldState extends IDisposable {
+  readonly marker: IMarker;
+  readonly count: number;
+  readonly isDisposed: boolean;
+  readonly start: number;
+  readonly end: number;
+  readonly onDispose: IEvent<void>;
 }
 
 export interface IBufferSet extends IDisposable {

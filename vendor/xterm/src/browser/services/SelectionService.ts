@@ -141,7 +141,7 @@ export class SelectionService extends Disposable implements ISelectionService {
         this.clearSelection();
       }
     });
-    this._trimListener = this._bufferService.buffer.lines.onTrim(amount => this._handleTrim(amount));
+    this._trimListener = this._watchLines(this._bufferService.buffer);
     this.register(this._bufferService.buffers.onBufferActivate(e => this._handleBufferActivate(e)));
 
     this.enable();
@@ -397,7 +397,7 @@ export class SelectionService extends Disposable implements ISelectionService {
     coords[1]--;
 
     // Convert viewport coords to buffer coords
-    coords[1] += this._bufferService.buffer.ydisp;
+    coords[1] = this._bufferService.buffer.viewportLine(coords[1]);  // Termpaper (patch 40): through the folds
     return coords;
   }
 
@@ -684,7 +684,7 @@ export class SelectionService extends Disposable implements ISelectionService {
         if (this._activeSelectionMode !== SelectionMode.COLUMN) {
           this._model.selectionEnd[0] = this._bufferService.cols;
         }
-        this._model.selectionEnd[1] = Math.min(buffer.ydisp + this._bufferService.rows, buffer.lines.length - 1);
+        this._model.selectionEnd[1] = Math.min(buffer.viewportLine(this._bufferService.rows), buffer.lines.length - 1);  // Termpaper (patch 40)
       } else {
         if (this._activeSelectionMode !== SelectionMode.COLUMN) {
           this._model.selectionEnd[0] = 0;
@@ -762,7 +762,19 @@ export class SelectionService extends Disposable implements ISelectionService {
     // number of elements was just added. Given this is could actually be
     // beneficial to leave the selection as is for these cases.
     this._trimListener.dispose();
-    this._trimListener = e.activeBuffer.lines.onTrim(amount => this._handleTrim(amount));
+    this._trimListener = this._watchLines(e.activeBuffer);
+  }
+
+  /**
+   * The buffer's trims move the selection up; Termpaper (patch 41): rows put back at its top from the
+   * scrollback store move it down.
+   */
+  private _watchLines(buffer: IBuffer): IDisposable {
+    const trim = buffer.lines.onTrim(amount => this._handleTrim(amount));
+    const insert = buffer.lines.onInsert(e => {
+      if (e.index === 0) this._handleTrim(-e.amount);
+    });
+    return { dispose: () => { trim.dispose(); insert.dispose(); } };
   }
 
   /**

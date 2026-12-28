@@ -122,6 +122,7 @@
       "recycle_deferred",
       "window_destroy",
       "list_shells",
+      "recipe_shells",
       "shells_file_status",
       "list_monospace_fonts",
       "read_settings",
@@ -129,6 +130,8 @@
       "set_aside_settings",
       "pick_image_file",
       "read_image_base64",
+      "read_preview_text",
+      "set_ssh_host_option",
       "background_page_open",
       "background_page_close",
       "background_page_manifest",
@@ -151,7 +154,14 @@
       "write_config",
       "delete_config",
       "list_config",
+      "list_recipes",
       "set_aside_config",
+      "scrollback_store_append",
+      "scrollback_store_read",
+      "scrollback_store_len",
+      "scrollback_store_delete",
+      "scrollback_store_prune",
+      "scrollback_store_search",
       "window_sets_list",
       "window_set_create",
       "window_set_put_window",
@@ -205,6 +215,12 @@
       "under experimental, camelCase), its label and one-line description as Settings shows them, and the sides",
       "that read it (\"ts\", \"rust\" or both). A gated feature with its flag off is absent, not hidden."
     ],
-    "flags": []
+    "flags": [
+      { "id": "commandBlocks", "label": "Command blocks", "description": "Marks each command and its output as a block you can jump to, copy and fold.", "sides": ["ts"] },
+      { "id": "recipes", "label": "Recipes", "description": "Saved, parameterized commands from recipes/*.md, run from the pane menu.", "sides": ["ts", "rust"] },
+      { "id": "hints", "label": "Hints", "description": "A key that labels URLs, paths, hashes and more on screen, to open, copy or preview by keyboard.", "sides": ["ts", "rust"] },
+      { "id": "sshHosts", "label": "SSH hosts", "description": "Hosts from ~/.ssh/config listed as shells, with Reconnect when a connection drops.", "sides": ["ts", "rust"] },
+      { "id": "themes", "label": "Themes", "description": "Save a look (colors, font, cursor, background) by name and apply it to a window or pane.", "sides": ["ts", "rust"] }
+    ]
   }
 }

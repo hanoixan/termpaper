@@ -63,6 +63,11 @@ function onBar(target: EventTarget | null): boolean {
   return target instanceof Element && !!target.closest('.pane-header');
 }
 
+/** A command block's mark (command-block-view.ts), where a right click opens the menu, for that block. */
+function onBlockMark(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.command-block-mark');
+}
+
 /**
  * `e` again as the right button's, without Ctrl (a Mac Ctrl+click as the program and the pages should get
  * it), with `buttons` held. A press made of the user's own is the user's own still (RFC 11.3).
@@ -82,7 +87,7 @@ function asRight(e: MouseEvent, buttons: number): MouseEvent {
 }
 
 interface Press {
-  /** The menu's (Shift held at the press), or the program's. */
+  /** The menu's (Shift held at the press, or on a command block's mark), or the program's. */
   kind: 'menu' | 'program';
   /** The button pressed: 2, or 0 for a Mac Ctrl+click. */
   button: number;
@@ -158,7 +163,8 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
     // A press is decided once: at its pointerdown, or at its mousedown where none came first.
     if (!(press && !press.released && press.button === e.button && e.type === 'mousedown')) {
       clear();
-      press = { kind: e.shiftKey && shiftOpensMenu(e.target) ? 'menu' : 'program', button: e.button, translated, until: new AbortController(), released: false };
+      const menu = (e.shiftKey && shiftOpensMenu(e.target)) || (!translated && onBlockMark(e.target));
+      press = { kind: menu ? 'menu' : 'program', button: e.button, translated, until: new AbortController(), released: false };
       watch(press);
     }
     if (press.kind === 'menu') {
@@ -195,7 +201,7 @@ export function wirePaneRightClick(container: HTMLElement, host: RightClickHost)
     if (p?.released) clear();
     if (p) {
       if (p.kind === 'menu') host.openMenu({ x: e.clientX, y: e.clientY });
-    } else if (e.shiftKey && shiftOpensMenu(e.target)) {
+    } else if ((e.shiftKey && shiftOpensMenu(e.target)) || onBlockMark(e.target)) {
       // No press heard (one made by a script): its Shift decides.
       host.openMenu({ x: e.clientX, y: e.clientY });
     }

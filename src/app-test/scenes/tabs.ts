@@ -81,15 +81,19 @@ export async function tabOntoWindow(ctx: Ctx): Promise<SceneResult> {
   return c.result();
 }
 
-/** A tab dropped where two windows overlap goes to exactly one of them. */
+/**
+ * A tab dropped where two windows overlap goes to exactly one of them. Both try and the first to claim it
+ * takes it (window/drag.ts), so the drop is on both windows' tab strips: either one takes it as a tab. (With
+ * `over` lower, the point was in `under`'s panes, and an `under` that won took it as a split, its tabs one.)
+ */
 export async function tabOntoOverlap(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('tabOntoOverlap');
   const a = await openWindow('under', SIDE);
-  const b = await openWindow('over', { ...SIDE, x: SIDE.x + 220, y: SIDE.y + 60 });
+  const b = await openWindow('over', { ...SIDE, x: SIDE.x + 220 });
   const index = await newTab(ctx);
   const [id] = sessionIdsOfActiveTab(ctx);
   const before = await windowLabels();
-  await dragTab(ctx, index, { x: SIDE.x + 320, y: SIDE.y + 75 });
+  await dragTab(ctx, index, { x: SIDE.x + 320, y: SIDE.y + 15 });
   await c.step('one window takes it', () => until(async () => (await a.tabs()).length + (await b.tabs()).length === 3, 'the tab in one of them', 10000, 100));
   const counts = [(await a.tabs()).length, (await b.tabs()).length];
   c.note(`tabs: under ${counts[0]}, over ${counts[1]}`);

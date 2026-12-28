@@ -109,6 +109,19 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
       $prev = $global:__termpaperAddToHistory
       if ($prev -is [scriptblock]) { & $prev $line } elseif ($prev) { $prev.Invoke($line) } else { $true }
     }
+    # PSReadLine drops a line equal to the last one (HistoryNoDuplicates) before the handler runs: its C
+    # comes as the line is returned.
+    if (Test-Path Function:\PSConsoleHostReadLine) {
+      $global:__termpaperReadLine = $function:PSConsoleHostReadLine
+      function global:PSConsoleHostReadLine {
+        $line = & $global:__termpaperReadLine
+        if (-not $global:__termpaperRan -and -not [string]::IsNullOrWhiteSpace($line)) {
+          $global:__termpaperRan = $true
+          [Console]::Write("$([char]27)]133;C$([char]7)")
+        }
+        $line
+      }
+    }
   }
   function global:prompt {
     $ok = $global:?
@@ -236,6 +249,12 @@ fn bash_hooks(cwd: &str, has_cwd: bool, inherited: &str) -> Option<String> {
 /// mark sent twice by two integrations is harmless: the history takes a command from the last B to
 /// the first C after it, and a second C or D finds nothing to take.
 const BASH_MARKS_END: &str = r#"__termpaper_st=${__termpaper_st-$?}; unset __termpaper_ready; [ -z "${__termpaper_marked-}" ] || builtin printf '\e]133;D;%s\a' "$__termpaper_st"; __termpaper_marked=1; unset __termpaper_st"#;
+
+/// The prompt marks alone, as an SSH host's remote bash takes them (ssh_hosts.rs): no folder report (the
+/// remote's folder is not one this machine can open) and no last command (its token is this machine's).
+pub fn remote_bash_hook() -> String {
+    format!("{BASH_MARKS_END};{BASH_MARKS_PROMPT}")
+}
 
 /// See `BASH_MARKS_END`.
 const BASH_MARKS_PROMPT: &str = r#"case "${PS1-}" in *']133;'*) ;; *) PS1='\[\e]133;A\a\]'"${PS1-}"'\[\e]133;B\a\]' ;; esac; case "${PS0-}" in *']133;'*) ;; *) PS0='\e]133;C\a'"${PS0-}" ;; esac; [ -n "${__termpaper_dbg+x}" ] || { __termpaper_dbg=; if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )) && [ -z "$(builtin trap -p DEBUG)" ]; then __termpaper_in_pc() { local nl=$'\n' r p; r=${PROMPT_COMMAND//$nl/;}; r=${r//&&/;}; r=${r//|/;}; r="$r;"; while [ -n "$r" ]; do p=${r%%;*}; r=${r#*;}; while :; do case "$p" in [[:space:]]*|[{\(][[:space:]]*) p=${p#?} ;; *[[:space:]]) p=${p%?} ;; *) break ;; esac; done; [ "$p" != "$1" ] || return 0; done; return 1; }; builtin trap '[ -z "${__termpaper_ready-}" ] || __termpaper_in_pc "$BASH_COMMAND" || { unset __termpaper_ready; builtin printf "\e]133;C\a"; }' DEBUG; fi; }; __termpaper_ready=1"#;

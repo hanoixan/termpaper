@@ -27,7 +27,7 @@ import { InstantiationService } from 'common/services/InstantiationService';
 import { LogService } from 'common/services/LogService';
 import { BufferService, MINIMUM_COLS, MINIMUM_ROWS } from 'common/services/BufferService';
 import { OptionsService } from 'common/services/OptionsService';
-import { IDisposable, IAttributeData, ICoreTerminal, IScrollEvent, ScrollSource } from 'common/Types';
+import { IDisposable, IAttributeData, IMarker, ICoreTerminal, IScrollEvent, ScrollSource } from 'common/Types';
 import { CoreService } from 'common/services/CoreService';
 import { EventEmitter, IEvent, forwardEvent } from 'common/EventEmitter';
 import { CoreMouseService } from 'common/services/CoreMouseService';
@@ -35,7 +35,7 @@ import { UnicodeService } from 'common/services/UnicodeService';
 import { CharsetService } from 'common/services/CharsetService';
 import { updateWindowsModeWrappedState } from 'common/WindowsMode';
 import { IFunctionIdentifier, IParams } from 'common/parser/Types';
-import { IBufferSet } from 'common/buffer/Types';
+import { IBufferSet, IFoldState } from 'common/buffer/Types';
 import { InputHandler } from 'common/InputHandler';
 import { WriteBuffer } from 'common/input/WriteBuffer';
 import { OscLinkService } from 'common/services/OscLinkService';
@@ -74,6 +74,15 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
   public readonly onResize = this._onResize.event;
   protected readonly _onWriteParsed = this.register(new EventEmitter<void>());
   public readonly onWriteParsed = this._onWriteParsed.event;
+  // Termpaper (patch 40): a fold was made or undone.
+  protected readonly _onFoldsChanged = this.register(new EventEmitter<void>());
+  public readonly onFoldsChanged = this._onFoldsChanged.event;
+  // Termpaper (patch 41): rows put back at the normal buffer's top, or released from it.
+  protected readonly _onScrollbackPrepended = this.register(new EventEmitter<void>());
+  public readonly onScrollbackPrepended = this._onScrollbackPrepended.event;
+  // Termpaper (patch 41): the normal buffer's rows leaving its scrollback (records), and its clears.
+  public get onScrollbackTrim(): IEvent<string[]> { return (this._bufferService as BufferService).onScrollbackTrim; }
+  public get onScrollbackClear(): IEvent<void> { return (this._bufferService as BufferService).onScrollbackClear; }
 
   /**
    * Internally we track the source of the scroll but this is meaningless outside the library so
@@ -215,6 +224,7 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     buffer.y = cursor - count - buffer.ybase;
     const savedNow = saved >= start + count ? saved - count : Math.min(saved, start);
     buffer.savedY = Math.max(0, savedNow);
+    buffer.checkFolds();  // Termpaper (patch 40)
     if (atBottom) {
       buffer.ydisp = buffer.ybase;
     } else {
@@ -224,6 +234,47 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     const next = buffer.lines.get(start);
     if (next) next.isWrapped = false;
     return true;
+  }
+
+  /**
+   * Termpaper (patch 40): hides `count` rows from `marker.line` from the display,
+   * keeping them in the buffer. Undefined on the alternate buffer, or when the
+   * rows are not all in the scrollback or overlap another fold.
+   */
+  public registerFold(marker: IMarker, count: number): IFoldState | undefined {
+    const buffers = this._bufferService.buffers;
+    const buffer = buffers.normal;
+    if (buffers.active !== buffer) return undefined;
+    const fold = buffer.addFold(marker, count);
+    if (!fold) return undefined;
+    fold.onDispose(() => this._onFoldsChanged.fire());
+    this._onFoldsChanged.fire();
+    return fold;
+  }
+
+  /**
+   * Termpaper (patch 41): puts scrollback records back at the top of the normal buffer, the oldest
+   * first, keeping the view on what it showed. Returns the rows put back: 0 while the alternate buffer
+   * is active.
+   */
+  public prependScrollback(records: string[]): number {
+    const buffers = this._bufferService.buffers;
+    if (buffers.active !== buffers.normal) return 0;
+    const count = buffers.normal.prependScrollback(records);
+    if (count) this._onScrollbackPrepended.fire();
+    return count;
+  }
+
+  /** Termpaper (patch 41): drops the rows put back from the scrollback store; returns how many. */
+  public releaseScrollback(): number {
+    const count = this._bufferService.buffers.normal.releaseScrollback();
+    if (count) this._onScrollbackPrepended.fire();
+    return count;
+  }
+
+  /** Termpaper (patch 41): the number of rows at the normal buffer's top put back from the store. */
+  public get prependedScrollback(): number {
+    return this._bufferService.buffers.normal.prepended;
   }
 
   // Termpaper canvas mode (RFC 9.8)
@@ -413,15 +464,18 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
   }
 
   public scrollToTop(): void {
-    this.scrollLines(-this._bufferService.buffer.ydisp);
+    const buffer = this._bufferService.buffer;
+    this.scrollLines(-buffer.displayRow(buffer.ydisp));  // Termpaper (patch 40): in display rows
   }
 
   public scrollToBottom(): void {
-    this.scrollLines(this._bufferService.buffer.ybase - this._bufferService.buffer.ydisp);
+    const buffer = this._bufferService.buffer;
+    this.scrollLines(buffer.displayRow(buffer.ybase) - buffer.displayRow(buffer.ydisp));
   }
 
   public scrollToLine(line: number): void {
-    const scrollAmount = line - this._bufferService.buffer.ydisp;
+    const buffer = this._bufferService.buffer;
+    const scrollAmount = buffer.displayRow(line) - buffer.displayRow(buffer.ydisp);
     if (scrollAmount !== 0) {
       this.scrollLines(scrollAmount);
     }

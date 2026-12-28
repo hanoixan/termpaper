@@ -23,6 +23,12 @@ export interface ShellInfo {
    * could be read.
    */
   iconUrl?: string | null;
+  /** The heading it is listed under (`SSH` for an SSH host), absent for the plain list. */
+  group?: string | null;
+  /** An SSH host's name, and its options: prompt marks (null until asked) and a tmux session per pane. */
+  sshHost?: string | null;
+  sshMarks?: boolean | null;
+  sshTmux?: boolean | null;
 }
 
 /**
@@ -118,9 +124,13 @@ export function findShell(shells: ShellInfo[], reference: string): ShellInfo | u
   return shells.find((s) => (s.command ?? shellCommandOf(s.path)).toLowerCase() === want);
 }
 
-/** The shells in alphabetical order of their names, as the launch window and Settings list them. */
+/**
+ * The shells in alphabetical order of their names, as the launch window and Settings list them: those
+ * without a group first, then each group's (SSH hosts) together, by the group's name.
+ */
 export function shellsByName(shells: ShellInfo[]): ShellInfo[] {
-  return [...shells].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const by = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  return [...shells].sort((a, b) => by(a.group ?? '', b.group ?? '') || by(a.name, b.name));
 }
 
 /**
@@ -162,7 +172,16 @@ export function pickShell(host: HTMLElement, shells: ShellInfo[], current: strin
     picker.appendChild(heading);
 
     let selected = initial;
+    let group: string | null = null;
     const items = entries.map((shell, i) => {
+      // A heading where a group starts (SSH hosts: ssh/ssh-pane.ts), not itself a choice.
+      if (shell.group && shell.group !== group) {
+        const head = document.createElement('div');
+        head.className = 'shell-picker-group';
+        head.textContent = shell.group;
+        picker.appendChild(head);
+      }
+      group = shell.group ?? null;
       const item = document.createElement('button');
       item.className = 'dropdown-item';
       item.tabIndex = -1;

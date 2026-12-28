@@ -146,6 +146,14 @@ export function refusalNotice(why: string | null | undefined): string {
 export async function activateLink(e: MouseEvent, uri: string, using: LinkActions = actions): Promise<void> {
   if (!isLinkClick(e, using.mac)) return;
   e.preventDefault();
+  await openLink(uri, using);
+}
+
+/**
+ * Opens `uri` as a link activated by the user (a Ctrl+click, or a hint chosen by key): opened, asked about, or
+ * refused, as `activateLink` decides for a click.
+ */
+async function openLink(uri: string, using: LinkActions = actions): Promise<void> {
   const verdict = linkVerdict(uri);
   if (!verdict) {
     log.warn('link', 'A link that is not a URL was not opened');
@@ -187,6 +195,12 @@ export function setLinkNotice(terminal: Terminal, notice: (text: string) => void
 function activateIn(terminal: Terminal | undefined, e: MouseEvent, uri: string): void {
   const notice = terminal ? notices.get(terminal) : undefined;
   activateLink(e, uri, notice ? { ...actions, notice } : actions).catch((err) => log.warn('link', 'A link was not handled:', err));
+}
+
+/** Opens `uri` as chosen in `terminal` by key (hints.ts), its refusals said in its pane. */
+export function openLinkIn(terminal: Terminal, uri: string): void {
+  const notice = notices.get(terminal);
+  openLink(uri, notice ? { ...actions, notice } : actions).catch((err) => log.warn('link', 'A link was not handled:', err));
 }
 
 function activate(e: MouseEvent, uri: string): void {

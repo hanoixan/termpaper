@@ -17,9 +17,17 @@ import { KeyModes } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
 import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
-import { computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
+import { reapplySettings, computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import { CommandBlocks } from './command-blocks';
+import { CommandBlockView } from './command-block-view';
+import { RecipeRunner } from './recipes/runner';
+import { refreshRecipeNames } from './recipes/pane-recipes';
+import { paneHints } from './hints/hint-actions';
+import { sshPaneStarted } from './ssh/ssh-pane';
+import { newPaneTheme, trackPane } from './themes/pane-themes';
+import { isExperimentalEnabled } from './experimental';
 import { PaneBackdrop } from './pane-backdrop';
 import { StartupInput } from './startup-input';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
@@ -47,6 +55,8 @@ import type { MenuPlace } from './pane-menu';
 import { wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
 import { warnWith } from './log';
+import { ScrollbackStore } from './scrollback-store';
+import { storeRows } from './scrollback';
 import { bindings } from './key-bindings';
 import { clipboardAction, copyFrom, copyOfNow, hasSelectionIn, isTerminalInput, keysPlatform, macClicks, typingTerminal } from './split-view-keys';
 import { leafStartup, paneTitle, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
@@ -213,6 +223,14 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
   // The commands typed at its prompt, while Settings' Remember previous commands is on.
   const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
+  // Each command as a block (experimental: command-blocks.ts): absent while its flag is off.
+  const commandBlocks = isExperimentalEnabled('commandBlocks')
+    ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
+    : undefined;
+  if (commandBlocks) commandBlocks.notice = (text) => withLeaf((leaf) => leaf.input.notice(text), undefined);
+  // Recipes run at its prompt (experimental: recipes/runner.ts): absent while the flag is off.
+  const recipes = isExperimentalEnabled('recipes') ? new RecipeRunner(terminal, (data) => send(data)) : undefined;
+  if (recipes) refreshRecipeNames().catch(warnWith('recipes', 'Could not list the recipes:'));
 
   // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
   // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.
@@ -372,6 +390,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     outputPlace: () => output.place(),
     lastCommand,
     commandHistory,
+    ...(commandBlocks ? { commandBlocks } : {}),
+    ...(recipes ? { recipes } : {}),
     backdrop,
     ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
     header,
@@ -404,6 +424,26 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     host.callbacks.onLeafTitleChanged(leaf);
   });
 
+  // Themes (experimental: themes/): its own, saved with it, else the window's.
+  let themeTracking: { dispose(): void } | null = null;
+  if (isExperimentalEnabled('themes')) {
+    leaf.theme = newPaneTheme(opts.theme);
+    themeTracking = trackPane(leaf);
+    // Drawn with it once the pane is in its window's list (window/settings.ts).
+    if (leaf.theme) queueMicrotask(reapplySettings);
+  }
+
+  // Hints (experimental: hints/): absent while the flag is off.
+  if (isExperimentalEnabled('hints')) leaf.hints = paneHints(leaf);
+  // SSH hosts (experimental: ssh/ssh-pane.ts): a host not yet asked about asks about its prompt marks.
+  if (isExperimentalEnabled('sshHosts')) sshPaneStarted(leaf);
+
+  // Its older scrollback on disk (scrollback-store.ts): a pane that had a life before (restored, carried, or
+  // restarted with its history) finds its file again. Kept when its parts are released (the window closing,
+  // the pane carried away); deleted when the pane closes (split-view.ts disposeLeaf).
+  const scrollbackStore = new ScrollbackStore(terminal, paneId, storeRows(getSettings().scrollbackLines), !!opts.paneId);
+  leaf.scrollbackStore = scrollbackStore;
+
   // Released in this order (disposeLeafParts): the protocol before the segment manager, whose frames
   // its line feed handler removes through it; the terminal last.
   leaf.disposables.push(
@@ -417,6 +457,10 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     xtversion,
     lastCommand,
     commandHistory,
+    ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
+    ...(recipes ? [recipes] : []),
+    ...(leaf.hints ? [leaf.hints] : []),
+    ...(themeTracking ? [themeTracking] : []),
     backdrop,
     protocol,
     services.dprWatch,
@@ -426,6 +470,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     input,
     output,
     segmentManager,
+    scrollbackStore,
     terminal,
     { dispose: () => releasePaneHeader(header) },
   );
@@ -510,7 +555,10 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   // The pane's first size goes at once: the shell starts at 80x24 until then.
   resizer.now();
 
+  // A restored history brings its blocks back (command-blocks.ts), taken only while it is parsed.
+  if (commandBlocks && startup.write.length) commandBlocks.blocks.restoring = true;
   for (const data of startup.write) terminal.write(data);
+  if (commandBlocks && startup.write.length) terminal.write('', () => { commandBlocks.blocks.restoring = false; });
   // Before the session's output: it came after this. A pane that still has to answer asks again here.
   if (opts.carriedHeld) {
     protocol.feed(decodeBase64(opts.carriedHeld));

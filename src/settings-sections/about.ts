@@ -1,5 +1,5 @@
 /**
- * Settings' About Termpaper section, last but for Experimental (shown only when a flag is declared): the version, the copyright and the license, and the
+ * Settings' About Termpaper section, the last, after Experimental (shown only when a flag is declared): the version, the copyright and the license, and the
  * license files Termpaper ships (src-tauri/src/licenses.rs), each shown in the section at a press of its
  * button. The macOS menu bar's About Termpaper (the app menu's and Help's) opens Settings here
  * (SettingsPanel.openAbout).

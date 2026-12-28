@@ -72,6 +72,19 @@ describe('a pane\'s right clicks', () => {
     expect(opened).toEqual([{ x: 30, y: 40 }]);
   });
 
+  it('a plain right click on a command block\'s mark: the menu at the pointer, nothing to the terminal', () => {
+    const mark = document.createElement('div');
+    mark.className = 'command-block-mark';
+    screen.appendChild(mark);
+    const o = { button: 2 };
+    fire(mark, 'pointerdown', o);
+    fire(mark, 'mousedown', o);
+    fire(mark, 'mouseup', o);
+    fire(mark, 'contextmenu', o);
+    expect(heard).toEqual([]);
+    expect(opened).toEqual([{ x: 30, y: 40 }]);
+  });
+
   it('Shift pressed after the press: the click stays the program\'s, its release included, and no menu', () => {
     click({ button: 2 }, { down: false, up: true, menu: true });
     expect(heard).toEqual(['pointerdown 2', 'mousedown 2', 'mouseup 2', 'auxclick 2']);

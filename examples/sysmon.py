@@ -112,7 +112,12 @@ def memory_tenths() -> int:
             for line in f:
                 key, value = line.split(":", 1)
                 info[key] = int(value.split()[0])
-        total_bytes, available = info["MemTotal"], info["MemAvailable"]
+        total_bytes = info.get("MemTotal", 0)
+        # MemAvailable is missing where the kernel is older than 3.14 or not Linux's (WSL 1): then what is
+        # free, plus the caches it could take back.
+        available = info.get("MemAvailable")
+        if available is None:
+            available = sum(info.get(k, 0) for k in ("MemFree", "Buffers", "Cached", "SReclaimable"))
     return 0 if total_bytes <= 0 else min(1000, max(0, rnd(1000.0 * (1.0 - available / total_bytes))))
 
 

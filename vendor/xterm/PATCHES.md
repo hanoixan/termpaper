@@ -406,6 +406,46 @@ With no cover nothing changes. Termpaper's pane draws its default background tra
 
 **Solution.** The standing blend state is `blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)`, so an edge's alpha is its coverage. The cursor no longer puts the old state back.
 
+### 39. A resize draws at once
+
+**Files:** `browser/services/RenderService.ts` (`handleResize`)
+
+**Situation.** A window resized every frame: a drag of its edge, or a window animated to a new size.
+
+**Problem.** The WebGL renderer's resize sets its canvas's size, which clears it, and upstream drew the screen again only at the next animation frame. The resize comes from a ResizeObserver, after that frame's drawing and before its paint, so while the columns changed from frame to frame every frame was painted cleared: the text was gone until the resizing stopped.
+
+**Solution.** The render service draws the whole screen as soon as the renderer has resized (unless the rendering is held, patch 23), and still asks for the usual refresh after (tests/xterm-resize-draw.test.ts).
+
+### 40. Folded rows
+
+**Files:** `common/buffer/Fold.ts` (new), `common/buffer/Buffer.ts` (`addFold`, `clearFolds`, `checkFolds`, the row maps, `resize`, `isCursorInViewport`), `common/buffer/Types.d.ts`, `common/buffer/BufferSet.ts` (`reset`), `common/CoreTerminal.ts` (`registerFold`, `onFoldsChanged`, `deleteLines`, `scrollToTop`, `scrollToBottom`, `scrollToLine`), `common/services/BufferService.ts` (`scrollLines`), `common/InputHandler.ts` (the dirty rows' refresh), `browser/Terminal.ts` (constructor, `cellAt`), `browser/Viewport.ts`, `browser/renderer/dom/DomRenderer.ts`, `browser/renderer/shared/SelectionRenderModel.ts`, `browser/services/SelectionService.ts`, `browser/Linkifier.ts`, `browser/AccessibilityManager.ts`, `browser/decorations/BufferDecorationRenderer.ts`, `browser/public/Terminal.ts`, `typings/xterm.d.ts` (`IFold`, `registerFold`, `onFoldsChanged`), `addon-webgl/WebglRenderer.ts` (`_updateModel`, `_updateModelRows`)
+
+**Situation.** Command blocks fold a finished command's output to its command line, and unfold it again.
+
+**Problem.** Upstream shows every buffer row from `ydisp` down: rows can only be hidden by removing them, and the buffer must keep them (`getLine`, serialization and search still read them).
+
+**Solution.** `terminal.registerFold(marker, count)` hides `count` rows from `marker.line` from the display and returns an `IFold` (`marker`, `count`, `isDisposed`, `onDispose`); `dispose()` unfolds, and `onFoldsChanged` fires either way. Only rows of the normal buffer's scrollback fold (every row below `ybase`), so the screen, its cursor and its mouse reports never move: it is undefined on the alternate buffer, for a count below 1, for a row at or below `ybase`, or over another fold. `ydisp` stays a buffer row (off any fold); the buffer maps display rows to buffer rows (`displayRow`, `bufferRow`, `viewportLine`, `viewportY`, `displayLength`), and every place a viewport row became `ydisp + y` goes through it: scrolling and the scroll area's height count display rows, and both renderers, the selection, links, the cell under a point, decorations and the accessibility rows show or hit the rows the viewport shows. A fold disposes itself with its marker (its first row trimmed, or a clear), when a line is inserted into or deleted from its rows, on a reset, on a reflow (any change of columns), and when a resize or `deleteLines` leaves a row of it at or below `ybase`. A selection across a fold copies the folded rows too (tests/xterm-folds.test.ts).
+
+### 41. The scrollback store's hooks
+
+**Files:** `common/CircularList.ts` (`onWillTrim`), `common/buffer/BufferLine.ts` (`toScrollbackRecord`, `fromScrollbackRecord`), `common/buffer/Buffer.ts` (`prepended`, `prependScrollback`, `releaseScrollback`, `clearScrollback`, the trims told, `clear`, `resize`, the reflow's trim), `common/buffer/Types.d.ts`, `common/buffer/BufferSet.ts` (`reset`), `common/services/Services.ts` (`IScrollbackSink`), `common/services/BufferService.ts` (`scrollbackSink`), `common/InputHandler.ts` (ED 3), `common/CoreTerminal.ts` (`onScrollbackTrim`, `onScrollbackClear`, `onScrollbackPrepended`, `prependScrollback`, `releaseScrollback`, `prependedScrollback`), `browser/Terminal.ts` (the refresh), `browser/services/SelectionService.ts` (rows put back move the selection), `browser/public/Terminal.ts`, `typings/xterm.d.ts`
+
+**Situation.** Termpaper keeps a pane's newest scrollback rows in the buffer and the older ones in a file on disk, read back when the user scrolls up into them, so an unlimited scrollback does not grow memory.
+
+**Problem.** Upstream drops a row from the top with no word of it, and `onTrim` fires after the row is gone: a full buffer recycles the oldest row's object for the new one, so its cells are already overwritten. Nothing puts rows back above the top either, and a clear of the scrollback is not told.
+
+**Solution.** The circular list fires `onWillTrim` before rows leave its start, while they are still the rows that go; the normal buffer turns them into scrollback records (JSON: the text, the wrap, the cells as base64, combined characters and underline styles; a link id and a texture binding are left out, as their registries free them with the row) and tells them through `onScrollbackTrim`. `prependScrollback(records)` puts records back at the top, the buffer growing by them, `ybase` and the view moved down by as many so the view shows the rows it did, markers and folds shifted by the insert and a selection moved with it; they are counted in `prependedScrollback`, trimmed first and untold when output fills the buffer, and dropped untold by `releaseScrollback()` or a resize. ED 3, a reset and a clear of the buffer fire `onScrollbackClear`. Undefined on the alternate buffer: nothing is put back while it is active (tests/xterm-scrollback-store.test.ts).
+
+### 42. Unicode 11 widths
+
+**Files:** `common/input/UnicodeV11.ts` (new, from `@xterm/addon-unicode11` 0.8.0), `common/services/UnicodeService.ts` (constructor)
+
+**Situation.** Programs measure text with their C library's `wcwidth`, whose tables follow Unicode 9 or later, and full-screen programs place the cursor by those widths.
+
+**Problem.** Upstream's default width table is Unicode 6, under which most emoji (📁, 📄, 🙂) are one column. A program counting them as two drew the rest of the line a column to the left, and its idea of the screen stopped matching the terminal's (issue #24). The addon that fixes it goes through `terminal.unicode`, which is proposed API, and would have to be loaded into every terminal (a pane's and its mini split's).
+
+**Solution.** The unicode service registers the addon's Unicode 11 provider and makes it the active one; Unicode 6 stays registered, so `activeVersion = '6'` still works (tests/xterm-unicode-widths.test.ts).
+
 ## Not patched: the keyboard modes
 
 xterm 5.5 knows neither win32-input-mode (DECSET 9001, which ConPTY asks for), nor the kitty keyboard protocol, nor modifyOtherKeys: Enter is CR whatever the modifiers (`common/input/Keyboard.ts`), so Ctrl+Enter and Shift+Enter reached a program as Enter. Termpaper reads the modes and encodes the keys itself (`src/keys/`), through the public parser hooks and the custom key handler, because a pane's keys come from two terminals (its own and its mini split's) and must go through its key page first (RFC 7.4). Nothing here changed for it, but Termpaper imports one internal module, `common/input/Keyboard` (`evaluateKeyboardEvent`, for a key's legacy bytes): a fork must keep it, or the fork can take the encoders in and give them a public API.

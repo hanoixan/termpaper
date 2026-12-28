@@ -16,9 +16,15 @@ import { KeyModes, type KeyModesState } from './keys/modes';
 import { PaneKeys } from './keys/pane-keys';
 import { getSettings } from './settings';
 import { shellCommandOf } from './shell-picker';
-import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
+import { MEMORY_ROWS, restoredScrollback, savedRows } from './scrollback';
+import type { ScrollbackStore } from './scrollback-store';
+import type { FindBar } from './find-bar';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import type { CommandBlockView } from './command-block-view';
+import type { RecipeRunner } from './recipes/runner';
+import type { HintMode } from './hints/hint-mode';
+import { serializedFirstRow } from './command-blocks';
 import { PaneBackdrop } from './pane-backdrop';
 import type { PaneBackground } from './layout';
 import type { PaneLayout } from './layout';
@@ -45,6 +51,10 @@ export interface ViewLeaf extends PaneMeta {
   paneId: string;
   sessionId: string;
   terminal: Terminal;
+  /** Its older scrollback on disk (scrollback-store.ts). */
+  scrollbackStore?: ScrollbackStore;
+  /** Find in the pane (find-bar.ts), made the first time it is opened. */
+  findBar?: FindBar;
   segmentManager: SegmentManager;
   /** The Termpaper protocol for this pane (RFC). */
   protocol: PaneProtocol;
@@ -87,6 +97,14 @@ export interface ViewLeaf extends PaneMeta {
   lastCommand: LastCommand;
   /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
   commandHistory: CommandHistory;
+  /** Its commands as blocks (experimental `commandBlocks`, command-block-view.ts); absent while the flag is off. */
+  commandBlocks?: CommandBlockView;
+  /** Runs recipes at its prompt (experimental `recipes`, recipes/runner.ts); absent while the flag is off. */
+  recipes?: RecipeRunner;
+  /** Labels what is shown, to act on by key (experimental `hints`, hints/hint-mode.ts); absent while the flag is off. */
+  hints?: HintMode;
+  /** The pane's own theme's name (experimental `themes`, themes/pane-themes.ts): null, the window's look. */
+  theme?: string | null;
   /** Its background: the window's, or its own (Pane Settings' Background: pane-backdrop.ts). */
   backdrop: PaneBackdrop;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
@@ -142,6 +160,8 @@ export interface LeafOptions {
   background?: PaneBackground | null;
   /** When the pane last received bytes, saved with it (ms since the epoch); its start otherwise. */
   changedAt?: number;
+  /** The pane's own theme, kept with it (themes/pane-themes.ts). */
+  theme?: string | null;
   /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
   typeLastCommand?: boolean;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
@@ -190,13 +210,26 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
  * the history it was restored with, without the notice of what failed (its
  * shell is retried at each start, and the notices would pile up).
  */
-export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> }): string | null {
+export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> } & Parameters<typeof blocksTrailer>[0]): string | null {
   if (leaf.keptScrollback !== undefined) return leaf.keptScrollback;
-  return leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+  const text = leaf.serializer.serialize({ scrollback: historyRows(leaf.terminal), excludeModes: true, excludeAltBuffer: true });
+  return text + blocksTrailer(leaf);
+}
+
+/** The scrollback rows a pane's saved history keeps (scrollback.ts savedRows); MEMORY_ROWS with no buffer to read. */
+function historyRows(terminal: Parameters<typeof savedRows>[0] | { rows: number; buffer?: undefined } | undefined): number {
+  return terminal?.buffer ? savedRows(terminal as Parameters<typeof savedRows>[0]) : MEMORY_ROWS;
+}
+
+/** A pane's command blocks to save after its serialized history (command-blocks.ts), or ''. */
+export function blocksTrailer(leaf: { commandBlocks?: CommandBlockView; terminal?: { rows: number; prependedScrollback?: number; options?: { scrollback?: number }; buffer?: { normal: { length: number } } } }): string {
+  const terminal = leaf.terminal;
+  if (!leaf.commandBlocks || !terminal?.buffer) return '';
+  return leaf.commandBlocks.blocks.savedTrailer(serializedFirstRow({ rows: terminal.rows, buffer: terminal.buffer }, historyRows(terminal)));
 }
 
 /** A pane as session and preset files save it: what a restart of the app keeps of it (`captureLayout`). */
-export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'startCwd' | 'cwd' | 'initialCommand' | 'header'> & {
+export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'startCwd' | 'cwd' | 'initialCommand' | 'header' | 'theme'> & {
   lastCommand: Pick<LastCommand, 'command'>; commandHistory: Pick<CommandHistory, 'commands'>; backdrop: Pick<PaneBackdrop, 'background'>;
 }): PaneLayout {
   return {
@@ -206,6 +239,7 @@ export function capturePane(leaf: Pick<ViewLeaf, 'paneId' | 'shellPath' | 'start
     ...(getSettings().rememberCommands && leaf.commandHistory.commands.length > 0 ? { history: [...leaf.commandHistory.commands] } : {}),
     ...(leaf.backdrop.background ? { background: leaf.backdrop.background } : {}),
     ...(leaf.header?.changedAt !== undefined ? { changedAt: leaf.header.changedAt } : {}),
+    ...(leaf.theme ? { theme: leaf.theme } : {}),
   };
 }
 
@@ -220,6 +254,7 @@ export function restoredLeafOptions(pane: PaneLayout, session: PaneSession, scro
     cwd: pane.cwd, scrollback, failed: session.failed,
     lastCommand: pane.lastCommand ?? null, typeLastCommand: runCommands, history: pane.history ?? [], background: pane.background ?? null,
     ...(pane.changedAt !== undefined ? { changedAt: pane.changedAt } : {}),
+    ...(pane.theme ? { theme: pane.theme } : {}),
   };
 }
 

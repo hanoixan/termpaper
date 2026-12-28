@@ -32,13 +32,14 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Panes', [
     ['paneBarTextSizePt', 'Pane bar text size'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
     ['equalizePanes', 'Equal pane sizes on split/close'], ['miniSplitRows', 'Mini split rows'], ['hideScrollbar', 'Hide scroll bar'],
-    ['scrollbarWidth', 'Scroll bar width'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
+    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
     ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],
   ]],
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],
     ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
-    ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['spawnBehavior', 'Spawn behavior'],
+    ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['focusOutlineStyle', 'Focus outline style'],
+    ['focusOutlineColor', 'Focus outline color'], ['focusOutlineCustomColor', 'Focus outline custom color'], ['spawnBehavior', 'Spawn behavior'],
   ]],
   ['Window', [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
@@ -47,6 +48,10 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['defaultTerminal', 'Default terminal'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
   ['Advanced', [['detailedLog', 'Detailed log (for bug reports)']]],
   ['Updates', [['checkForUpdates', 'Check for updates at start']]],
+  ['Experimental', [
+    ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
+    ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
+  ]],
   ['About Termpaper', []],
 ];
 
@@ -115,6 +120,23 @@ describe("Settings' order (settings-order.md)", () => {
     expect(override.textContent).toBe('Color override');
     expect([...override.nextElementSibling!.querySelectorAll<HTMLElement>('[data-key]')].map((r) => r.dataset.key))
       .toEqual(['overrideTemperature', 'overrideSaturation', 'overrideBrightnessLevel', 'overrideContrast']);
+  });
+
+  it('puts Themes between Window and Startup while its experimental flag is on', async () => {
+    const { freezeExperimental, resetExperimentalForTests } = await import('../src/experimental');
+    resetExperimentalForTests();
+    freezeExperimental({ themes: true });
+    try {
+      const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, mica: true, updates: updates() });
+      made.push(panel);
+      panel.loadValues(parseSettings('{}'));
+      const { toc, groups } = sectionsOf(panel.element, '.settings-group', '.settings-group-heading', '.settings-toc');
+      expect(toc.indexOf('Themes')).toBe(toc.indexOf('Window') + 1);
+      expect(toc.indexOf('Startup')).toBe(toc.indexOf('Themes') + 1);
+      expect(groups.find(([name]) => name === 'Themes')).toEqual(['Themes', [['themeSave', 'Save look as theme'], ['themeList', 'Themes']]]);
+    } finally {
+      resetExperimentalForTests();
+    }
   });
 
   it('has Tab margin (1 to 8 px) and Tab corner round (0 to 16 px) in Tabs, after Tab width, changed live', () => {

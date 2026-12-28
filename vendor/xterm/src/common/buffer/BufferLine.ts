@@ -4,7 +4,7 @@
  */
 
 import { CharData, IAttributeData, IBufferLine, ICellData, IExtendedAttrs } from 'common/Types';
-import { AttributeData } from 'common/buffer/AttributeData';
+import { AttributeData, ExtendedAttrs } from 'common/buffer/AttributeData';
 import { CellData } from 'common/buffer/CellData';
 import { Attributes, BgFlags, CHAR_DATA_ATTR_INDEX, CHAR_DATA_CHAR_INDEX, CHAR_DATA_WIDTH_INDEX, Content, NULL_CELL_CHAR, NULL_CELL_CODE, NULL_CELL_WIDTH, WHITESPACE_CELL_CHAR } from 'common/buffer/Constants';
 import { stringFromCodePoint } from 'common/input/TextDecoder';
@@ -344,6 +344,83 @@ export class BufferLine implements IBufferLine {
     while (start < end  && start < this.length) {
       this.setCell(start++, fillCellData);
     }
+  }
+
+  /**
+   * Termpaper (patch 41): the row as a scrollback record, kept on disk once it leaves the buffer: its
+   * text (for search), whether it wraps, its cells, combined characters and underline styles. A link
+   * (urlId) and a texture binding are not kept: their registries free them once the row is gone, so a
+   * kept id could name another link or texture later. Their cells keep their characters and colors.
+   */
+  public toScrollbackRecord(): string {
+    const data = new Uint32Array(this._data);
+    const ext: {[index: number]: number} = {};
+    let hasExt = false;
+    for (let i = 0; i < this.length; i++) {
+      const bg = data[i * CELL_SIZE + Cell.BG];
+      if (!(bg & BgFlags.HAS_EXTENDED)) continue;
+      const attrs = this._extendedAttrs[i];
+      // The underline's style and color alone (ext); a link's dashed style goes with its link.
+      if (attrs && !attrs.urlId && (attrs.underlineStyle !== 0 || attrs.underlineColor !== 0)) {
+        ext[i] = attrs.ext;
+        hasExt = true;
+      } else {
+        data[i * CELL_SIZE + Cell.BG] = bg & ~BgFlags.HAS_EXTENDED;
+      }
+    }
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, this.length * CELL_SIZE * 4);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+    }
+    const combined: {[index: number]: string} = {};
+    let hasCombined = false;
+    for (const key of Object.keys(this._combined)) {
+      const i = parseInt(key, 10);
+      if (i < this.length) { combined[i] = this._combined[i]; hasCombined = true; }
+    }
+    return JSON.stringify({
+      t: this.translateToString(true),
+      w: this.isWrapped ? 1 : 0,
+      n: this.length,
+      d: btoa(bin),
+      ...(hasCombined ? { c: combined } : {}),
+      ...(hasExt ? { x: ext } : {})
+    });
+  }
+
+  /**
+   * Termpaper (patch 41): a row made from a scrollback record (`toScrollbackRecord`), fitted to `cols`
+   * (filled with `fill`, or cut). A record that cannot be read is a blank row.
+   */
+  public static fromScrollbackRecord(record: string, cols: number, fill: ICellData): BufferLine {
+    let parsed: { w?: number, n?: number, d?: string, c?: {[index: string]: string}, x?: {[index: string]: number} };
+    try {
+      parsed = JSON.parse(record);
+    } catch {
+      return new BufferLine(cols, fill);
+    }
+    const n = typeof parsed.n === 'number' && parsed.n > 0 ? parsed.n : 0;
+    const bin = typeof parsed.d === 'string' ? atob(parsed.d) : '';
+    if (!n || bin.length !== n * CELL_SIZE * 4) {
+      return new BufferLine(cols, fill, !!parsed.w);
+    }
+    const line = new BufferLine(n, fill, !!parsed.w);
+    const bytes = new Uint8Array(line._data.buffer, line._data.byteOffset, n * CELL_SIZE * 4);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    for (const [key, value] of Object.entries(parsed.c ?? {})) {
+      const i = parseInt(key, 10);
+      if (i >= 0 && i < n && typeof value === 'string') line._combined[i] = value;
+    }
+    for (let i = 0; i < n; i++) {
+      const at = i * CELL_SIZE + Cell.BG;
+      if (!(line._data[at] & BgFlags.HAS_EXTENDED)) continue;
+      const value = parsed.x?.[String(i)];
+      if (typeof value === 'number') line._extendedAttrs[i] = new ExtendedAttrs(value, 0);
+      else line._data[at] &= ~BgFlags.HAS_EXTENDED;
+    }
+    line.resize(cols, fill);
+    return line;
   }
 
   /**

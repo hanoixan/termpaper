@@ -367,3 +367,8 @@
   font: 11px/1.4 monospace; color: var(--tp-subtext0); background: var(--tp-mantle); border-radius: 4px;
   user-select: text;
 }
+
+/* Themes (experimental: settings-sections/themes.ts): the saved themes, each with Apply and Delete. */
+.theme-list { display: flex; flex-direction: column; gap: 4px; }
+.theme-item { display: flex; align-items: center; gap: 6px; }
+.theme-item > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

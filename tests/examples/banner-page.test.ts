@@ -3,63 +3,103 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// examples/pages/banner.html's script, run against a canvas whose context notes each fillRect with the clip
-// it was drawn under: every glyph must stay in its own slot of the atlas, or its texture shows a piece of
-// the glyph above or below.
+// examples/pages/banner.html's script, run against a canvas whose context notes each letter drawn (fillText,
+// strokeText) with the clip it was drawn under and where it lands: every glyph must stay in its own slot of
+// the atlas, or its texture shows a piece of its neighbour's.
 const html = readFileSync(resolve(__dirname, '../../examples/pages/banner.html'), 'utf8');
 const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 
 type Rect = [number, number, number, number];
+type Drawn = { op: 'fill' | 'stroke'; text: string; at: [number, number]; scaleX: number; width: number; clip: Rect | null; fillStyle: string };
 
-function draw(config: { height: number; style: string; cell: [number, number] }) {
-  const fills: { rect: Rect; clip: Rect | null }[] = [];
+function draw(config: { height: number; style: string; cell: [number, number] }, wide = 0.6) {
+  const drawn: Drawn[] = [];
   let clip: Rect | null = null;
   let path: Rect | null = null;
-  const saved: (Rect | null)[] = [];
-  const [U, V] = config.cell;
+  // (a transform of a scale and a translation, enough for the page's translate then scale)
+  let t = { sx: 1, sy: 1, tx: 0, ty: 0 };
+  const saved: { clip: Rect | null; t: typeof t }[] = [];
+  let px = 10;
   const g = {
     fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineJoin: '',
+    textAlign: '',
+    textBaseline: '',
+    fontStretch: '',
+    set font(f: string) { px = parseFloat(f.split(' ')[1]); },
+    get font() { return `700 ${px}px x`; },
     clearRect() {},
-    save() { saved.push(clip); },
-    restore() { clip = saved.pop() ?? null; },
+    save() { saved.push({ clip, t: { ...t } }); },
+    restore() { const s = saved.pop()!; clip = s.clip; t = s.t; },
     beginPath() { path = null; },
     rect(x: number, y: number, w: number, h: number) { path = [x, y, w, h]; },
     clip() { clip = path; },
-    fillRect(x: number, y: number, w: number, h: number) { fills.push({ rect: [x, y, w, h], clip }); },
+    translate(x: number, y: number) { t = { ...t, tx: t.tx + x * t.sx, ty: t.ty + y * t.sy }; },
+    scale(x: number, y: number) { t = { ...t, sx: t.sx * x, sy: t.sy * y }; },
+    // A face whose letters are `wide` of the size wide, rising 0.75 of it above the baseline and 0.2 below.
+    measureText: (s: string) => ({ width: s.length * px * wide, actualBoundingBoxAscent: px * 0.75, actualBoundingBoxDescent: px * 0.2 }),
+    fillText(text: string, x: number, y: number) { note('fill', text, x, y); },
+    strokeText(text: string, x: number, y: number) { note('stroke', text, x, y); },
   };
+  function note(op: 'fill' | 'stroke', text: string, x: number, y: number) {
+    drawn.push({ op, text, at: [t.tx + x * t.sx, t.ty + y * t.sy], scaleX: t.sx, width: text.length * px * wide * t.sx, clip, fillStyle: g.fillStyle });
+  }
+  const [U, V] = config.cell;
   const canvas = { width: 64 * U, height: 6 * config.height * V, getContext: () => g };
   let invalidated = 0;
   const termpaper = { canvas: { then: (fn: (c: unknown) => void) => fn(canvas) }, invalidate: () => { invalidated++; } };
   new Function('window', 'termpaper', script)({ CONFIG: config }, termpaper);
-  return { fills, invalidated, clipped: saved.length === 0 && clip === null };
+  return { drawn, invalidated, balanced: saved.length === 0 && clip === null };
 }
 
-const inside = (r: Rect, s: Rect) => r[0] >= s[0] && r[1] >= s[1] && r[0] + r[2] <= s[0] + s[2] && r[1] + r[3] <= s[1] + s[3];
+const CELL: [number, number] = [11, 21];
+const slotOf = (ch: string): Rect => {
+  const k = ch.charCodeAt(0) - 32;
+  return [(k % 16) * 4 * CELL[0], Math.floor(k / 16) * 3 * CELL[1], 4 * CELL[0], 3 * CELL[1]];
+};
+const within = (p: [number, number], s: Rect) => p[0] >= s[0] && p[0] <= s[0] + s[2] && p[1] >= s[1] && p[1] <= s[1] + s[3];
 
 describe('the banner page (examples/pages/banner.html)', () => {
   for (const style of ['block', 'outline', 'shadow']) {
-    it(`draws every ${style} glyph only inside its own slot, at once`, () => {
-      const config = { height: 3, style, cell: [11, 21] as [number, number] };
-      const { fills, invalidated, clipped } = draw(config);
+    it(`draws every ${style} glyph in its own slot, clipped to it, at once`, () => {
+      const { drawn, invalidated, balanced } = draw({ height: 3, style, cell: CELL });
       expect(invalidated).toBe(1);  // drawn with no waiting: the scope ends as soon as the letters are out
-      expect(clipped).toBe(true);   // every save has its restore
-      expect(fills.length).toBeGreaterThan(0);
-      const slots = new Set<string>();
-      for (const { clip } of fills) {
-        expect(clip).not.toBeNull();
-        const [x, y, w, h] = clip!;
-        expect([x % (4 * 11), y % (3 * 21), w, h]).toEqual([0, 0, 4 * 11, 3 * 21]);  // a slot of the atlas
-        slots.add(`${x},${y}`);
+      expect(balanced).toBe(true);  // every save has its restore
+      const letters = new Set<string>();
+      for (const d of drawn) {
+        const slot = slotOf(d.text);
+        expect(d.clip).toEqual(slot);           // clipped to the letter's own slot of the atlas
+        expect(within(d.at, slot)).toBe(true);  // and placed in it
+        letters.add(d.text);
       }
-      expect(slots.size).toBe(94);  // every glyph but the space
+      expect(letters.size).toBe(94);  // every glyph but the space
+      expect(drawn.every((d) => d.op === (style === 'outline' ? 'stroke' : 'fill'))).toBe(true);
     });
   }
 
-  it('the shadow of a glyph on its bottom row reaches past its slot, so the clip is what keeps it in', () => {
-    const { fills } = draw({ height: 3, style: 'shadow', cell: [11, 21] });
-    const k = ','.charCodeAt(0) - 32;
-    const slot: Rect = [(k % 16) * 44, Math.floor(k / 16) * 63, 44, 63];
-    const own = fills.filter((f) => f.clip && f.clip[0] === slot[0] && f.clip[1] === slot[1]);
-    expect(own.some((f) => !inside(f.rect, slot))).toBe(true);
+  it('squeezes a letter wider than its slot into it, and leaves one that fits as it is', () => {
+    // (a wide face: every letter at its natural width overflows a slot of 4 cells)
+    const { drawn } = draw({ height: 3, style: 'block', cell: CELL }, 1.2);
+    for (const d of drawn) {
+      const slot = slotOf(d.text);
+      expect(d.scaleX).toBeLessThan(1);
+      expect(d.at[0] - d.width / 2).toBeGreaterThanOrEqual(slot[0] - 1e-9);  // centred in its box, inside the slot
+      expect(d.at[0] + d.width / 2).toBeLessThanOrEqual(slot[0] + slot[2] + 1e-9);
+    }
+    const narrow = draw({ height: 3, style: 'block', cell: CELL }, 0.2).drawn;
+    expect(narrow.every((d) => d.scaleX === 1)).toBe(true);
+  });
+
+  it('draws a shadow under each letter, offset down and right, under the same clip', () => {
+    const { drawn } = draw({ height: 3, style: 'shadow', cell: CELL });
+    const both = drawn.filter((d) => d.text === 'A');
+    expect(both).toHaveLength(2);
+    const [shadow, letter] = both;
+    expect(shadow.fillStyle).not.toBe(letter.fillStyle);
+    expect(shadow.at[0]).toBeGreaterThan(letter.at[0]);
+    expect(shadow.at[1]).toBeGreaterThan(letter.at[1]);
+    expect(shadow.clip).toEqual(letter.clip);
   });
 });

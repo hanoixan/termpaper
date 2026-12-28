@@ -49,6 +49,24 @@ pub struct Entry {
     pub full_path: Option<bool>,
     pub hidden: Option<bool>,
     pub order: Option<f64>,
+    /// The heading it is listed under (`SSH` for ssh_hosts.rs's), none for the plain list.
+    pub group: Option<String>,
+    /// An SSH host's name (ssh_hosts.rs): its pane starts `ssh` for it, with its options below.
+    pub ssh_host: Option<String>,
+    /// Prompt marks over ssh: true or false once the user has said, none before (asked at its first pane).
+    pub ssh_marks: Option<bool>,
+    /// A tmux session per pane on the remote.
+    pub ssh_tmux: Option<bool>,
+}
+
+/// An SSH host's options, as a shell carries them (ssh_hosts.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ssh {
+    pub host: String,
+    /// ssh's own options before the host (the entry's `args`: `-F` for another config).
+    pub options: Vec<String>,
+    pub marks: Option<bool>,
+    pub tmux: bool,
 }
 
 /// A shell as offered: what the menus list and a pane starts.
@@ -68,12 +86,14 @@ pub struct Shell {
     pub icon_file: Option<PathBuf>,
     /// What a pane, a window set or Settings' Default shell keeps for it (`reference_of`).
     pub reference: String,
+    pub group: Option<String>,
+    pub ssh: Option<Ssh>,
 }
 
 impl Shell {
     /// Whether it starts as its program alone, as every shell did before shells files.
     pub fn plain(&self) -> bool {
-        self.args.is_empty() && self.env.is_empty() && self.cwd.is_none()
+        self.ssh.is_none() && self.args.is_empty() && self.env.is_empty() && self.cwd.is_none()
     }
 }
 
@@ -105,6 +125,84 @@ pub fn valid_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The program name a recipe matches: the file's name alone, lower case, without `.exe`.
+pub fn program_name(path: &str) -> String {
+    let base = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase();
+    base.strip_suffix(".exe")
+        .map(str::to_string)
+        .unwrap_or(base)
+}
+
+/// A file's `recipeShells`: each name a recipe's code block may give (`sh`, `pwsh`, `cmd` or the user's
+/// own) and the programs it stands for. None when the file has none or cannot be read; a name whose value
+/// is not a list of program names is a problem, and so is each item of a list that is not a string.
+fn recipe_shells_of(
+    text: &str,
+    label: &str,
+    problems: &mut Vec<String>,
+) -> Option<Map<String, Value>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(Value::Object(mut top)) = serde_json::from_str::<Value>(text) else {
+        return None;
+    };
+    match top.remove("recipeShells") {
+        Some(Value::Object(m)) => Some(m),
+        Some(_) => {
+            problems.push(format!(
+                "{label}: \"recipeShells\" is not an object: left out"
+            ));
+            None
+        }
+        None => None,
+    }
+}
+
+/// The recipe shells (recipes/recipe.ts): the built-in copy's (`BUILT_IN`), so `sh`, `pwsh` and `cmd` are
+/// there whatever file is installed (an older one, found by a development build, has none), then the
+/// installed shipped file's and the user's over them, each name replacing the one before it; every program
+/// as `program_name` gives it. And the problems found.
+pub fn recipe_shells(
+    shipped: &str,
+    user: Option<&str>,
+    user_label: &str,
+) -> (std::collections::BTreeMap<String, Vec<String>>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut out = std::collections::BTreeMap::new();
+    let files = [
+        (Some(BUILT_IN), "the built-in shells"),
+        (Some(shipped), "the shipped shells file"),
+        (user, user_label),
+    ];
+    for (text, label) in files {
+        let Some(map) = text.and_then(|t| recipe_shells_of(t, label, &mut problems)) else {
+            continue;
+        };
+        for (name, value) in map {
+            let Value::Array(items) = value else {
+                problems.push(format!(
+                    "{label}: recipe shell \"{name}\" is not a list of programs: left out"
+                ));
+                continue;
+            };
+            let mut programs = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(p) if !p.trim().is_empty() => programs.push(program_name(p.trim())),
+                    other => problems.push(format!(
+                        "{label}: recipe shell \"{name}\": {other} is not a program's name: left out"
+                    )),
+                }
+            }
+            out.insert(name.to_lowercase(), programs);
+        }
+    }
+    (out, problems)
 }
 
 /// A file's entries, or why the whole file cannot be read (not JSON, not an object, no `shells` list).
@@ -217,6 +315,10 @@ fn entry(item: &Value) -> Result<Entry, String> {
         full_path: flag("fullPath")?,
         hidden: flag("hidden")?,
         order,
+        group: text("group")?,
+        ssh_host: text("sshHost")?,
+        ssh_marks: flag("sshMarks")?,
+        ssh_tmux: flag("sshTmux")?,
         id,
     })
 }
@@ -265,6 +367,10 @@ fn overlay(base: &mut Entry, over: Entry) {
     take(&mut base.full_path, over.full_path);
     take(&mut base.hidden, over.hidden);
     take(&mut base.order, over.order);
+    take(&mut base.group, over.group);
+    take(&mut base.ssh_host, over.ssh_host);
+    take(&mut base.ssh_marks, over.ssh_marks);
+    take(&mut base.ssh_tmux, over.ssh_tmux);
 }
 
 /// The shells offered on `platform` from the merged entries: not hidden, for this platform, and (unless
@@ -328,6 +434,13 @@ pub fn resolve(
                 .as_deref()
                 .and_then(|icon| icon_path(icon, e.icon_base.as_deref())),
             reference: String::new(),
+            group: e.group.clone(),
+            ssh: e.ssh_host.clone().map(|host| Ssh {
+                host,
+                options: e.args.clone().unwrap_or_default(),
+                marks: e.ssh_marks,
+                tmux: e.ssh_tmux.unwrap_or(false),
+            }),
         };
         shell.reference = reference_of(&shell);
         shells.push((e.order.unwrap_or(0.0), shell));
@@ -400,6 +513,8 @@ pub struct Files<'a> {
     pub user: UserFile,
     pub user_label: &'a str,
     pub user_dir: Option<&'a Path>,
+    /// Shells made rather than read (ssh_hosts.rs): over the shipped ones, under the user's.
+    pub made: Vec<Entry>,
 }
 
 fn with_icon_base(mut entries: Vec<Entry>, dir: Option<&Path>) -> Vec<Entry> {
@@ -427,6 +542,7 @@ pub fn load(
         user,
         user_label,
         user_dir,
+        made,
     } = files;
     let mut problems = Vec::new();
     let base = match parse(shipped, shipped_label) {
@@ -458,7 +574,7 @@ pub fn load(
             }
         },
     };
-    let (mut shells, mut p) = resolve(&merge(base, own), platform, locate);
+    let (mut shells, mut p) = resolve(&merge(merge(base, made), own), platform, locate);
     problems.append(&mut p);
     for shell in &mut shells {
         if let Some(file) = &shell.icon_file {
@@ -530,6 +646,7 @@ mod tests {
             user,
             user_label: "mine.json",
             user_dir: Some(Path::new(USER_DIR)),
+            made: Vec::new(),
         }
     }
 
@@ -547,6 +664,40 @@ mod tests {
         { "id": "cmd", "name": "Command Prompt", "command": "cmd.exe" },
         { "id": "bash", "name": "Bash", "command": "bash.exe", "fullPath": true }
     ] }"#;
+
+    #[test]
+    fn recipe_shells_come_from_the_shipped_file_and_the_users_replaces_them_by_name() {
+        let shipped =
+            r#"{ "shells": [], "recipeShells": { "sh": ["bash", "zsh"], "cmd": ["cmd.exe"] } }"#;
+        let user = r#"{ "shells": [], "recipeShells": { "sh": ["Bash.EXE"], "py": ["python", 3], "bad": "x" } }"#;
+        let (map, problems) = recipe_shells(shipped, Some(user), "mine");
+        assert_eq!(map.get("sh").unwrap(), &vec!["bash".to_string()]);
+        assert_eq!(map.get("cmd").unwrap(), &vec!["cmd".to_string()]);
+        assert_eq!(map.get("py").unwrap(), &vec!["python".to_string()]);
+        assert!(!map.contains_key("bad"));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        // An installed file without any (an older one) keeps the built-in names.
+        let (map, _) = recipe_shells(r#"{ "shells": [] }"#, None, "mine");
+        assert!(map["sh"].contains(&"bash".to_string()));
+        // A user file that cannot be read keeps the shipped names.
+        let (map, _) = recipe_shells(shipped, Some("not json"), "mine");
+        assert_eq!(map.get("sh").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_shipped_files_name_the_recipe_shells_sh_pwsh_and_cmd() {
+        for text in [
+            include_str!("../shells/windows.json"),
+            include_str!("../shells/linux.json"),
+            include_str!("../shells/macos.json"),
+        ] {
+            let (map, problems) = recipe_shells(text, None, "shipped");
+            assert!(problems.is_empty(), "{problems:?}");
+            assert!(map["sh"].contains(&"bash".to_string()));
+            assert!(map["pwsh"].contains(&"pwsh".to_string()));
+            assert!(map["cmd"].contains(&"cmd".to_string()));
+        }
+    }
 
     #[test]
     fn the_shipped_files_parse_and_list_todays_shells() {
@@ -608,6 +759,7 @@ mod tests {
                 hidden: Some(false),
                 order: Some(-1.0),
                 icon_base: None,
+                ..Entry::default()
             }
         );
     }

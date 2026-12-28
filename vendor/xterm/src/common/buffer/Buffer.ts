@@ -12,6 +12,8 @@ import { getWrappedLineTrimmedLength, reflowLargerApplyNewLayout, reflowLargerCr
 import { CellData } from 'common/buffer/CellData';
 import { NULL_CELL_CHAR, NULL_CELL_CODE, NULL_CELL_WIDTH, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_CODE, WHITESPACE_CELL_WIDTH } from 'common/buffer/Constants';
 import { Marker } from 'common/buffer/Marker';
+import { Fold } from 'common/buffer/Fold';
+import { IMarker } from 'common/Types';
 import { IBuffer } from 'common/buffer/Types';
 import { DEFAULT_CHARSET } from 'common/data/Charsets';
 import { IBufferService, IOptionsService } from 'common/services/Services';
@@ -39,6 +41,12 @@ export class Buffer implements IBuffer {
   public savedCurAttrData = DEFAULT_ATTR_DATA.clone();
   public savedCharset: ICharset | undefined = DEFAULT_CHARSET;
   public markers: Marker[] = [];
+  /** Termpaper (patch 40): the folds, in no order. */
+  public folds: Fold[] = [];
+  // Termpaper (patch 41): rows at the top put back from the scrollback store (prependScrollback). They
+  // are kept there already, so trimming them again tells the store nothing.
+  public prepended: number = 0;
+  private _quietTrim: boolean = false;
   private _nullCell: ICellData = CellData.fromCharData([0, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE]);
   private _whitespaceCell: ICellData = CellData.fromCharData([0, WHITESPACE_CELL_CHAR, WHITESPACE_CELL_WIDTH, WHITESPACE_CELL_CODE]);
   private _cols: number;
@@ -56,6 +64,73 @@ export class Buffer implements IBuffer {
     this.scrollTop = 0;
     this.scrollBottom = this._rows - 1;
     this.setupTabStops();
+    this._watchTrims();
+  }
+
+  /**
+   * Termpaper (patch 41): the rows about to leave the normal buffer's top, told to the scrollback sink
+   * as records, but for the ones put back from it (prepended) and those a clear drops.
+   */
+  private _watchTrims(): void {
+    if (!this._hasScrollback) return;
+    this.lines.onWillTrim(amount => {
+      const kept = Math.min(amount, this.prepended);
+      this.prepended -= kept;
+      const sink = this._bufferService.scrollbackSink;
+      if (this._quietTrim || !sink || kept >= amount) return;
+      const records: string[] = [];
+      for (let i = kept; i < amount; i++) {
+        const line = this.lines.get(i) as BufferLine | undefined;
+        if (line) records.push(line.toScrollbackRecord());
+      }
+      if (records.length) sink.trim(records);
+    });
+  }
+
+  /**
+   * Termpaper (patch 41): puts scrollback records back at the top of the normal buffer (the oldest
+   * first), the view kept on the rows it showed. The buffer grows by them; they go again, untold, when
+   * trimmed or released. Returns the number of rows put back (0 on the alternate buffer).
+   */
+  public prependScrollback(records: string[]): number {
+    if (!this._hasScrollback || !records.length) return 0;
+    const fill = this.getNullCell(DEFAULT_ATTR_DATA);
+    const rows = records.map(r => BufferLine.fromScrollbackRecord(r, this._cols, fill));
+    this.prepended += rows.length;
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    this.lines.splice(0, 0, ...rows);
+    this.ybase += rows.length;
+    this.ydisp += rows.length;
+    return rows.length;
+  }
+
+  /** Termpaper (patch 41): drops the rows put back from the scrollback store; returns how many. */
+  public releaseScrollback(): number {
+    const count = this.prepended;
+    if (!count) return 0;
+    this._quietTrim = true;
+    this.lines.trimStart(count);
+    this._quietTrim = false;
+    this.prepended = 0;
+    this.ybase = Math.max(this.ybase - count, 0);
+    this.ydisp = Math.max(this.ydisp - count, 0);
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    return count;
+  }
+
+  /** Termpaper (patch 41): the scrollback cleared (ED 3), the store told to clear its own. */
+  public clearScrollback(): void {
+    const size = this.lines.length - this._rows;
+    this._quietTrim = true;
+    if (size > 0) {
+      this.lines.trimStart(size);
+      this.ybase = Math.max(this.ybase - size, 0);
+      this.ydisp = Math.max(this.ydisp - size, 0);
+    }
+    this._quietTrim = false;
+    this.prepended = 0;
+    this.lines.maxLength = this._getCorrectBufferLength(this._rows);
+    if (this._hasScrollback) this._bufferService.scrollbackSink?.clear();
   }
 
   public getNullCell(attr?: IAttributeData): ICellData {
@@ -94,7 +169,7 @@ export class Buffer implements IBuffer {
 
   public get isCursorInViewport(): boolean {
     const absoluteY = this.ybase + this.y;
-    const relativeY = absoluteY - this.ydisp;
+    const relativeY = this.viewportY(absoluteY);
     return (relativeY >= 0 && relativeY < this._rows);
   }
 
@@ -108,7 +183,8 @@ export class Buffer implements IBuffer {
       return rows;
     }
 
-    const correctBufferLength = rows + this._optionsService.rawOptions.scrollback;
+    // Termpaper (patch 41): room for the rows put back from the scrollback store too.
+    const correctBufferLength = rows + this._optionsService.rawOptions.scrollback + this.prepended;
 
     return correctBufferLength > MAX_BUFFER_SIZE ? MAX_BUFFER_SIZE : correctBufferLength;
   }
@@ -136,10 +212,14 @@ export class Buffer implements IBuffer {
     this.ybase = 0;
     this.y = 0;
     this.x = 0;
+    this.prepended = 0;
     this.lines = new CircularList<IBufferLine>(this._getCorrectBufferLength(this._rows));
     this.scrollTop = 0;
     this.scrollBottom = this._rows - 1;
     this.setupTabStops();
+    this._watchTrims();
+    // Termpaper (patch 41): the store's rows go with the buffer's.
+    if (this._hasScrollback) this._bufferService.scrollbackSink?.clear();
   }
 
   /**
@@ -148,6 +228,9 @@ export class Buffer implements IBuffer {
    * @param newRows The new number of rows.
    */
   public resize(newCols: number, newRows: number): void {
+    // Termpaper (patch 41): the rows put back from the scrollback store go before a reflow (their
+    // count would no longer hold) or a change of rows; they are kept there.
+    if (this.prepended && (newCols !== this._cols || newRows !== this._rows)) this.releaseScrollback();
     // store reference to null cell with default attrs
     const nullCell = this.getNullCell(DEFAULT_ATTR_DATA);
 
@@ -241,6 +324,11 @@ export class Buffer implements IBuffer {
 
     this.scrollBottom = newRows - 1;
 
+    // Termpaper (patch 40): a reflow changes which rows a fold covers, so it unfolds them all.
+    if (this._isReflowEnabled && this._cols !== newCols) {
+      this.clearFolds();
+    }
+
     if (this._isReflowEnabled) {
       this._reflow(newCols, newRows);
 
@@ -255,6 +343,7 @@ export class Buffer implements IBuffer {
 
     this._cols = newCols;
     this._rows = newRows;
+    this.checkFolds();
 
     this._memoryCleanupQueue.clear();
     // schedule memory cleanup only, if more than 10% of the lines are affected
@@ -473,6 +562,11 @@ export class Buffer implements IBuffer {
         originalLines.push(this.lines.get(i) as BufferLine);
       }
       const originalLinesLength = this.lines.length;
+      // Termpaper (patch 41): the rows this reflow pushes off the top, told before they go.
+      const willTrim = originalLinesLength + countToInsert - this.lines.maxLength;
+      if (willTrim > 0) {
+        this.lines.onWillTrimEmitter.fire(Math.min(willTrim, originalLinesLength));
+      }
 
       let originalLineIndex = originalLinesLength - 1;
       let nextToInsertIndex = 0;
@@ -644,6 +738,86 @@ export class Buffer implements IBuffer {
     }));
     marker.register(marker.onDispose(() => this._removeMarker(marker)));
     return marker;
+  }
+
+  // Termpaper (patch 40): folded rows.
+
+  /**
+   * Hides `count` rows from `marker.line` from the display. Undefined when the
+   * rows are not all in the scrollback (below ybase), or overlap another fold.
+   */
+  public addFold(marker: IMarker, count: number): Fold | undefined {
+    if (!this._hasScrollback || marker.isDisposed || !Number.isInteger(count) || count < 1) return undefined;
+    const start = marker.line;
+    if (start < 0 || start + count > this.ybase) return undefined;
+    if (this.folds.some(f => start < f.end && f.start < start + count)) return undefined;
+    const fold = new Fold(marker, count);
+    fold.register(marker.onDispose(() => fold.dispose()));
+    fold.register(this.lines.onInsert(e => {
+      if (e.index > fold.start && e.index < fold.end) fold.dispose();
+    }));
+    fold.register(this.lines.onDelete(e => {
+      if (e.index > fold.start && e.index < fold.end) fold.dispose();
+    }));
+    fold.onDispose(() => {
+      const i = this.folds.indexOf(fold);
+      if (i >= 0) this.folds.splice(i, 1);
+    });
+    this.folds.push(fold);
+    this.ydisp = this.bufferRow(this.displayRow(this.ydisp));  // off the folded rows
+    return fold;
+  }
+
+  /** Disposes every fold. */
+  public clearFolds(): void {
+    for (const fold of this.folds.slice()) fold.dispose();
+  }
+
+  /** Disposes the folds that are no longer wholly in the scrollback. */
+  public checkFolds(): void {
+    for (const fold of this.folds.slice()) {
+      if (fold.end > this.ybase) fold.dispose();
+    }
+  }
+
+  /** The number of folded rows above `row`. */
+  public foldedRowsBefore(row: number): number {
+    let n = 0;
+    for (const f of this.folds) {
+      if (f.start < row) n += Math.min(f.end, row) - f.start;
+    }
+    return n;
+  }
+
+  /** The display row of a buffer row (of the next unfolded row, for a folded one). */
+  public displayRow(row: number): number {
+    return this.folds.length ? row - this.foldedRowsBefore(row) : row;
+  }
+
+  /** The buffer row shown at a display row. */
+  public bufferRow(displayRow: number): number {
+    if (!this.folds.length) return displayRow;
+    let row = displayRow;
+    for (const f of this.folds.slice().sort((a, b) => a.start - b.start)) {
+      if (f.start > row) break;
+      row += f.count;
+    }
+    return row;
+  }
+
+  /** The number of rows the display has. */
+  public get displayLength(): number {
+    return this.lines.length - this.foldedRowsBefore(this.lines.length);
+  }
+
+  /** The buffer row shown at viewport row `y`. */
+  public viewportLine(y: number): number {
+    return this.folds.length ? this.bufferRow(this.displayRow(this.ydisp) + y) : this.ydisp + y;
+  }
+
+  /** The viewport row a buffer row is shown at (may be outside the viewport). */
+  public viewportY(row: number): number {
+    return this.folds.length ? this.displayRow(row) - this.displayRow(this.ydisp) : row - this.ydisp;
   }
 
   private _removeMarker(marker: Marker): void {

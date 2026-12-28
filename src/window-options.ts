@@ -43,6 +43,33 @@ export function windowSize(win: Pick<Window, 'innerSize'>): Promise<PhysicalSize
   return win.innerSize();
 }
 
+/** A new window's size (CSS px), as the first window's in tauri.conf.json. */
+const NEW_WINDOW_SIZE = { width: 900, height: 600 } as const;
+
+/** How far down and right of the window it was asked from a new window opens (CSS px). */
+const CASCADE = 32;
+
+type Area = { x: number; y: number; width: number; height: number };
+
+/**
+ * Where a new window from the menu opens (CSS px): the default size, not the asking window's (which may fill
+ * the screen), a cascade step down and right of `from` (that window's position), kept inside `area` (its
+ * screen's work area) when there is one to go by.
+ */
+export function newWindowPlace(from: { x: number; y: number }, area: Area | null): Area {
+  const x = from.x + CASCADE;
+  const y = from.y + CASCADE;
+  if (!area) return { x, y, ...NEW_WINDOW_SIZE };
+  const width = Math.min(NEW_WINDOW_SIZE.width, area.width);
+  const height = Math.min(NEW_WINDOW_SIZE.height, area.height);
+  return {
+    x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(y, area.y + area.height - height)),
+    width,
+    height,
+  };
+}
+
 /**
  * Sizes this window (CSS px) to the size it is saved at (`windowSize`): window_set_inner_size, which in
  * Windows' system frame leaves out the caption Tauri's own setter would add (it is client area there).

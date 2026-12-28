@@ -14,12 +14,14 @@ const PAGES = [
   'aquarium', 'firefly-meadow', 'aurora-field', 'topologica', 'swarm-surface', 'phosphor-tunnel',
   'oscilloscope', 'brick-breaker', 'vector-shooter', 'storm-behind-the-trees', 'paper-flight', 'gradient',
   'ant-farm', 'civilization',
+  // Not installed (not in ship.json): the page docs/backgrounds.md walks through, kept to the same rules.
+  'starter',
 ];
 const page = (name: string) => readFileSync(resolve(dir, `${name}.html`), 'utf8');
 const kit = readFileSync(resolve(__dirname, '../scripts/backgrounds/kit.js'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
 
 describe('the GPU backgrounds', () => {
-  it('are the twenty pages, and nothing else', () => {
+  it('are the twenty pages and the starter, and nothing else', () => {
     expect(readdirSync(dir).filter((n) => n !== 'README.html' && n !== 'ship.json').sort()).toEqual(PAGES.map((p) => `${p}.html`).sort());
   });
 

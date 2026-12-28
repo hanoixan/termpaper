@@ -43,6 +43,28 @@ declare module '@xterm/xterm' {
     eraseBound(handles: ReadonlySet<number>): number[];
     /** RFC 8: blank normal-buffer lines `start` … `start + count − 1` (patch 16). */
     eraseLines(start: number, count: number): void;
+    /** Hide scrollback rows from the display, keeping them in the buffer; undefined when refused (patch 40). */
+    registerFold(start: IMarker, count: number): IFold | undefined;
+    /** A fold was made or undone (patch 40). */
+    readonly onFoldsChanged: IEvent<void>;
+    /** The rows about to leave the normal buffer's scrollback, the oldest first, as scrollback records (patch 41). */
+    readonly onScrollbackTrim: IEvent<string[]>;
+    /** The normal buffer's scrollback cleared: ED 3, a reset, a clear of the buffer (patch 41). */
+    readonly onScrollbackClear: IEvent<void>;
+    /** Rows at the normal buffer's top put back with prependScrollback and not yet trimmed or released (patch 41). */
+    readonly prependedScrollback: number;
+    /** Records put back at the normal buffer's top, the oldest first, the view kept; the rows put back (patch 41). */
+    prependScrollback(records: string[]): number;
+    /** The rows put back dropped, untold; how many (patch 41). */
+    releaseScrollback(): number;
+  }
+
+  /** Folded scrollback rows; dispose unfolds them (patch 40). */
+  interface IFold extends IDisposable {
+    readonly marker: IMarker;
+    readonly count: number;
+    readonly isDisposed: boolean;
+    readonly onDispose: IEvent<void>;
   }
 }
 

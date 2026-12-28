@@ -32,6 +32,10 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
   public readonly onInsert = this.onInsertEmitter.event;
   public readonly onTrimEmitter = this.register(new EventEmitter<number>());
   public readonly onTrim = this.onTrimEmitter.event;
+  // Termpaper (patch 41): fires before items leave the start, while items 0..amount-1 are still the ones
+  // that go (onTrim fires after, once recycle may already have reused them).
+  public readonly onWillTrimEmitter = this.register(new EventEmitter<number>());
+  public readonly onWillTrim = this.onWillTrimEmitter.event;
 
   constructor(
     private _maxLength: number
@@ -106,6 +110,9 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
    * @param value The value to push onto the list.
    */
   public push(value: T): void {
+    if (this._length === this._maxLength) {
+      this.onWillTrimEmitter.fire(1);
+    }
     this._array[this._getCyclicIndex(this._length)] = value;
     if (this._length === this._maxLength) {
       this._startIndex = ++this._startIndex % this._maxLength;
@@ -124,6 +131,7 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
     if (this._length !== this._maxLength) {
       throw new Error('Can only recycle when the buffer is full');
     }
+    this.onWillTrimEmitter.fire(1);
     this._startIndex = ++this._startIndex % this._maxLength;
     this.onTrimEmitter.fire(1);
     return this._array[this._getCyclicIndex(this._length - 1)]!;
@@ -154,6 +162,10 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
    * @param items The items to insert.
    */
   public splice(start: number, deleteCount: number, ...items: T[]): void {
+    const willTrim = this._length - deleteCount + items.length - this._maxLength;
+    if (willTrim > 0) {
+      this.onWillTrimEmitter.fire(willTrim);
+    }
     // Delete items
     if (deleteCount) {
       for (let i = start; i < this._length - deleteCount; i++) {
@@ -193,6 +205,9 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
     if (count > this._length) {
       count = this._length;
     }
+    if (count > 0) {
+      this.onWillTrimEmitter.fire(count);
+    }
     this._startIndex += count;
     this._length -= count;
     this.onTrimEmitter.fire(count);
@@ -210,6 +225,10 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
     }
 
     if (offset > 0) {
+      const willTrim = start + count + offset - this._maxLength;
+      if (willTrim > 0) {
+        this.onWillTrimEmitter.fire(Math.min(willTrim, this._length));
+      }
       for (let i = count - 1; i >= 0; i--) {
         this.set(start + i + offset, this.get(start + i));
       }

@@ -138,7 +138,7 @@ export class Viewport extends Disposable implements IViewport {
     }
 
     // Sync scrollTop
-    const scrollTop = this._bufferService.buffer.ydisp * this._currentRowHeight;
+    const scrollTop = this._bufferService.buffer.displayRow(this._bufferService.buffer.ydisp) * this._currentRowHeight;  // Termpaper (patch 40)
     if (this._viewportElement.scrollTop !== scrollTop) {
       // Ignore the next scroll event which will be triggered by setting the scrollTop as we do not
       // want this event to scroll the terminal
@@ -154,8 +154,9 @@ export class Viewport extends Disposable implements IViewport {
    */
   public syncScrollArea(immediate: boolean = false): void {
     // If buffer height changed
-    if (this._lastRecordedBufferLength !== this._bufferService.buffer.lines.length) {
-      this._lastRecordedBufferLength = this._bufferService.buffer.lines.length;
+    // Termpaper (patch 40): the scroll area has the display's rows, which skip folded ones.
+    if (this._lastRecordedBufferLength !== this._bufferService.buffer.displayLength) {
+      this._lastRecordedBufferLength = this._bufferService.buffer.displayLength;
       this._refresh(immediate);
       return;
     }
@@ -167,7 +168,7 @@ export class Viewport extends Disposable implements IViewport {
     }
 
     // If the buffer position doesn't match last scroll top
-    if (this._lastScrollTop !== this._activeBuffer.ydisp * this._currentRowHeight) {
+    if (this._lastScrollTop !== this._activeBuffer.displayRow(this._activeBuffer.ydisp) * this._currentRowHeight) {
       this._refresh(immediate);
       return;
     }
@@ -203,7 +204,7 @@ export class Viewport extends Disposable implements IViewport {
     }
 
     const newRow = Math.round(this._lastScrollTop / this._currentRowHeight);
-    const diff = newRow - this._bufferService.buffer.ydisp;
+    const diff = newRow - this._bufferService.buffer.displayRow(this._bufferService.buffer.ydisp);  // Termpaper (patch 40)
     this._onRequestScrollLines.fire({ amount: diff, suppressScrollEvent: true });
   }
 

@@ -76,7 +76,7 @@ const CHECKBOXES = [
 ] as const;
 
 /** The drop-down lists `loadSelects` shows. */
-const SELECTS = ['theme', 'spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent'] as const;
+const SELECTS = ['theme', 'spawnBehavior', 'frozenContentCapture', 'windowFrame', 'backgroundType', 'focusedCursor', 'unfocusedCursor', 'allowPageContent', 'scrollbackLines'] as const;
 
 /** The panel's rows, and its controls by setting. */
 export class SettingsRows {

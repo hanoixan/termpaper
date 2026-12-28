@@ -3,7 +3,7 @@
  * (keys/clipboard-keys.ts, keys/font-keys.ts), and the editor with its clash questions (settings-keys.ts).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ACTIONS, Bindings, chordOf, normalChord, parseKeyBindings, shownChord } from '../src/keys/bindings';
+import { ACTIONS, activeActions, Bindings, chordOf, normalChord, parseKeyBindings, shownChord } from '../src/keys/bindings';
 import type { KeyPlatform } from '../src/keys/clipboard-keys';
 import { clipboardKeyOf } from '../src/keys/clipboard-keys';
 import { fontKeyBound } from '../src/keys/font-keys';
@@ -172,7 +172,7 @@ describe('Settings > Keyboard', () => {
 
   it('shows each action as "name [↺] [+]", its keys under it each with its [−] at the left, all in the Tab order', () => {
     const t = editor();
-    expect(t.section.querySelectorAll('.settings-key-row')).toHaveLength(ACTIONS.length);
+    expect(t.section.querySelectorAll('.settings-key-row')).toHaveLength(activeActions().length);
     const r = t.row('paste');
     const head = r.querySelector('.settings-key-head')!;
     expect([...head.children].map((c) => c.textContent)).toEqual(['Paste', '↺', '+']);

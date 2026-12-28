@@ -743,6 +743,8 @@ export class SplitViewTree {
 
   private disposeLeaf(leaf: ViewLeaf): void {
     invoke('close_session', { sessionId: leaf.sessionId }).catch(warnWith('session', 'close_session failed:'));
+    // Closed: its older scrollback on disk goes with it.
+    leaf.scrollbackStore?.deleteFile().catch(warnWith('scrollback', 'Could not delete the scrollback store:'));
     disposeLeafParts(leaf);
     this.callbacks.onLeafRemoved(leaf);
   }

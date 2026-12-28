@@ -11,9 +11,11 @@ import { imagePad, onScreenGeometry, paddedPlacement, screenGeometry, setScreenS
 import {
   clampTabSize, TAB_TITLE_DEFAULT_PT, TAB_TITLE_MAX_PT, TAB_WIDTH_DEFAULT_PX,
   TAB_WIDTH_MAX_PX, TAB_WIDTH_MIN_PX, TAB_MARGIN_DEFAULT_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_MIN_PX, TAB_PADDING_DEFAULT_PX, TAB_PADDING_MAX_PX, TAB_PADDING_MIN_PX, TAB_RADIUS_DEFAULT_PX,
-  TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX,
+  TAB_RADIUS_MAX_PX, TAB_RADIUS_MIN_PX, FOCUS_OUTLINE_DEFAULT_COLOR, FOCUS_OUTLINE_STYLES, type FocusOutlineColor,
+  type FocusOutlineStyle,
 } from './tab-look';
 import { experimentalDefaults, parseExperimental } from './experimental';
+import { parseHintPatterns, type UserPattern } from './hints/patterns';
 import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, type UnfocusedCursor } from './cursor-style';
 import { themeMode, themeSettingOf, type ThemeSetting } from './theme';
 import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type ColorSchemeSetting } from './color-scheme';
@@ -111,6 +113,12 @@ export interface Settings {
   tabPadding: number;
   /** The radius of a tab's upper corners in px, TAB_RADIUS_MIN_PX to TAB_RADIUS_MAX_PX. */
   tabCornerRadius: number;
+  /** The line round a focused tab, and the new tab and new window buttons (tab-look.ts). */
+  focusOutlineStyle: FocusOutlineStyle;
+  /** Its color: the tabs' font color, or `focusOutlineCustomColor`. */
+  focusOutlineColor: FocusOutlineColor;
+  /** The custom color, #rrggbb: the lighter orange of the logo by default. */
+  focusOutlineCustomColor: string;
   spawnBehavior: string;
   terminalPadding: number;
   fontFamily: string;
@@ -134,6 +142,11 @@ export interface Settings {
   unfocusedCursor: UnfocusedCursor;
   /** Settings' Show Time Last Modified: the pane bar shows when its pane last changed (pane-header.ts). Off by default. */
   paneShowsTimeModified: boolean;
+  /**
+   * Settings' Scrollback: the most rows of history a pane keeps, as a whole number, or "unlimited" (the
+   * default). The newest 10,000 stay in memory, the older ones in a file on disk (scrollback-store.ts).
+   */
+  scrollbackLines: string;
   /**
    * Allow Page Content (RFC 6.7, protocol/content-mode.ts): Ask First (the default), Always or Ignore. It
    * replaced "Always allow content from programs" (alwaysAllowContent), whose saved value is dropped.
@@ -184,6 +197,16 @@ export interface Settings {
   shiftRightClickToProgram: boolean;
   /** Each pane keeps the commands typed at its prompt, as its shell marks them, in its menu (command-history.ts). */
   rememberCommands: boolean;
+  /**
+   * Hints' own patterns (experimental `hints`, hints/patterns.ts): each a regular expression and what choosing a
+   * match does (open, copy, editor, preview). Edited in settings.json.
+   */
+  hintPatterns: UserPattern[];
+  /**
+   * The URL a hint's file:line opens (experimental `hints`), with {file}, {line} and {col}: an editor's own
+   * scheme, such as vscode://file/{file}:{line}:{col}. Empty: the file opens as a path does.
+   */
+  hintsEditorUrl: string;
   /** A program may set the clipboard with OSC 52 (osc52.ts): on by default; off, such a set is refused. Reading it is never allowed. */
   programsSetClipboard: boolean;
   /**
@@ -229,6 +252,9 @@ const DEFAULTS: Readonly<Settings> = {
   tabMargin: TAB_MARGIN_DEFAULT_PX,
   tabPadding: TAB_PADDING_DEFAULT_PX,
   tabCornerRadius: TAB_RADIUS_DEFAULT_PX,
+  focusOutlineStyle: 'solid',
+  focusOutlineColor: 'custom',
+  focusOutlineCustomColor: FOCUS_OUTLINE_DEFAULT_COLOR,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
@@ -242,6 +268,7 @@ const DEFAULTS: Readonly<Settings> = {
   focusedCursor: 'underline',
   unfocusedCursor: 'faintUnderline',
   paneShowsTimeModified: false,
+  scrollbackLines: 'unlimited',
   allowPageContent: DEFAULT_CONTENT_MODE,
   keyBindingLists: {},
   windowFrame: 'system',
@@ -253,6 +280,8 @@ const DEFAULTS: Readonly<Settings> = {
   shiftRightClickToProgram: false,
   programsSetClipboard: true,
   rememberCommands: false,
+  hintPatterns: [],
+  hintsEditorUrl: '',
   experimental: experimentalDefaults(),
   frozenContentCapture: 'page',
 };
@@ -300,14 +329,22 @@ export function parseSettings(raw: string): Settings {
   merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
   merged.tabPadding = clampTabSize(merged.tabPadding, TAB_PADDING_MIN_PX, TAB_PADDING_MAX_PX, TAB_PADDING_DEFAULT_PX);
   merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);
+  // The focused tab's outline: an unknown style or color is the default's, a custom color not #rrggbb too.
+  if (!FOCUS_OUTLINE_STYLES.includes(merged.focusOutlineStyle)) merged.focusOutlineStyle = 'solid';
+  if (merged.focusOutlineColor !== 'font') merged.focusOutlineColor = 'custom';
+  if (typeof merged.focusOutlineCustomColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(merged.focusOutlineCustomColor)) {
+    merged.focusOutlineCustomColor = FOCUS_OUTLINE_DEFAULT_COLOR;
+  }
   // The pane bar's text size, within Settings' range (the old `paneHeaderHeight` is not a key: dropped).
   merged.paneBarTextSizePt = clampTabSize(merged.paneBarTextSizePt, PANE_BAR_TEXT_MIN_PT, PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_DEFAULT_PT);
   merged.allowPageContent = contentModeOf(merged.allowPageContent);
   merged.keyBindingLists = parseKeyBindings((parsed as Record<string, unknown>).keyBindingLists);
   merged.experimental = parseExperimental((parsed as Record<string, unknown>).experimental);
+  merged.hintPatterns = parseHintPatterns((parsed as Record<string, unknown>).hintPatterns);
   merged.focusedCursor = cursorChoice(merged.focusedCursor, FOCUSED_CURSORS, DEFAULTS.focusedCursor);
   merged.unfocusedCursor = cursorChoice(merged.unfocusedCursor, UNFOCUSED_CURSORS, DEFAULTS.unfocusedCursor);
   merged.theme = themeSettingOf(merged.theme);
+  merged.scrollbackLines = scrollbackSetting(merged.scrollbackLines);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
@@ -451,6 +488,14 @@ export function updateSetting<K extends keyof Settings>(key: K, value: Settings[
   updateSettingSaved(key, value).catch(() => {}); // logged by saveSettings
 }
 
+/** Several settings set at once (a theme applied: settings-sections/themes.ts), one save and one apply. */
+export function updateSettingsSaved(values: Partial<Settings>): Promise<void> {
+  Object.assign(current, values);
+  const saved = saveSettings();
+  applyAll();
+  return saved;
+}
+
 /** `updateSetting`, its promise the save (settings.json written), for whoever must know it is on disk. */
 export function updateSettingSaved<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
   current[key] = value;
@@ -513,6 +558,11 @@ function tellTheme(): void {
 
 /** The mode changed (theme.ts): the panes and the background take its scheme, the chrome its palette. */
 export function themeModeChanged(): void {
+  applyAll();
+}
+
+/** Every setting applied again as it is (a pane's theme changed: themes/pane-themes.ts). */
+export function reapplySettings(): void {
   applyAll();
 }
 
@@ -580,8 +630,8 @@ export function applyInitial(): void {
 // ---------------------------------------------------------------------------
 
 /** The panes' color scheme in the window's mode (color-scheme.ts `schemeFor`). */
-function terminalScheme(): ColorScheme {
-  return schemeFor(current, themeMode(), DEFAULTS);
+function terminalScheme(settings: Settings = current): ColorScheme {
+  return schemeFor(settings, themeMode(), DEFAULTS);
 }
 
 /**
@@ -590,8 +640,8 @@ function terminalScheme(): ColorScheme {
  * and those a program sets (OSC 4, 10, 11, 12). So a change of the overrides leaves the theme as it is,
  * and with it the colors a program set (a new theme puts the terminal's palette back to the theme's).
  */
-export function computeTerminalTheme(): ITheme {
-  const scheme = terminalScheme();
+export function computeTerminalTheme(settings: Settings = current): ITheme {
+  const scheme = terminalScheme(settings);
   const theme: ITheme = {
     background: scheme.background,
     foreground: scheme.foreground,
@@ -618,8 +668,8 @@ let transformMade: { key: string; transform: ((rgb: number) => number) | undefin
  * out), undefined while they change nothing. The same function while the overrides stay the same, so
  * setting it again on every settings change redraws nothing.
  */
-export function terminalColorTransform(): ((rgb: number) => number) | undefined {
-  const overrides = overridesOf(current);
+export function terminalColorTransform(settings: Settings = current): ((rgb: number) => number) | undefined {
+  const overrides = overridesOf(settings);
   const key = JSON.stringify(overrides);
   if (transformMade?.key !== key) {
     transformMade = { key, transform: overridesChangeNothing(overrides) ? undefined : (rgb) => overrideRgb(rgb, overrides) };
@@ -971,4 +1021,13 @@ function overrideRgb(rgb: number, overrides: ColorOverrides): number {
     case 5: r = v; g = p; b = q; break;
   }
   return (contrastChannel(r, k) << 16) | (contrastChannel(g, k) << 8) | contrastChannel(b, k);
+}
+
+/**
+ * The scrollback setting as kept: a whole number of rows (written as digits), else "unlimited".
+ * @internal Exported for its tests.
+ */
+export function scrollbackSetting(value: unknown): string {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isSafeInteger(n) && n >= 0 ? String(n) : 'unlimited';
 }

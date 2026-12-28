@@ -20,6 +20,25 @@ function topBar(container: HTMLElement, cls: string, fill: (bar: HTMLElement, re
   return remove;
 }
 
+/** A bar of `text` and buttons, each removing the bar and then doing its action (ssh/ssh-pane.ts). */
+export function showPaneBar(container: HTMLElement, cls: string, text: string, buttons: readonly (readonly [string, () => void])[]): () => void {
+  return topBar(container, cls, (bar, remove) => {
+    const label = document.createElement('span');
+    label.textContent = text;
+    label.className = 'pane-top-bar-text';
+    bar.appendChild(label);
+    for (const [title, act] of buttons) {
+      const button = document.createElement('button');
+      button.textContent = title;
+      button.addEventListener('click', () => {
+        remove();
+        act();
+      });
+      bar.appendChild(button);
+    }
+  });
+}
+
 export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | 'n') => void): () => void {
   return topBar(container, 'consent-bar', (bar, remove) => {
     const label = document.createElement('span');

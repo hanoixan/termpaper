@@ -13,7 +13,7 @@ describe('the history saved for a pane', () => {
   it('is its buffer', () => {
     const s = serializer('$ dir\r\n');
     expect(paneHistory({ serializer: s })).toBe('$ dir\r\n');
-    expect(s.serialize).toHaveBeenCalledWith({ scrollback: 5000, excludeModes: true, excludeAltBuffer: true });
+    expect(s.serialize).toHaveBeenCalledWith({ scrollback: 10000, excludeModes: true, excludeAltBuffer: true });
   });
 
   it('for a placeholder is what it was restored with, without its "Could not start" notice', () => {

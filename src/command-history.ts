@@ -38,7 +38,7 @@ export function withCommand(commands: readonly string[], command: string): strin
  * cursor's line (of the line before, with the cursor at the start of the next); null if there is none, or
  * it spans more than one of the screen's own lines.
  */
-function typedSince(buffer: Pick<IBuffer, 'baseY' | 'cursorX' | 'cursorY' | 'getLine'>, from: { row: number; col: number }): string | null {
+export function typedSince(buffer: Pick<IBuffer, 'baseY' | 'cursorX' | 'cursorY' | 'getLine'>, from: { row: number; col: number }): string | null {
   const end = { row: buffer.baseY + buffer.cursorY, col: buffer.cursorX };
   if (end.row < from.row || (end.row === from.row && end.col < from.col)) return null;
   // The cursor at the start of the next line (the shell's newline after Enter): the command ended before it.
