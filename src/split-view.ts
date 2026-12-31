@@ -23,7 +23,8 @@ import type { Edge } from './edge-split';
 import { warnWith } from './log';
 import { pageChords } from './key-bindings';
 import { runAppAction } from './app-actions';
-import { buildLeaf, minPanePx, type LeafHost } from './split-view-leaf';
+import { buildLeaf, dimsForBox, minPanePx, type LeafHost } from './split-view-leaf';
+import type { ScreenRule } from './terminal-screen';
 import { showLeafMenu } from './split-view-menu';
 import { PaneRestarts } from './split-view-restart';
 import {
@@ -64,6 +65,8 @@ export class SplitViewTree {
   private __focusedIframeId: string | null = null;
   /** Maximize Focused Pane, on in this tab (the window's setting: TabManager). */
   private _maximize = false;
+  /** Panes whose screen has been set by `screenRule` (or came with them): kept from then on in the mode. */
+  private screened = new WeakSet<ViewLeaf>();
   /** What the tree listens with on the window and the document, until it is disposed. */
   private listening = new AbortController();
   /** Where Alt+Arrow goes: panes' terminals and items, and past the tab's edge (see PaneNavigator). */
@@ -99,6 +102,8 @@ export class SplitViewTree {
     this.__focusedLeaf = leaf;
     this.updateFocusHighlight();
     this.applyMaximize();
+    // Maximize Focused Pane: the pane given focus fits its box now, even where its box did not change.
+    if (changed && this._maximize) leaf?.fit();
     if (changed) this.callbacks.onFocusedLeafChanged(leaf);
   }
 
@@ -111,6 +116,8 @@ export class SplitViewTree {
     this._maximize = on;
     this.rootContainer.classList.toggle('split-view-locked', on);
     this.applyMaximize();
+    // Every screen as the mode now says: off, each fits its box again; on, the focused one fits.
+    for (const leaf of this.getAllLeaves()) leaf.fit();
   }
 
   /**
@@ -235,12 +242,52 @@ export class SplitViewTree {
         this._focusedLeaf = leaf;
         this.callbacks.onLeafCreated(leaf);
       },
+      screenRule: (leaf) => this.screenRule(leaf),
     };
   })();
 
   /** A new pane's leaf in `parentContainer`, its session `sessionId` running `shellPath` (split-view-leaf.ts). */
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
-    return buildLeaf(this.leafHost, sessionId, parentContainer, shellPath, opts);
+    const leaf = buildLeaf(this.leafHost, sessionId, parentContainer, shellPath, opts);
+    // Its shell's screen came with it (a restart's, a reload's): it is its own already.
+    if (opts.carriedScrollback && opts.carriedSize) this.screened.add(leaf);
+    return leaf;
+  }
+
+  /**
+   * How `leaf`'s screen follows its box: fitted with Maximize Focused Pane off and while it has focus; else
+   * kept, grown only (screen-rule.ts). The first time it is kept, unless its screen came with it, it starts
+   * from the screen its box has with the mode off (the user's sizes), never the minimum.
+   */
+  screenRule(leaf: ViewLeaf): ScreenRule {
+    if (!this._maximize || leaf === this.__focusedLeaf) {
+      this.screened.add(leaf);
+      return { fitting: true };
+    }
+    if (this.screened.has(leaf)) return { fitting: false };
+    this.screened.add(leaf);
+    const box = this.plainBox(leaf);
+    const base = box ? dimsForBox(leaf, box.w, box.h) : null;
+    return base ? { fitting: false, base } : { fitting: false };
+  }
+
+  /** `leaf`'s box in px with the user's sizes (Maximize Focused Pane off), or null outside this tree. */
+  private plainBox(leaf: ViewLeaf): { w: number; h: number } | null {
+    const path: ViewNode[] = [];
+    for (let n: ViewNode | null = leaf; n; n = n.parent) path.unshift(n);
+    if (path[0] !== this._root) return null;
+    let w = this.rootContainer.clientWidth;
+    let h = this.rootContainer.clientHeight;
+    for (let i = 0; i + 1 < path.length; i++) {
+      const split = path[i] as SplitNode;
+      const index = split.children.indexOf(path[i + 1]!);
+      const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
+      const share = nth(split.sizes, index) / total;
+      const between = DIVIDER_PX * (split.children.length - 1);
+      if (split.direction === 'vertical') w = (w - between) * share;
+      else h = (h - between) * share;
+    }
+    return { w, h };
   }
 
   /**

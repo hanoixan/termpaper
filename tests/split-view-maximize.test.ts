@@ -136,6 +136,34 @@ describe('Maximize Focused Pane in a split tree', () => {
     W = 1200;
   });
 
+  it('a pane\'s screen: fitted with the mode off, and while it has focus', () => {
+    expect(tree.screenRule(a)).toEqual({ fitting: true });
+    tree.setMaximizeFocused(true);
+    tree.focusPane(b.paneId);
+    expect(tree.screenRule(b)).toEqual({ fitting: true });
+    expect(tree.screenRule(a).fitting).toBe(false);
+  });
+
+  it('an unfocused pane\'s first screen in the mode is its box\'s with the mode off, then its own', () => {
+    vi.spyOn(a.terminal, 'cellSize').mockReturnValue({ css: { width: 10, height: 20 }, device: { width: 10, height: 20 } });
+    tree.setMaximizeFocused(true);
+    tree.focusPane(b.paneId);
+    const first = tree.screenRule(a);
+    // Half of the width (the user's sizes), less the divider, the gutter and the text's padding; the
+    // whole height less the bar and the padding.
+    const min = minPanePx(a);
+    expect(first.base!.cols).toBe(Math.floor(((W - DIVIDER_PX) / 2 - (min.w - 6 * 10)) / 10));
+    expect(first.base!.rows).toBe(Math.floor((H - (min.h - 4 * 20)) / 20));
+    expect(tree.screenRule(a)).toEqual({ fitting: false });
+  });
+
+  it('a pane that carried its size (a restart\'s shell) keeps it: no base', async () => {
+    const carried = tree.createLeaf('s9', root, SHELL, { carriedScrollback: 'x', carriedSize: { cols: 132, rows: 43 } });
+    tree.setMaximizeFocused(true);
+    tree.focusPane(b.paneId);
+    expect(tree.screenRule(carried)).toEqual({ fitting: false });
+  });
+
   it('locks resizing: a divider drag and the keyboard change nothing', () => {
     tree.setMaximizeFocused(true);
     tree.focusPane(b.paneId);
