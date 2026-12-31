@@ -35,7 +35,8 @@ import { closePaneConfigIn } from './pane-config';
 import { applyCursor } from './cursor-style';
 import { wirePaneRightClick } from './pane-right-click';
 import { MiniSplit } from './mini-split';
-import { PaneScrollBar, scrollBarLook } from './scroll-bar';
+import { PaneScrollBar, scrollBarLook, TEXT_GUTTER_PX } from './scroll-bar';
+import { cellMetrics } from './cell-metrics';
 import { hasExited, markExited } from './process-exit';
 import { isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
@@ -90,6 +91,29 @@ export interface LeafHost {
   requestEdgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf | null>;
   /** The made leaf taken into the tree: its root if it has none, and focused. */
   adopt(leaf: ViewLeaf): void;
+}
+
+/** The least a pane may be shown at with Maximize Focused Pane on: rows and columns of its own cells. */
+const MIN_ROWS = 4;
+const MIN_COLS = 6;
+/** A cell's size before the terminal has measured one: about a 14px font's. */
+const UNMEASURED_CELL = { width: 8, height: 17 };
+
+/**
+ * A pane's least size in px with Maximize Focused Pane on (maximize-layout.ts): MIN_ROWS by MIN_COLS of its
+ * own cells (its font, a zoomed one included), with its text's padding, the scroll bar's gutter and its bar.
+ */
+export function minPanePx(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number } {
+  const cell = cellMetrics(leaf.terminal) ?? UNMEASURED_CELL;
+  const text = leaf.terminal.element;
+  const style = text ? getComputedStyle(text) : null;
+  const pad = (side: 'Left' | 'Right' | 'Top' | 'Bottom') => parseFloat(style?.[`padding${side}`] ?? '') || 0;
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  const barH = bar && getComputedStyle(bar).position !== 'absolute' ? bar.offsetHeight : 0;
+  return {
+    w: Math.ceil(MIN_COLS * cell.width + pad('Left') + pad('Right') + TEXT_GUTTER_PX),
+    h: Math.ceil(MIN_ROWS * cell.height + pad('Top') + pad('Bottom') + barH),
+  };
 }
 
 /** A new pane's leaf in `parentContainer`, its session `sessionId` running `shellPath`, started as `opts` says. */

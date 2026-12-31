@@ -183,7 +183,7 @@ export function wireSettingsChanges(ctx: WindowContext): void {
     tabManager.applyTabLook();
     tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolorActivity();
-    tabManager.applyFocusSizes();
+    tabManager.applyMaximize();
     settingsPanel.loadValues(settings);
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maximizeLayout, minSize, type MaxNode } from '../src/maximize-layout';
+import { maximizeLayout, type MaxNode } from '../src/maximize-layout';
 
 const leaf = (id: string, minW = 60, minH = 80): MaxNode => ({ kind: 'leaf', id, minW, minH });
 const split = (direction: 'horizontal' | 'vertical', sizes: number[], children: MaxNode[]): MaxNode => ({ kind: 'split', direction, sizes, children });
@@ -29,7 +29,6 @@ describe('maximizeLayout', () => {
   it('a subtree off the path needs its children\'s minimums summed along the axis', () => {
     // [A | (C | D)], focus A: the right part is at least C + divider + D wide.
     const root = split('vertical', [0.5, 0.5], [leaf('A'), split('vertical', [0.5, 0.5], [leaf('C', 60), leaf('D', 70)])]);
-    expect(minSize(root.kind === 'split' ? root.children[1]! : root, 4)).toEqual({ w: 134, h: 80 });
     const [outer, inner] = maximizeLayout(root, 'A', 1000, 500, 4);
     close(outer!, [(996 - 134) / 996, 134 / 996]);
     // Off the path: its own split keeps the user's sizes.

@@ -12,7 +12,7 @@ export type MaxNode =
   | { kind: 'split'; direction: 'horizontal' | 'vertical'; sizes: number[]; children: MaxNode[] };
 
 /** The least size of `node`: a split's children's along its axis, dividers `divider` px wide between them, and the largest across. */
-export function minSize(node: MaxNode, divider: number): { w: number; h: number } {
+function minSize(node: MaxNode, divider: number): { w: number; h: number } {
   if (node.kind === 'leaf') return { w: node.minW, h: node.minH };
   const sizes = node.children.map((c) => minSize(c, divider));
   const between = divider * Math.max(0, node.children.length - 1);

@@ -21,6 +21,9 @@
 .split-divider.vertical { cursor: col-resize; }
 .split-divider.horizontal { cursor: row-resize; }
 .split-divider:hover { background: var(--tp-blue); }
+/* Maximize Focused Pane on (split-view.ts): the dividers are not dragged, so they show no resize cursor or hover. */
+.split-view-locked .split-divider { cursor: default; }
+.split-view-locked .split-divider:hover { background: var(--tp-surface0); }
 
 .split-view-leaf {
   flex: 1;

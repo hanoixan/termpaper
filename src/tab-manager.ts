@@ -752,8 +752,8 @@ export class TabManager {
     }
   }
 
-  /** Re-apply the focused pane's minimum size in every tab, after the settings changed. */
-  applyFocusSizes(): void {
-    for (const tab of this.tabs.values()) tab.viewTree.applyFocusSizes();
+  /** Maximize Focused Pane's sizes worked out again in every tab, after the settings changed (the panes' fonts, padding and bars are their minimums). */
+  applyMaximize(): void {
+    for (const tab of this.tabs.values()) tab.viewTree.applyMaximize();
   }
 }

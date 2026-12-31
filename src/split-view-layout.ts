@@ -60,8 +60,10 @@ export function replaceChild(parent: SplitNode, oldChild: ViewNode, newChild: Vi
  * side left smaller than MIN_PANE_SHARE closes its first pane (`removeLeaf`). `signal` ends a drag
  * under way (the tab ends).
  */
-export function wireDivider(node: SplitNode, divider: HTMLElement, signal: AbortSignal, removeLeaf: (leaf: ViewLeaf) => void): void {
+export function wireDivider(node: SplitNode, divider: HTMLElement, signal: AbortSignal, removeLeaf: (leaf: ViewLeaf) => void, locked: () => boolean = () => false): void {
   divider.addEventListener('mousedown', (e) => {
+    // Maximize Focused Pane on: the sizes shown are not the user's to drag.
+    if (locked()) return;
     const dividerIdx = node.dividers.indexOf(divider);
     if (dividerIdx < 0) return;
     e.preventDefault();
