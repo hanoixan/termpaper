@@ -472,7 +472,7 @@ pub fn save_and_quit(app: &tauri::AppHandle) {
     UPDATING.store(true, Ordering::SeqCst);
     write_marker(app);
     #[cfg(windows)]
-    if hand_on(app, false) {
+    if matches!(hand_on(app, false, false), HandOn::Handed) {
         app.exit(0);
         return;
     }
@@ -528,35 +528,54 @@ fn undo_exec(app: &tauri::AppHandle, hand: crate::restart::HandOver) {
     let _ = app.emit("restart-undone", ());
 }
 
+/// What became of a hand-over (`hand_on`).
+#[cfg(windows)]
+#[derive(Debug)]
+enum HandOn {
+    /// The holder has the shells.
+    Handed,
+    /// There were no shells to keep.
+    Nothing,
+    /// The holder could not take them, for this reason.
+    Failed(String),
+}
+
 /// Windows: every window saved and parked, and its shells handed to a holder (restart.rs, holder.rs),
 /// which keeps them for the next run (`start_now`: and starts it, once this one has gone). The marker
-/// names the windows to bring back. False if there were none to keep or the holder could not take
-/// them: the windows are then this run's again, as they were (saved: the caller goes on as before).
+/// names the windows to bring back. Unless `Handed` (none to keep, or the holder could not take them),
+/// the windows are this run's again, as they were (saved: the caller goes on as before). `even_empty`:
+/// with no shells the holder still takes the windows, and starts the next run (`start_now`).
 #[cfg(windows)]
-fn hand_on(app: &tauri::AppHandle, start_now: bool) -> bool {
+fn hand_on(app: &tauri::AppHandle, start_now: bool, even_empty: bool) -> HandOn {
     save_all_parking(app, false, true);
     let mut hand = crate::restart::collect(
         &app.state::<crate::tear_off::TearOffs>(),
         &app.state::<crate::session::SessionManager>(),
     );
-    if hand.sessions.is_empty() {
+    if hand.sessions.is_empty() && !even_empty {
         undo_hand_on(app, hand);
-        return false;
+        return HandOn::Nothing;
     }
-    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
-    hand.relaunch = Some(crate::restart::Relaunch {
-        exe: program(),
-        args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
-    });
+    hand.relaunch = Some(relaunch(app));
     match crate::holder::start(hand.clone(), start_now) {
-        Ok(()) => true,
+        Ok(()) => HandOn::Handed,
         Err(e) => {
             crate::applog::warn(&format!(
                 "restart: the shells could not be kept ({e}); they stay"
             ));
             undo_hand_on(app, hand);
-            false
+            HandOn::Failed(e)
         }
+    }
+}
+
+/// How the next run is started: this program, with this run's profile and focus.
+#[cfg(windows)]
+fn relaunch(app: &tauri::AppHandle) -> crate::restart::Relaunch {
+    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
+    crate::restart::Relaunch {
+        exe: program(),
+        args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
     }
 }
 
@@ -703,7 +722,7 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
 #[cfg(windows)]
 fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     write_marker(app);
-    if !hand_on(app, true) {
+    if !matches!(hand_on(app, true, false), HandOn::Handed) {
         return Err("Termpaper restarts through its installer here".into());
     }
     crate::applog::info(&format!(
@@ -957,7 +976,7 @@ pub async fn update_install(
         let saver = app.clone();
         // The shells go to a holder for the next run (`hand_on`); none, the windows still save.
         let handed = tauri::async_runtime::spawn_blocking(move || {
-            let handed = hand_on(&saver, false);
+            let handed = matches!(hand_on(&saver, false, false), HandOn::Handed);
             if !handed {
                 save_all(&saver, false);
             }
@@ -1007,9 +1026,7 @@ pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
     if !replaced_now(this_kind(), &version) {
         return Err("Termpaper's program has not been replaced".into());
     }
-    if UPDATING.swap(true, Ordering::SeqCst) {
-        return Err("an update is already under way".into());
-    }
+    restart_guard()?;
     let restarter = app.clone();
     tauri::async_runtime::spawn_blocking(move || restart(&restarter))
         .await
@@ -1017,9 +1034,64 @@ pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
         .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
 }
 
+/// Takes the one restart (or update) that may be under way: refused while another is.
+fn restart_guard() -> Result<(), String> {
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return Err("an update is already under way".into());
+    }
+    Ok(())
+}
+
+/// Settings' Restart Termpaper: the program started again with its windows and shells, no update
+/// needed. Never a restart that ends the shells while there are shells: if they cannot be kept, it
+/// fails and this run goes on.
+#[tauri::command]
+pub async fn app_restart(app: tauri::AppHandle) -> Result<(), String> {
+    restart_guard()?;
+    let restarter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || restart_any(&restarter))
+        .await
+        .map_err(|e| e.to_string())?
+        .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
+}
+
+/// Windows: as an update's restart, and without shells the holder still starts the next run (with an
+/// empty hand-over) once this one has gone.
+#[cfg(windows)]
+fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
+    write_marker(app);
+    match hand_on(app, true, true) {
+        HandOn::Handed => {}
+        HandOn::Nothing => return Err("Termpaper could not start again".into()),
+        HandOn::Failed(e) => return Err(format!("Termpaper could not keep its shells: {e}")),
+    }
+    crate::applog::info(&format!("restart: restarting {}", program().display()));
+    app.exit(0);
+    Ok(())
+}
+
+/// Linux and macOS: the update's restart, which keeps the shells (exec in place) and starts the
+/// program again without them only when there were none or the exec failed.
+#[cfg(unix)]
+fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
+    restart(app)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restart (an update's or the app's) never starts while one is under way, and leaves the flag set.
+    #[test]
+    fn a_restart_is_refused_while_one_is_under_way() {
+        UPDATING.store(true, Ordering::SeqCst);
+        assert_eq!(restart_guard(), Err("an update is already under way".to_string()));
+        assert!(UPDATING.load(Ordering::SeqCst));
+        UPDATING.store(false, Ordering::SeqCst);
+        assert_eq!(restart_guard(), Ok(()));
+        assert!(UPDATING.load(Ordering::SeqCst));
+        UPDATING.store(false, Ordering::SeqCst);
+    }
 
     /// An installed program's path, in this platform's own form.
     fn installed_exe() -> PathBuf {
