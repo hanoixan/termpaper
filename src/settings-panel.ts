@@ -28,6 +28,7 @@ import { buildStartupSection } from './settings-sections/startup';
 import { buildTabsSection } from './settings-sections/tabs';
 import { buildUpdatesSection } from './settings-sections/updates';
 import { buildWindowSection, type WindowLoaders } from './settings-sections/window';
+import { RESTART_BUTTON_ID } from './settings-sections/restart';
 
 /** What the sections show of the settings as loaded, in the order `loadValues` shows them. */
 interface SectionLoaders {
@@ -121,6 +122,7 @@ export class SettingsPanel {
       loaded: () => this.loaded,
       setLoaded: (settings) => { this.loaded = settings; },
       refreshSearch: () => this.refreshSearch(),
+      revealRestart: () => this.revealRestart(),
     };
 
     // The sections, in the owner's order (settings-order.md), each under its heading and named in the table
@@ -436,6 +438,15 @@ export class SettingsPanel {
   }
 
   /** The search emptied: every setting shows again. */
+  /** Startup's Restart Termpaper button shown (no search hiding it) and focused, not pressed. */
+  revealRestart(): void {
+    if (this.searchInput.value) this.clearSearch();
+    const button = this.el.querySelector<HTMLButtonElement>(`#${RESTART_BUTTON_ID}`);
+    if (!button) return;
+    button.scrollIntoView?.({ block: 'nearest' });
+    button.focus();
+  }
+
   private clearSearch(): void {
     this.searchInput.value = '';
     this.applySearch('');

@@ -100,7 +100,7 @@ describe('Settings\' pane bar', () => {
     const order = labels(panel);
     expect(order).not.toContain('Pane bar height');
     expect(order.indexOf('Show pane bar only on hover')).toBe(order.indexOf('Pane bar text size') + 1);
-    expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Focused pane min height') + 1);
+    expect(order.indexOf('Show Time Last Modified')).toBe(order.indexOf('Remember previous commands') + 1);
     expect(order.indexOf('Tab title size')).toBe(order.indexOf('Show Time Last Modified') + 1);
     expect(order).not.toContain('Pane shows change time');
     expect(panel.element.querySelector('input[data-setting="paneHeaderHeight"]')).toBeNull();

@@ -250,8 +250,8 @@ export function designMetrics() {
     paneBarHeight: header ? r1(header.getBoundingClientRect().height) : null,
     paneBarSizeOk: !!header && near(parseFloat(getComputedStyle(header).fontSize), paneHeaderMetrics(settings.paneBarTextSizePt).fontSize, 0.1)
       && near(header.getBoundingClientRect().height, paneHeaderMetrics(settings.paneBarTextSizePt).height),
-    // Show Time Last Modified last in Settings > Panes (settings-order.md), after Focused pane min height.
-    timeInPanes: labels.indexOf('Show Time Last Modified') === labels.indexOf('Focused pane min height') + 1,
+    // Show Time Last Modified last in Settings > Panes (settings-order.md), after Remember previous commands.
+    timeInPanes: labels.indexOf('Show Time Last Modified') === labels.indexOf('Remember previous commands') + 1,
     timeBoxOff: !!time && !time.checked,
   };
 }

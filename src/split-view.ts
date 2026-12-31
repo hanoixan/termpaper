@@ -8,8 +8,6 @@ import { invoke } from './invoke';
 import { getSettings } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes } from './layout';
-import { focusSizes } from './focus-size';
-import type { PathStep } from './focus-size';
 import type { LayoutNode } from './layout';
 import { openPaneConfig } from './pane-config';
 import { focusedFrameOf, releaseFrameHold } from './frame-focus';
@@ -41,10 +39,6 @@ export {
   capturePane, paneHistory,
   type LeafOptions, type SplitNode, type SplitViewCallbacks, type ViewLeaf, type ViewNode,
 } from './split-view-types';
-
-
-/** Shown sizes this close to the user's are the user's (rounding in the focus sizes). */
-const SIZE_EPSILON = 1e-9;
 
 // ---------------------------------------------------------------------------
 // SplitViewTree
@@ -97,32 +91,13 @@ export class SplitViewTree {
   }
 
   /**
-   * Show the focused pane at least the share of the tab set by the
-   * focusMinWidth and focusMinHeight settings, by showing the splits above it
-   * at other sizes. The user's sizes are left as they are.
+   * The sizes shown for the focused pane: none of their own yet, so every split shows the user's sizes.
    */
   applyFocusSizes(): void {
-    const { focusMinWidth, focusMinHeight } = getSettings();
-    const path: SplitNode[] = [];
-    const steps: PathStep[] = [];
-    if (focusMinWidth > 0 || focusMinHeight > 0) {
-      let child: ViewNode | null = this.__focusedLeaf;
-      while (child?.parent) {
-        const parent: SplitNode = child.parent;
-        const index = parent.children.indexOf(child);
-        if (index < 0 || parent.sizes.length !== parent.children.length) break;
-        path.unshift(parent);
-        steps.unshift({ direction: parent.direction, sizes: parent.sizes, index });
-        child = parent;
-      }
-    }
-    const shown = focusSizes(steps, focusMinWidth / 100, focusMinHeight / 100);
     const visit = (node: ViewNode | null): void => {
       if (!node || node.kind !== 'split') return;
-      const want = shown[path.indexOf(node)];
-      const next = want?.some((s, k) => Math.abs(s - nth(node.sizes, k)) > SIZE_EPSILON) ? want : undefined;
-      if (String(next) !== String(node.shown)) {
-        node.shown = next;
+      if (node.shown !== undefined) {
+        node.shown = undefined;
         applyLayout(node);
       }
       node.children.forEach(visit);

@@ -57,6 +57,8 @@ export interface SectionContext {
   setLoaded(settings: Settings): void;
   /** Rows shown or hidden: the search's dividers again (while searching), and the table of contents. */
   refreshSearch(): void;
+  /** Shows and focuses Startup's Restart Termpaper button (a search cleared first), without pressing it. */
+  revealRestart(): void;
 }
 
 /** Shows a section's settings as loaded (`SettingsPanel.loadValues`). */
