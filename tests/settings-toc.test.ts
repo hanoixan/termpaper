@@ -83,18 +83,19 @@ function settings(): { panel: SettingsPanel; view: HTMLElement; toc: HTMLElement
 const current = (toc: HTMLElement) => [...toc.querySelectorAll<HTMLElement>('.settings-toc-current')].map((e) => e.dataset.section);
 
 describe("Settings' table of contents", () => {
-  it('sits left of the settings, under the header, its column 98 px wide', () => {
+  it('sits left of the settings, under the header, its column 98 px and 2 characters wide, the sections in Global indented', () => {
     const { panel, toc, view } = settings();
     const main = panel.element.querySelector('.settings-main')!;
     expect([...main.children]).toEqual([toc, view]);
     expect(toc.tagName).toBe('NAV');
-    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*right: -370px;[^}]*width: 370px;/);
+    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*--tp-toc-width: calc\(98px \+ 2ch\);[^}]*right: calc\(-370px - 2ch\);[^}]*width: calc\(370px \+ 2ch\);/);
+    expect(css('settings.css')).toMatch(/\.settings-toc-item\[data-section="global"\] ~ \.settings-toc-item \{ padding-left: calc\(6px \+ 2ch\); \}/);
     expect(css('settings.css')).toMatch(/\.settings-toc, \.pane-config-toc \{[^}]*width: var\(--tp-toc-width, 98px\);/);
   });
 
   it('scrolls the section pressed to the top of the scroll view, and marks it', () => {
     const { view, toc, entry } = settings();
-    expect(current(toc)).toEqual(['this-window']);
+    expect(current(toc)).toEqual(['this-tab']);
     entry('tabs').click();
     expect(view.scrollTop).toBe(contentTop(view, 'tabs'));
     expect(current(toc)).toEqual(['tabs']);
@@ -111,7 +112,7 @@ describe("Settings' table of contents", () => {
     view.scrollTop = contentTop(view, 'colors') - 60;
     expect(current(toc)).toEqual(['font']);
     view.scrollTop = 0;
-    expect(current(toc)).toEqual(['this-window']);
+    expect(current(toc)).toEqual(['this-tab']);
   });
 
   it('marks the last section pressed though the view cannot scroll its heading to the top', () => {
@@ -129,7 +130,7 @@ describe("Settings' table of contents", () => {
   it('is reached by Tab, moved along by Up and Down, and Enter gives the keyboard to the section', () => {
     const { panel, view, toc, entry } = settings();
     panel.open();
-    const first = entry('this-window');
+    const first = entry('this-tab');
     expect(first.tabIndex).toBe(0);
     first.focus();
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));

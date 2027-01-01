@@ -12,7 +12,7 @@ import type { Updates } from '../src/updates';
  * as the table of contents and its heading have it, and its settings in order, each as its key and label.
  */
 const GLOBAL: [string, [string, string][]][] = [
-  ['This Window', [['maximizeFocusedPane', 'Maximize Focused Pane (This Window)']]],
+  ['This Tab', [['maximizeFocusedPane', 'Maximize Focused Pane (This Tab)']]],
   ['Global', []],
   ['Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
   ['Keyboard', [['keyBindingLists', 'Key bindings']]],
@@ -42,6 +42,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['focusOutlineStyle', 'Focus outline style'],
     ['focusOutlineColor', 'Focus outline color'], ['focusOutlineCustomColor', 'Focus outline custom color'], ['spawnBehavior', 'Spawn behavior'],
+    ['maximizeFocusedPaneByDefault', 'Maximize Focused Pane by Default'], ['minUnfocusedPaneSize', 'Minimum Unfocused Pane Size'],
   ]],
   ['Window', [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
@@ -54,7 +55,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
     ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
   ]],
-  ['About Termpaper', []],
+  ['About', []],
 ];
 
 const PANE: [string, [string, string][]][] = [

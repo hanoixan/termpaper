@@ -28,13 +28,13 @@ function panel(): SettingsPanel {
 
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 
-describe("Settings' About Termpaper section", () => {
+describe("Settings' About section", () => {
   it('is the last section (no experimental flags declared), with the version, the copyright and the license', () => {
     const p = panel();
     const groups = [...p.element.querySelectorAll<HTMLElement>('.settings-group')];
     const about = groups[groups.length - 1]!;
     expect(about.dataset.section).toBe('about');
-    expect(about.querySelector('.settings-group-heading')!.textContent).toBe('About Termpaper');
+    expect(about.querySelector('.settings-group-heading')!.textContent).toBe('About');
     expect(about.textContent).toContain(`Termpaper ${__APP_VERSION__}`);
     expect(about.textContent).toContain('Copyright 2026 Sean Dunn');
     expect(about.textContent).toContain('MIT OR Apache-2.0');

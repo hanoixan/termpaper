@@ -5,6 +5,10 @@ import {
   setPlatformScrollBar, setWindowMaximized, thumbGeometry, trackInsets, watchScale,
 } from '../src/scroll-bar';
 
+/** How far a clipped screen is moved (terminal-screen.ts `clipOffsetPx`): 0 unless a test moves it. */
+const clipOffset = vi.hoisted(() => ({ x: 0, y: 0 }));
+vi.mock('../src/terminal-screen', async (original) => ({ ...(await original<object>()), clipOffsetPx: () => clipOffset }));
+
 describe('the scroll bar width', () => {
   it('is whole px from 2 to 16', () => {
     expect(clampWidth(17)).toBe(16);
@@ -478,7 +482,16 @@ describe('a pane\'s scroll bar over a clipped screen (Maximize Focused Pane)', (
       expect(bar.element.style.top).toBe('600px');
       const thumb = bar.element.querySelector<HTMLElement>('.pane-scroll-bar-thumb')!;
       expect(parseFloat(thumb.style.top) + parseFloat(thumb.style.height)).toBeLessThanOrEqual(100);
+      // Output moved the screen to show its lowest text (terminal-screen.ts): the track follows at once.
+      clipOffset.x = 100;
+      clipOffset.y = 200;
+      for (const fn of fake.listeners) fn();
+      vi.advanceTimersByTime(20);
+      expect(bar.element.style.right).toBe('500px');
+      expect(bar.element.style.top).toBe('400px');
     } finally {
+      clipOffset.x = 0;
+      clipOffset.y = 0;
       bar.dispose();
       box.remove();
       vi.restoreAllMocks();

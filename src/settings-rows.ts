@@ -11,7 +11,7 @@ import { isDragging, wireSlider } from './slider';
 import { platformScrollBar } from './scroll-bar';
 import type { SettingsToc } from './settings-toc';
 import type { Updates } from './updates';
-import type { ThisWindowSettings } from './settings-sections/this-window';
+import type { ThisTabSettings } from './settings-sections/this-tab';
 
 /** The settings whose value is of type `T`. */
 export type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -45,8 +45,8 @@ export interface PanelPlatform {
   backgroundRetry?: () => void;
   /** Why Screen space cannot be had here (Wayland without KWin; screen-space.ts), or none: it can. */
   screenSpaceOff?: string | null;
-  /** This window's own settings (Settings' This Window part); none: shown off and disabled. */
-  thisWindow?: ThisWindowSettings;
+  /** The selected tab's own settings (Settings' This Tab part); none: shown off and disabled. */
+  thisTab?: ThisTabSettings;
 }
 
 /** What a section's builder has: the rows to build with, and the panel's state it needs. */
@@ -62,6 +62,8 @@ export interface SectionContext {
   refreshSearch(): void;
   /** Shows and focuses Startup's Restart Termpaper button (a search cleared first), without pressing it. */
   revealRestart(): void;
+  /** Shows and focuses setting `key`'s control (a search cleared first), without changing it. */
+  revealSetting(key: keyof Settings): void;
 }
 
 /** Shows a section's settings as loaded (`SettingsPanel.loadValues`). */
@@ -75,7 +77,7 @@ interface SliderFormat {
 
 /** The checkboxes `loadCheckboxes` shows (the platform's and the sections' own are shown by them). */
 const CHECKBOXES = [
-  'windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'includeRcs',
+  'windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'includeRcs', 'maximizeFocusedPaneByDefault',
   'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized',
   'showTabActivity', 'equalizePanes', 'backgroundPageNetwork', 'backgroundSound', 'backgroundSoftwareGl',
 ] as const;

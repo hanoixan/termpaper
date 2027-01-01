@@ -19,6 +19,7 @@ import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { reapplySettings, computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
+import { BarTitle } from './bar-title';
 import { CommandHistory } from './command-history';
 import { CommandBlocks } from './command-blocks';
 import { CommandBlockView } from './command-block-view';
@@ -62,7 +63,7 @@ import { ScrollbackStore } from './scrollback-store';
 import { storeRows } from './scrollback';
 import { bindings } from './key-bindings';
 import { clipboardAction, copyFrom, copyOfNow, hasSelectionIn, isTerminalInput, keysPlatform, macClicks, typingTerminal } from './split-view-keys';
-import { leafStartup, paneTitle, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
+import { barTitle, leafStartup, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
 
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
@@ -99,30 +100,34 @@ export interface LeafHost {
   paneZoomed(): void;
 }
 
-/** The least a pane may be shown at with Maximize Focused Pane on: rows and columns of its own cells. */
-const MIN_ROWS = 4;
-const MIN_COLS = 6;
-/** A cell's size before the terminal has measured one: about a 14px font's. */
-const UNMEASURED_CELL = { width: 8, height: 17 };
-
 /**
- * A pane's least size in px with Maximize Focused Pane on (maximize-layout.ts): MIN_ROWS by MIN_COLS of its
- * own cells (its font, a zoomed one included), with its text's padding, the scroll bar's gutter and its bar.
+ * A pane's least size in px with Maximize Focused Pane on (maximize-layout.ts): `minPx` (Settings' Minimum
+ * Unfocused Pane Size) of text across and down, with its text's padding, the scroll bar's gutter and its bar,
+ * and never narrower than its bar's gear.
  */
-export function minPanePx(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number } {
-  const cell = cellMetrics(leaf.terminal) ?? UNMEASURED_CELL;
+export function minPanePx(leaf: Pick<ViewLeaf, 'terminal' | 'container'>, minPx: number): { w: number; h: number } {
   const extra = overhead(leaf);
-  return { w: Math.ceil(MIN_COLS * cell.width + extra.w), h: Math.ceil(MIN_ROWS * cell.height + extra.h) };
+  return { w: Math.ceil(Math.max(minPx + extra.w, extra.barControls)), h: Math.ceil(minPx + extra.h) };
 }
 
-/** What a pane's box has besides its cells: its text's padding and the scroll bar's gutter across, its bar and padding down. */
-function overhead(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number } {
+/**
+ * What a pane's box has besides its text: its text's padding and the scroll bar's gutter across, its bar and
+ * padding down (a bar shown only on hover too: it needs the room when shown), and its bar's gear with the
+ * bar's padding (`barControls`).
+ */
+function overhead(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number; barControls: number } {
   const text = leaf.terminal.element;
   const style = text ? getComputedStyle(text) : null;
   const pad = (side: 'Left' | 'Right' | 'Top' | 'Bottom') => parseFloat(style?.[`padding${side}`] ?? '') || 0;
   const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
-  const barH = bar && getComputedStyle(bar).position !== 'absolute' ? bar.offsetHeight : 0;
-  return { w: pad('Left') + pad('Right') + TEXT_GUTTER_PX, h: pad('Top') + pad('Bottom') + barH };
+  const barStyle = bar ? getComputedStyle(bar) : null;
+  const barPad = (parseFloat(barStyle?.paddingLeft ?? '') || 0) + (parseFloat(barStyle?.paddingRight ?? '') || 0);
+  const gear = bar?.querySelector<HTMLElement>('.pane-header-gear')?.offsetWidth ?? 0;
+  return {
+    w: pad('Left') + pad('Right') + TEXT_GUTTER_PX,
+    h: pad('Top') + pad('Bottom') + (bar?.offsetHeight ?? 0),
+    barControls: bar ? gear + barPad : 0,
+  };
 }
 
 /** The screen a box `w` x `h` px fits for this pane (its cells, padding, gutter and bar), or null before its cells are measured. */
@@ -266,6 +271,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
   // The commands typed at its prompt, while Settings' Remember previous commands is on.
   const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
+  // What its bar says: the running command, or its program's title (bar-title.ts); its own reader of the marks.
+  const barTitleOf = new BarTitle(terminal, () => lastCommand.command, () => withLeaf((leaf) => setPaneHeaderTitle(header, barTitle(leaf)), undefined));
   // Each command as a block (experimental: command-blocks.ts): absent while its flag is off.
   const commandBlocks = isExperimentalEnabled('commandBlocks')
     ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
@@ -433,6 +440,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     outputPlace: () => output.place(),
     lastCommand,
     commandHistory,
+    barTitle: barTitleOf,
     ...(commandBlocks ? { commandBlocks } : {}),
     ...(recipes ? { recipes } : {}),
     backdrop,
@@ -452,7 +460,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   };
   made = true;
 
-  setPaneHeaderTitle(header, paneTitle(leaf));
+  setPaneHeaderTitle(header, barTitle(leaf));
   header.el.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     requestAnimationFrame(() => terminal.focus());
@@ -463,7 +471,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     }
   });
   const titleHandlers = wireTitleHandlers(leaf, () => {
-    setPaneHeaderTitle(header, paneTitle(leaf));
+    setPaneHeaderTitle(header, barTitle(leaf));
     host.callbacks.onLeafTitleChanged(leaf);
   });
 
@@ -500,6 +508,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     xtversion,
     lastCommand,
     commandHistory,
+    barTitleOf,
     ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
     ...(recipes ? [recipes] : []),
     ...(leaf.hints ? [leaf.hints] : []),

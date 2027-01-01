@@ -49,13 +49,15 @@ export function makeWindowContext(tabs: TabsContext): WindowContext {
     // Settings' Load again for a background page that could not be opened, or was left out for safety.
     backgroundRetry: () => backgroundPage.apply(getSettings(), true),
     screenSpaceOff: platform.screenSpaceOff ?? null,
-    // Settings' This Window: this window's own, held by its tabs and saved with its session.
-    thisWindow: {
+    // Settings' This Tab: the selected tab's own, saved with it in the window's session.
+    thisTab: {
       maximizeFocusedPane: () => tabManager.maximizeFocusedPane,
       setMaximizeFocusedPane: (on) => tabManager.setMaximizeFocusedPane(on),
     },
   });
   document.body.appendChild(settingsPanel.element);
+  // Another tab selected: This Tab shows its values.
+  tabManager.onTabSwitch(() => settingsPanel.loadThisTab());
   settingsPanel.loadValues(getSettings());
 
   // The background webpage (Settings' Background type: Webpage): one frame behind every pane of the window.

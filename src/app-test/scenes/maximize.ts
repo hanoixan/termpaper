@@ -1,18 +1,20 @@
 /**
- * maximizeFocusedPane: Settings' This Window > Maximize Focused Pane (split-view.ts, terminal-screen.ts), in
+ * maximizeFocusedPane: Settings' This Tab > Maximize Focused Pane (split-view.ts, terminal-screen.ts), in
  * the real layout, panes [A | (B over C)].
  *
  * - On, the focused pane's screen is what fits its box, and A, off the focus path, is at its minimum width.
  * - A focus change resizes only the pane given focus: the others keep their screens (their boxes shrank,
  *   or kept their size), so their programs don't redraw.
- * - A pane smaller than its screen shows its lower-left corner (class `screen-clipped`), its scroll bar
- *   at the box's right edge.
+ * - A pane smaller than its screen (class `screen-clipped`) shows its lowest text, its scroll bar at the
+ *   box's right edge.
+ * - It is the tab's own: a new tab has it off (Maximize Focused Pane by Default off), and this one keeps it.
  * - Off, no split keeps shown sizes, every screen fits its box again, and none is clipped.
  */
 import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, SETTLE, sleep } from '../app';
 import type { SplitNode, ViewLeaf, ViewNode } from '../../split-view';
 import { dimsForBox, minPanePx } from '../../split-view-leaf';
+import { getSettings } from '../../settings';
 
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 /** A screen may be a cell off what its box fits: the box's px rounded, the scroll bar's gutter. */
@@ -49,7 +51,7 @@ export async function maximizeFocusedPane(ctx: Ctx): Promise<SceneResult> {
       const off = fitsBox(b);
       c.ok(off === null, `B: ${off}`);
       const width = a.container.getBoundingClientRect().width;
-      const min = minPanePx(a).w;
+      const min = minPanePx(a, getSettings().minUnfocusedPaneSize).w;
       c.ok(width <= min + MIN_SLACK_PX && width >= min - 1, `A is ${width} px wide, its minimum ${min}`);
       c.note(`A ${Math.round(width)} px (min ${min}), B ${b.terminal.cols}x${b.terminal.rows}`);
     });
@@ -76,6 +78,39 @@ export async function maximizeFocusedPane(ctx: Ctx): Promise<SceneResult> {
         c.ok(r0.top >= b0.top - 1, `A's scroll bar starts at ${Math.round(r0.top)}, above its box (${Math.round(b0.top)})`);
       }
       c.ok(cc.container.querySelector('.screen-clipped') === null, 'C, focused, is clipped');
+    });
+
+    await c.step("a clipped pane's lowest text row is in its box", async () => {
+      const box = a.container.querySelector<HTMLElement>('.screen-clipped');
+      const el = a.terminal.element;
+      const cell = a.terminal.cellSize()?.css;
+      if (!box || !el || !cell) return c.ok(false, 'A has no clipped box to look at');
+      const buffer = a.terminal.buffer.active;
+      let lowest = -1;
+      for (let y = a.terminal.rows - 1; y >= 0 && lowest < 0; y--) {
+        if (buffer.getLine(buffer.baseY + y)?.translateToString(true).trim()) lowest = y;
+      }
+      if (lowest < 0) return c.ok(false, "A's screen is blank");
+      const top = el.getBoundingClientRect().top + (parseFloat(getComputedStyle(el).paddingTop) || 0) + lowest * cell.height;
+      const b0 = box.getBoundingClientRect();
+      c.ok(top >= b0.top - 2 && top + cell.height <= b0.bottom + 2, `A's row ${lowest} is at ${Math.round(top)}, its box ${Math.round(b0.top)} to ${Math.round(b0.bottom)}`);
+    });
+
+    await c.step("it is this tab's own: a new tab has it off, this one keeps it", async () => {
+      const mine = ctx.tm.activeTab!;
+      await ctx.tm.createTab(null, 'cmd');
+      const other = ctx.tm.activeTab!;
+      try {
+        c.ok(other !== mine, 'no new tab was opened');
+        c.ok(!ctx.tm.maximizeFocusedPane, 'the new tab has it on');
+        ctx.tm.switchTab(mine);
+        c.ok(ctx.tm.maximizeFocusedPane, 'this tab lost it');
+      } finally {
+        if (other !== mine) await ctx.tm.closeTab(other);
+        ctx.tm.switchTab(mine);
+        tree.focusPane(cc.paneId);
+        await sleep(SETTLE.nothingHappens);
+      }
     });
 
     await c.step('off: the sizes as set, every screen fits its box', async () => {

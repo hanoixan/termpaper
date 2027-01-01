@@ -45,7 +45,7 @@ export {
 /** A tab's tree as Maximize Focused Pane's layout reads it: each pane with its least size. */
 function maxNode(node: ViewNode): MaxNode {
   if (node.kind === 'leaf') {
-    const min = minPanePx(node);
+    const min = minPanePx(node, getSettings().minUnfocusedPaneSize);
     return { kind: 'leaf', id: node.paneId, minW: min.w, minH: min.h };
   }
   return { kind: 'split', direction: node.direction, sizes: node.sizes, children: node.children.map(maxNode) };
@@ -107,7 +107,7 @@ export class SplitViewTree {
     if (changed) this.callbacks.onFocusedLeafChanged(leaf);
   }
 
-  /** Maximize Focused Pane (the window's This Window setting): on, the focused pane is shown as large as the others allow. */
+  /** Maximize Focused Pane (the tab's This Tab setting): on, the focused pane is shown as large as the others allow. */
   get maximizeFocused(): boolean { return this._maximize; }
 
   /** Maximize Focused Pane on or off: the sizes shown are worked out again, and resizing is locked while it is on. */
