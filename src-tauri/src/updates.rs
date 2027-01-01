@@ -414,7 +414,6 @@ fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
 }
 
 /// The marker taken back: an update that did not happen restores nothing at the next start.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn remove_marker(app: &tauri::AppHandle) {
     if let Some(dir) = data_dir(app) {
         match std::fs::remove_file(dir.join(MARKER)) {
@@ -1060,21 +1059,31 @@ pub async fn app_restart(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(windows)]
 fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
     write_marker(app);
-    match hand_on(app, true, true) {
-        HandOn::Handed => {}
-        HandOn::Nothing => return Err("Termpaper could not start again".into()),
-        HandOn::Failed(e) => return Err(format!("Termpaper could not keep its shells: {e}")),
+    let failed = match hand_on(app, true, true) {
+        HandOn::Handed => None,
+        HandOn::Nothing => Some("Termpaper could not start again".to_string()),
+        HandOn::Failed(e) => Some(format!("Termpaper could not keep its shells: {e}")),
+    };
+    if let Some(why) = failed {
+        // This run goes on: the next start restores nothing it did not save itself.
+        remove_marker(app);
+        return Err(why);
     }
     crate::applog::info(&format!("restart: restarting {}", program().display()));
     app.exit(0);
     Ok(())
 }
 
-/// Linux and macOS: the update's restart, which keeps the shells (exec in place) and starts the
-/// program again without them only when there were none or the exec failed.
+/// Linux and macOS: the program executed in place, shells or none (restart.rs), so the same process
+/// comes back. It returns only if the program could not be executed: nothing was ended then (the
+/// windows and shells are back as they were), and the restart fails rather than start a new process,
+/// which would end the shells.
 #[cfg(unix)]
 fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
-    restart(app)
+    write_marker(app);
+    let why = exec_with_shells(app, &exec_target(), true);
+    remove_marker(app);
+    Err(format!("Termpaper could not start again: {why}"))
 }
 
 #[cfg(test)]
