@@ -7,7 +7,7 @@ import { parseSettings } from '../src/settings';
 
 function panel(on = false) {
   const thisWindow = { maximizeFocusedPane: vi.fn(() => on), setMaximizeFocusedPane: vi.fn((v: boolean) => { on = v; }) };
-  const p = new SettingsPanel(vi.fn(), { thisWindow });
+  const p = new SettingsPanel(vi.fn(), { windowOpacity: true, thisWindow });
   p.loadValues(parseSettings('{}'));
   return { p, thisWindow };
 }

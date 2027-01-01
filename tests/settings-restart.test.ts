@@ -8,8 +8,8 @@ import { parseSettings } from '../src/settings';
 
 const settings = () => parseSettings('{}');
 
-function panel(opts: ConstructorParameters<typeof SettingsPanel>[1] = {}): SettingsPanel {
-  const p = new SettingsPanel(vi.fn(), opts);
+function panel(opts: Partial<ConstructorParameters<typeof SettingsPanel>[1]> = {}): SettingsPanel {
+  const p = new SettingsPanel(vi.fn(), { windowOpacity: true, ...opts });
   document.body.appendChild(p.element);
   p.loadValues(settings());
   return p;
