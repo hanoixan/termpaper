@@ -469,10 +469,28 @@ pub fn watch(window: tauri::WebviewWindow, on: bool) {
 
 /// Every watch script this process loaded, unloaded now, before it ends (its `RunEvent::Exit`), and
 /// taken off the list (`linux::list`). Nothing without KWin.
-pub fn unload_all_watches() {
+/// The windows that were watched, for `watch_again`.
+pub fn unload_all_watches() -> Vec<String> {
     #[cfg(target_os = "linux")]
     if here() {
-        linux::unload_all();
+        return linux::unload_all();
+    }
+    Vec::new()
+}
+
+/// Termpaper goes on after `unload_all_watches` (a restart in place whose exec failed): the windows
+/// `labels` that are still open are watched again. Nothing without KWin.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn watch_again(app: &tauri::AppHandle, labels: Vec<String>) {
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        for label in labels {
+            if let Some(window) = app.get_webview_window(&label) {
+                watch(window, true);
+            }
+        }
     }
 }
 
@@ -1033,8 +1051,9 @@ mod linux {
         }
     }
 
-    /// Every watch script of this process, unloaded now and taken off the list (its end).
-    pub fn unload_all() {
+    /// Every watch script of this process, unloaded now and taken off the list (its end): the windows
+    /// that were watched.
+    pub fn unload_all() -> Vec<String> {
         let me = std::process::id();
         let labels: Vec<String> = {
             let mut reports = crate::session::lock(&REPORTS);
@@ -1066,6 +1085,7 @@ mod linux {
                 plugins.len()
             ));
         }
+        labels
     }
 
     /// Whether process `pid` is a running Termpaper.
