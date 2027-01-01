@@ -5,7 +5,8 @@
  * - On, the focused pane's screen is what fits its box, and A, off the focus path, is at its minimum width.
  * - A focus change resizes only the pane given focus: the others keep their screens (their boxes shrank,
  *   or kept their size), so their programs don't redraw.
- * - A pane smaller than its screen shows its lower-left corner (class `screen-clipped`).
+ * - A pane smaller than its screen shows its lower-left corner (class `screen-clipped`), its scroll bar
+ *   at the box's right edge.
  * - Off, no split keeps shown sizes, every screen fits its box again, and none is clipped.
  */
 import type { SceneResult } from '../../harness/runner';
@@ -66,6 +67,14 @@ export async function maximizeFocusedPane(ctx: Ctx): Promise<SceneResult> {
 
     await c.step('a pane smaller than its screen shows its lower-left', async () => {
       c.ok(a.container.querySelector('.screen-clipped') !== null, 'A is not clipped');
+      // The scroll bar keeps to A's box: its right edge at the box's, its top inside it.
+      const box = a.container.querySelector<HTMLElement>('.screen-clipped');
+      const bar = a.container.querySelector<HTMLElement>('.pane-scroll-bar');
+      if (box && bar) {
+        const [b0, r0] = [box.getBoundingClientRect(), bar.getBoundingClientRect()];
+        c.ok(Math.abs(r0.right - b0.right) <= 2, `A's scroll bar ends at ${Math.round(r0.right)}, its box at ${Math.round(b0.right)}`);
+        c.ok(r0.top >= b0.top - 1, `A's scroll bar starts at ${Math.round(r0.top)}, above its box (${Math.round(b0.top)})`);
+      }
       c.ok(cc.container.querySelector('.screen-clipped') === null, 'C, focused, is clipped');
     });
 
