@@ -408,7 +408,9 @@ export class TabManager {
     tab.viewTree.detach();
     tab.tabGlyph.dispose();
 
-    if (this.view.viewedTabId === tabId) this.view.viewedTabId = null;
+    // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
+    // again (left unseen under the view, it stayed so whatever the window did after).
+    if (this.view.viewedTabId === tabId) this.view.endForSwitch();
     this.fits.unwatch(tab.tabElement);
     tab.container.remove();
     tab.tabElement.remove();
@@ -670,7 +672,9 @@ export class TabManager {
     // Disposing the tree closes its panes' sessions.
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
-    if (this.view.viewedTabId === tabId) this.view.viewedTabId = null;
+    // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
+    // again (left unseen under the view, it stayed so whatever the window did after).
+    if (this.view.viewedTabId === tabId) this.view.endForSwitch();
     this.fits.unwatch(tab.tabElement);
     if (this.tooltip.tabId === tabId) this.tooltip.hide();
     tab.container.remove();
