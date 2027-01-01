@@ -128,6 +128,16 @@ describe('updates', () => {
     expect(states[states.length - 1]).toBe('installing');
   });
 
+  it("includes release candidates in a check only with Settings' Include RCs on, off by default", async () => {
+    expect(parseSettings('{}').includeRcs).toBe(false);
+    expect(parseSettings('{"includeRcs":true}').includeRcs).toBe(true);
+    for (const on of [false, true]) {
+      const { call } = fakeInvoke({ update_status: installed, update_check: null });
+      await new Updates(call, () => on).check();
+      expect((call as unknown as ReturnType<typeof vi.fn>).mock.calls.find((c) => c[0] === 'update_check')).toEqual(['update_check', { includeRcs: on }]);
+    }
+  });
+
   it('never asks the endpoint from a copy the installer did not install', async () => {
     const { call, calls } = fakeInvoke({ update_status: notUpdater('none', 'windows') });
     await new Updates(call).check();

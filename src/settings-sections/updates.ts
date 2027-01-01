@@ -1,5 +1,5 @@
 /**
- * Settings' Updates section (updates.ts): the check at start, and a row saying where this copy stands, with
+ * Settings' Updates section (updates.ts): the check at start, whether release candidates are offered, and a row saying where this copy stands, with
  * Check now or Install and restart, or Restart once a newer program is installed over this one. Shown on
  * the platforms with installers (Windows, Linux, macOS).
  */
@@ -12,6 +12,7 @@ export function buildUpdatesSection({ rows, refreshSearch }: SectionContext, upd
   parent.classList.add('settings-updates-section');
   parent.hidden = true;
   rows.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start');
+  rows.addCheckbox(parent, 'includeRcs', 'Include RCs');
   const row = document.createElement('div');
   row.className = 'settings-row settings-updates';
   const text = document.createElement('span');
