@@ -174,6 +174,8 @@ export class TabPersistence {
       let tabId: string;
       try {
         tabId = this.host.setupTab(tab.shellName, (tree) => {
+          // As the tab was saved, whatever Maximize Focused Pane by Default says.
+          tree.setMaximizeFocused(tab.maximizeFocusedPane === true);
           tree.buildLayout(tab.root, sessions, scrollback, runCommands);
           if (tab.focusedPane) tree.focusPane(tab.focusedPane);
         });

@@ -15,6 +15,7 @@ import { timed } from './frame-trace';
 import { isExperimentalEnabled } from './experimental';
 import { getSettings } from './settings';
 import { memoryRows } from './scrollback';
+import { applyScreen, replaceClipped, type ScreenRule } from './terminal-screen';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -100,6 +101,8 @@ export function createTerminal(
   encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean,
   /** The color overrides as a color transform (settings.ts terminalColorTransform), set before the renderer is made. */
   colorTransform?: (rgb: number) => number,
+  /** How the screen follows the box (terminal-screen.ts), asked at each fit; fitted when not given. */
+  screenRule?: () => ScreenRule,
 ): {
   terminal: Terminal;
   /** The pane's renderer: WebGL, recreated after a lost context, released while its tab is hidden. */
@@ -147,9 +150,20 @@ export function createTerminal(
   const renderer = attachRenderer(terminal, { transparent: transparentBackground });
 
   // Disconnected with the terminal: addons are disposed with it.
-  const fitting = observeFit(container, () => fitAddon.fit());
+  const fitting = observeFit(container, () => {
+    const proposed = fitAddon.proposeDimensions();
+    if (!proposed || Number.isNaN(proposed.cols) || Number.isNaN(proposed.rows)) return;
+    applyScreen(terminal, proposed, screenRule?.() ?? { fitting: true });
+  });
   terminal.loadAddon({ activate: () => {}, dispose: fitting.dispose });
   fitting.fit();
+  // A clipped screen (Maximize Focused Pane) placed again for its new text, at most once a frame.
+  let placeDue = 0;
+  const clippedText = terminal.onWriteParsed(() => {
+    if (placeDue || !terminal.element?.parentElement?.classList.contains('screen-clipped')) return;
+    placeDue = requestAnimationFrame(() => { placeDue = 0; replaceClipped(terminal); });
+  });
+  terminal.loadAddon({ activate: () => {}, dispose: () => { clippedText.dispose(); if (placeDue) cancelAnimationFrame(placeDue); } });
 
   return { terminal, renderer, fit: fitting.fit, holdFit: fitting.hold };
 }

@@ -21,6 +21,7 @@ import type { ScrollbackStore } from './scrollback-store';
 import type { FindBar } from './find-bar';
 import { LastCommand } from './last-command';
 import { CommandHistory } from './command-history';
+import type { BarTitle } from './bar-title';
 import type { CommandBlockView } from './command-block-view';
 import type { RecipeRunner } from './recipes/runner';
 import type { HintMode } from './hints/hint-mode';
@@ -75,6 +76,8 @@ export interface ViewLeaf extends PaneMeta {
   fit: () => void;
   /** Ctrl+wheel and font size key zoom for this pane, in points relative to the Settings font size. */
   fontOffset: number;
+  /** After a zoom: its tree lays the window out again (Maximize Focused Pane's minimums follow the font). */
+  zoomed?: () => void;
   /** Its font size keys (keys/font-keys.ts): Ctrl++, Ctrl+- and Ctrl+0, Cmd's on macOS. */
   fontKeys: FontKeys;
   /** Its copy and paste keys (keys/clipboard-keys.ts): Settings > Keyboard's Copy and Paste lists, their defaults the platform's. */
@@ -97,6 +100,8 @@ export interface ViewLeaf extends PaneMeta {
   lastCommand: LastCommand;
   /** The commands typed at its prompt, the newest first, saved with the pane (command-history.ts). */
   commandHistory: CommandHistory;
+  /** What its bar says, where its shell marks its commands (bar-title.ts). */
+  barTitle: Pick<BarTitle, 'text'>;
   /** Its commands as blocks (experimental `commandBlocks`, command-block-view.ts); absent while the flag is off. */
   commandBlocks?: CommandBlockView;
   /** Runs recipes at its prompt (experimental `recipes`, recipes/runner.ts); absent while the flag is off. */
@@ -264,7 +269,12 @@ function shellDisplayName(shellPath: string | null): string {
   return shellCommandOf(shellPath).replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
 }
 
-/** The pane's title on its bar: its tab title, else what its shell and folder say (titles.ts). */
+/** The pane's bar: its running command or its program's title (bar-title.ts), else its `paneTitle`. */
+export function barTitle(leaf: ViewLeaf): string {
+  return leaf.barTitle.text ?? paneTitle(leaf);
+}
+
+/** The pane's title as its tab has it: its tab title, else what its shell and folder say (titles.ts). */
 export function paneTitle(leaf: ViewLeaf): string {
   return tabLabel({ shell: shellDisplayName(leaf.shellPath), cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
 }

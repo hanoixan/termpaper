@@ -5,6 +5,10 @@ import {
   setPlatformScrollBar, setWindowMaximized, thumbGeometry, trackInsets, watchScale,
 } from '../src/scroll-bar';
 
+/** How far a clipped screen is moved (terminal-screen.ts `clipOffsetPx`): 0 unless a test moves it. */
+const clipOffset = vi.hoisted(() => ({ x: 0, y: 0 }));
+vi.mock('../src/terminal-screen', async (original) => ({ ...(await original<object>()), clipOffsetPx: () => clipOffset }));
+
 describe('the scroll bar width', () => {
   it('is whole px from 2 to 16', () => {
     expect(clampWidth(17)).toBe(16);
@@ -450,5 +454,49 @@ describe('a pane\'s scroll bar', () => {
     expect(bar.element.isConnected).toBe(false);
     expect(fake.listeners).toHaveLength(0);
     expect(fake.scrolls).toHaveLength(0);
+  });
+});
+
+describe('a pane\'s scroll bar over a clipped screen (Maximize Focused Pane)', () => {
+  it('stays at the right edge of the pane\'s box, its track the box\'s height, not the screen\'s', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    // The screen laid out whole, 900 x 700, in a box 300 x 100 that shows its lower left.
+    const size = (el: HTMLElement, xterm: number, box: number) => (el.classList.contains('xterm') ? xterm : el.classList.contains('screen-clipped') ? box : 0);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this, 700, 100); });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this, 700, 100); });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return size(this, 900, 300); });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return size(this, 900, 300); });
+    const fake = fakeTerminal(25, 75);
+    const box = document.createElement('div');
+    box.className = 'term-segment active screen-clipped';
+    document.body.appendChild(box);
+    box.appendChild(fake.terminal.element);
+    const bar = new PaneScrollBar(fake.terminal as unknown as Terminal, { width: 12, hide: false, inset: 0, corner: 0 });
+    try {
+      vi.advanceTimersByTime(20);
+      // 600 px of the screen are clipped off at the right, and 600 at the top.
+      expect(bar.element.style.right).toBe('600px');
+      expect(bar.element.style.top).toBe('600px');
+      const thumb = bar.element.querySelector<HTMLElement>('.pane-scroll-bar-thumb')!;
+      expect(parseFloat(thumb.style.top) + parseFloat(thumb.style.height)).toBeLessThanOrEqual(100);
+      // Output moved the screen to show its lowest text (terminal-screen.ts): the track follows at once.
+      clipOffset.x = 100;
+      clipOffset.y = 200;
+      for (const fn of fake.listeners) fn();
+      vi.advanceTimersByTime(20);
+      expect(bar.element.style.right).toBe('500px');
+      expect(bar.element.style.top).toBe('400px');
+    } finally {
+      clipOffset.x = 0;
+      clipOffset.y = 0;
+      bar.dispose();
+      box.remove();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });

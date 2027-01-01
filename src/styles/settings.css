@@ -4,8 +4,10 @@
 .settings-panel {
   position: fixed;
   top: var(--tp-strip-height, 36px);
-  right: -370px;
-  width: 370px;
+  /* Its table of contents 2 characters wider than Pane Settings', and the panel with it. */
+  --tp-toc-width: calc(98px + 2ch);
+  right: calc(-370px - 2ch);
+  width: calc(370px + 2ch);
   height: calc(100vh - var(--tp-strip-height, 36px));
   display: flex;
   flex-direction: column;
@@ -113,10 +115,14 @@
   cursor: pointer;
 }
 .settings-toc-item[hidden] { display: none; }
+/* The sections inside Global, indented under it (This Tab and Global are not). */
+.settings-toc-item[data-section="global"] ~ .settings-toc-item { padding-left: calc(6px + 2ch); }
 .settings-toc-item:hover { color: var(--tp-text); background: var(--tp-surface0); }
 .settings-toc-item.settings-toc-current { color: var(--tp-text); background: var(--tp-surface0); }
 /* A section's heading in the scroll view: its name as the table of contents has it. */
 .settings-group-heading { color: var(--tp-overlay0); font-size: 11px; padding: 2px 0 2px; }
+/* This Window and Global (settings-sections/this-window.ts): the two parts the sections fall in. */
+.settings-part > .settings-group-heading { color: var(--tp-text); font-size: 13px; font-weight: 600; padding: 4px 0; }
 .settings-group[hidden] { display: none; }
 
 /* A control on one line with its label, and one under its label */
@@ -127,6 +133,9 @@
 .settings-block-disabled { opacity: 0.4; }
 .settings-separator { height: 1px; background: var(--tp-surface0); margin: 8px 0; }
 .settings-hint { font-size: 11px; line-height: 1.35; color: var(--tp-overlay0); padding: 0 0 6px 24px; }
+/* A link in a hint (restart.ts's to Restart Termpaper): a button that reads as a link. */
+.settings-link { background: none; border: none; padding: 0; font: inherit; color: var(--tp-blue); text-decoration: underline; cursor: pointer; }
+.settings-link:focus-visible { outline: 1px solid var(--tp-blue); outline-offset: 1px; }
 
 .settings-label { color: var(--tp-subtext0); }
 .settings-label-wide { flex: 1; }

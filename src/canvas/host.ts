@@ -23,8 +23,12 @@ export interface PageHandle {
   readonly loaded?: Promise<void>;
   /** What the page holds until it loads, `_blob` left out; zero once loaded. Absent: it holds nothing. */
   readonly backlog?: { readonly messages: number; readonly bytes: number };
-  /** A `_frame` from the page; `data` is the frame's ImageBitmap. */
-  frame(data: unknown): void;
+  /**
+   * A `_frame` from the page; `data` is the frame's ImageBitmap. `shown` runs once it is in `source`: at
+   * once for the first, at the next animation frame for a later one; never for one a newer frame replaced
+   * before then, or one dropped (not a bitmap, the page destroyed).
+   */
+  frame(data: unknown, shown?: () => void): void;
   /** A still copy of the current frame, for freezing. */
   snapshot(): Promise<TexImageSource | null>;
   destroy(): void;
@@ -434,9 +438,12 @@ export class CanvasHost implements FrozenHolder {
       }
       if (!record.page || event.source !== record.page.window) continue;
       if (data.name === '_frame') {
-        record.page.frame(data.data);
-        record.frame++;
-        this.events.frame(record);
+        // Counted once copied, not at the message: the renderer uploads a texture when its frame count
+        // moves, and counted before the copy, a render between the two took the old picture for the new.
+        record.page.frame(data.data, () => {
+          record.frame++;
+          this.events.frame(record);
+        });
       } else if (data.name === '_frame_error') {
         this.events.frameError?.(record, data.data);
       } else if (data.name === '_focus_release') {

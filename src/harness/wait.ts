@@ -28,6 +28,21 @@ export function matchIn(t: BufferSource, re: RegExp): RegExpMatchArray | null {
 }
 
 /** Resolves after `ms`. */
+/**
+ * What follows the last line that ends with `marker` (the line an `echo marker` printed), or null. The line
+ * need not be the marker alone: ConPTY's repaint may flag its row as wrapped, and the buffer text then joins
+ * it onto the row above (`bufferText`); it still ends its line. The command that echoes it (`echo marker& ...`)
+ * does not end there.
+ */
+export function textAfterMarker(text: string, marker: string): string | null {
+  let at = -1;
+  for (let i = text.indexOf(marker); i >= 0; i = text.indexOf(marker, i + 1)) {
+    const end = i + marker.length;
+    if (end === text.length || text[end] === '\n') at = end;
+  }
+  return at < 0 ? null : text.slice(at + 1);
+}
+
 export const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /**

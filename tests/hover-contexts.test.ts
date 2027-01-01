@@ -243,4 +243,55 @@ describe('The selected tab\'s view under a tab viewed on hover', () => {
     tabs.switchTab(tabs.tabIds()[1]!);
     expect([0, 1, 2].some((i) => box(i).classList.contains('tab-content-under-view'))).toBe(false);
   });
+
+  it('is seen again when the viewed tab is closed from its tab without being selected', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    const [first, second] = tabs.tabIds() as [string, string];
+    tabs.switchTab(first);
+    const selected = made[0]!.container.parentElement!;
+    tabs.viewTab(second);
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS);
+    expect(selected.classList.contains('tab-content-under-view')).toBe(true);
+    await tabs.closeTab(second);
+    expect(tabs.activeTab).toBe(first);
+    expect(selected.classList.contains('tab-content-under-view')).toBe(false);
+    expect(selected.style.display).toBe('flex');
+    expect(tabs.viewedTab).toBeNull();
+  });
+
+  it('is seen again when the viewed tab is dragged to another window without being selected', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    const [first, second] = tabs.tabIds() as [string, string];
+    tabs.switchTab(first);
+    const selected = made[0]!.container.parentElement!;
+    tabs.viewTab(second);
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS);
+    (tabs as unknown as { detachTab(id: string): void }).detachTab(second);
+    expect(selected.classList.contains('tab-content-under-view')).toBe(false);
+    expect(tabs.viewedTab).toBeNull();
+  });
+
+  it('is seen when the viewed tab is closed while it is still held unseen, and stays seen', async () => {
+    installFakeTree();
+    const page = setUpPage();
+    const tabs = new TabManager(page.root, page.bar);
+    await tabs.createTab(null, 'a');
+    await tabs.createTab(null, 'b');
+    const [first, second] = tabs.tabIds() as [string, string];
+    tabs.switchTab(first);
+    const selected = made[0]!.container.parentElement!;
+    tabs.viewTab(second);
+    await tabs.closeTab(second);
+    // The reveal it had under way does not hide the selected tab's view afterwards.
+    vi.advanceTimersByTime(VIEW_REVEAL_MAX_MS * 2);
+    expect(selected.classList.contains('tab-content-under-view')).toBe(false);
+  });
 });

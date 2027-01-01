@@ -130,6 +130,7 @@ mod system_sound_mac;
 mod tear_off;
 mod teardown;
 mod theme;
+mod update_channel;
 mod updates;
 mod user_path;
 mod window_files;
@@ -719,9 +720,29 @@ fn adopt_session(
 /// What a run does as it ends, quitting or restarting in place (restart.rs `exec`, which runs no exit):
 /// the background page's trial ended (a clean end, not a crash: background_page.rs), and on KDE on
 /// Wayland the screen space backgrounds' KWin scripts unloaded.
-pub(crate) fn ending(app: &tauri::AppHandle) {
-    background_page::end_trial(app);
-    kwin::unload_all_watches();
+pub(crate) fn ending(app: &tauri::AppHandle) -> Ended {
+    Ended {
+        trial: background_page::end_trial(app),
+        watched: kwin::unload_all_watches(),
+    }
+}
+
+/// What `ending` undid: a restart in place whose exec failed goes on with it (`unending`).
+// Only a restart in place (macOS, Linux) goes on after its end.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) struct Ended {
+    /// The background page's trial file, as it was.
+    trial: Option<Vec<u8>>,
+    /// The windows whose KWin watches were unloaded.
+    watched: Vec<String>,
+}
+
+/// This run goes on after `ending` (its exec failed): its open background page on trial again, and its
+/// windows' KWin watches loaded again.
+#[cfg(unix)]
+pub(crate) fn unending(app: &tauri::AppHandle, ended: Ended) {
+    background_page::restore_trial(app, ended.trial);
+    kwin::watch_again(app, ended.watched);
 }
 
 /// This run of the app: when it started (ms since the epoch), the same for all its windows.
@@ -1495,6 +1516,7 @@ fn app_commands() -> (
         updates::update_check,
         updates::update_install,
         updates::update_restart,
+        updates::app_restart,
         licenses::license_text,
     ]
 }
@@ -2147,7 +2169,7 @@ pub fn run() {
             // Said, so a log that ends shows how: a quit, not a crash (which says nothing).
             applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
-            ending(app_handle);
+            let _ = ending(app_handle);
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

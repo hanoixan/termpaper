@@ -13,6 +13,7 @@
  */
 import { invoke } from './invoke';
 import { log } from './log';
+import { getSettings } from './settings';
 
 /** How a copy was installed (updates.rs `Kind`). */
 export type InstallKind = 'nsis' | 'appimage' | 'deb' | 'rpm' | 'flatpak' | 'app' | 'none';
@@ -128,7 +129,8 @@ export class Updates {
   private status: UpdateStatus | null = null;
   private listeners: ((view: UpdateView, state: UpdateState) => void)[] = [];
 
-  constructor(private call: typeof invoke = invoke) {}
+  /** `includeRcs`: Settings' Include RCs, read at each check. */
+  constructor(private call: typeof invoke = invoke, private includeRcs: () => boolean = () => getSettings().includeRcs) {}
 
   /** Calls `fn` now and at each change. */
   onChange(fn: (view: UpdateView, state: UpdateState) => void): void {
@@ -158,7 +160,7 @@ export class Updates {
     if (!status.installed) return;
     this.set({ kind: 'checking' });
     try {
-      const update = await this.call<AvailableUpdate | null>('update_check');
+      const update = await this.call<AvailableUpdate | null>('update_check', { includeRcs: this.includeRcs() });
       this.set(update ? { kind: 'available', update } : { kind: 'current' });
     } catch (e) {
       // Offline, or the releases not public yet: said in Settings when asked there, else only logged.

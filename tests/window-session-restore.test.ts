@@ -111,8 +111,13 @@ function tabs(restore: () => Promise<void>, built = 1) {
     claimParked: async () => null,
     checkpointWindow: async () => true,
     restoreTabs: vi.fn(async (_tabs: TabLayout[], _active: number, _scrollback: Record<string, string>) => { await restore(); t.tabCount = built; }),
+    maximizeFocusedPane: false,
+    setMaximizeFocusedPaneInEvery: vi.fn((on: boolean) => { t.maximizeFocusedPane = on; }),
+    openParked: vi.fn(() => { t.tabCount = built; }),
   };
-  return t as unknown as TabManager & { restoreTabs: typeof t.restoreTabs };
+  return t as unknown as TabManager & {
+    restoreTabs: typeof t.restoreTabs; setMaximizeFocusedPaneInEvery: typeof t.setMaximizeFocusedPaneInEvery; claimParked: () => Promise<unknown>;
+  };
 }
 
 const restoreLast = async (session: WindowSession) => session.restoreLastState((await WindowSession.lastState()).windows);
@@ -178,6 +183,28 @@ describe('restoring the last state', () => {
     const ok = new WindowSession(tabs(async () => {}), 'fresh-id');
     expect(await ok.restoreOwn('older')).toBe(true);
     expect(ok.id).toBe('older');
+  });
+
+  it("a window saved with Maximize Focused Pane on (before it was each tab's) restores each tab with it on", async () => {
+    save('newest', 300, undefined, 2, { maximizeFocusedPane: true });
+    const t = tabs(async () => {});
+    expect(await restoreLast(new WindowSession(t, 'fresh-id'))).toBe(true);
+    expect(t.restoreTabs.mock.calls[0]![0].every((tab) => tab.maximizeFocusedPane === true)).toBe(true);
+  });
+
+  it('a window saved without it restores its tabs with it off', async () => {
+    const t = tabs(async () => {});
+    expect(await restoreLast(new WindowSession(t, 'fresh-id'))).toBe(true);
+    expect(t.restoreTabs.mock.calls[0]![0].some((tab) => tab.maximizeFocusedPane)).toBe(false);
+    expect(t.setMaximizeFocusedPaneInEvery).not.toHaveBeenCalled();
+  });
+
+  it("a parked window saved with the window's Maximize Focused Pane on comes back with it on in every tab", async () => {
+    save('newest', 300, undefined, 2, { maximizeFocusedPane: true });
+    const t = tabs(async () => {});
+    t.claimParked = async () => ({ version: 1, tabs: [], activeTab: 0 });
+    expect(await restoreLast(new WindowSession(t, 'fresh-id'))).toBe(true);
+    expect(t.setMaximizeFocusedPaneInEvery).toHaveBeenCalledWith(true);
   });
 
   it('with no window saved, restores nothing', async () => {

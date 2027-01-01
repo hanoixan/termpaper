@@ -70,6 +70,8 @@ interface ZoomedPane {
   protocol: { resized(): void };
   /** The strip over the pane's bottom while it is scrolled back: it takes the pane's font. */
   miniSplit?: { update(): void };
+  /** Its tree told of the new cells (Maximize Focused Pane: the pane's minimum follows its font). */
+  zoomed?: () => void;
 }
 
 /**
@@ -84,6 +86,7 @@ export function zoomPane(pane: ZoomedPane, offset: number): void {
   pane.fit();
   pane.protocol.resized();
   pane.miniSplit?.update();
+  pane.zoomed?.();
 }
 
 /**

@@ -52,8 +52,14 @@ export class FakePage implements PageHandle {
     }
   }
 
-  frame(data: unknown): void {
+  /** Set by a test to hold each frame's `shown` and run it later (a real page copies at the next animation frame). */
+  holdShown: (() => void)[] | null = null;
+
+  frame(data: unknown, shown?: () => void): void {
     this.source = (data ?? { placeholder: this.html }) as TexImageSource;
+    if (!shown) return;
+    if (this.holdShown) this.holdShown.push(shown);
+    else shown();
   }
 
   focus(): void {

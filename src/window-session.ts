@@ -642,6 +642,8 @@ export class WindowSession {
     const parked = await this.tabs.claimParked(layout.id);
     if (parked) {
       this.tabs.openParked(parked);
+      // Parked by a Termpaper whose Maximize Focused Pane was the window's: its tabs carry none of their own.
+      if (layout.maximizeFocusedPane) this.tabs.setMaximizeFocusedPaneInEvery(true);
       if (this.tabs.tabCount > 0) return;
     }
     const scrollback = parseScrollback(await readJson(scrollbackPath(layout.id)));

@@ -19,7 +19,7 @@ const REPLY_EVENT: &str = "devharness-reply";
 const READY_EVENT: &str = "devharness-ready";
 
 /// The methods a window's page answers (the cases of bridge.ts `answer`).
-const PAGE_METHODS: [&str; 99] = [
+const PAGE_METHODS: [&str; 100] = [
     "pane.textBox",
     "pane.pageBox",
     "background.state",
@@ -119,6 +119,7 @@ const PAGE_METHODS: [&str; 99] = [
     "pane.dragTo",
     "pane.dropPoint",
     "pane.layout",
+    "pane.screens",
 ];
 
 /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -235,7 +236,6 @@ pub fn take_environment() {
     let _ = CONFIG.set(config);
 }
 
-#[cfg_attr(windows, allow(dead_code))]
 pub fn environment() -> Vec<(String, String)> {
     let Some(Some(c)) = CONFIG.get() else {
         return Vec::new();

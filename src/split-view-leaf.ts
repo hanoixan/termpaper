@@ -19,6 +19,7 @@ import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { reapplySettings, computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
+import { BarTitle } from './bar-title';
 import { CommandHistory } from './command-history';
 import { CommandBlocks } from './command-blocks';
 import { CommandBlockView } from './command-block-view';
@@ -35,7 +36,10 @@ import { closePaneConfigIn } from './pane-config';
 import { applyCursor } from './cursor-style';
 import { wirePaneRightClick } from './pane-right-click';
 import { MiniSplit } from './mini-split';
-import { PaneScrollBar, scrollBarLook } from './scroll-bar';
+import { PaneScrollBar, scrollBarLook, TEXT_GUTTER_PX } from './scroll-bar';
+import { cellMetrics } from './cell-metrics';
+import type { Dims } from './screen-rule';
+import type { ScreenRule } from './terminal-screen';
 import { hasExited, markExited } from './process-exit';
 import { isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
@@ -59,7 +63,7 @@ import { ScrollbackStore } from './scrollback-store';
 import { storeRows } from './scrollback';
 import { bindings } from './key-bindings';
 import { clipboardAction, copyFrom, copyOfNow, hasSelectionIn, isTerminalInput, keysPlatform, macClicks, typingTerminal } from './split-view-keys';
-import { leafStartup, paneTitle, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
+import { barTitle, leafStartup, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
 
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
@@ -90,6 +94,48 @@ export interface LeafHost {
   requestEdgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf | null>;
   /** The made leaf taken into the tree: its root if it has none, and focused. */
   adopt(leaf: ViewLeaf): void;
+  /** How the pane's screen follows its box (Maximize Focused Pane: screen-rule.ts). */
+  screenRule(leaf: ViewLeaf): ScreenRule;
+  /** A pane's font zoomed: Maximize Focused Pane lays the window out again, its minimum changed. */
+  paneZoomed(): void;
+}
+
+/**
+ * A pane's least size in px with Maximize Focused Pane on (maximize-layout.ts): `minPx` (Settings' Minimum
+ * Unfocused Pane Size) of text across and down, with its text's padding, the scroll bar's gutter and its bar,
+ * and never narrower than its bar's gear.
+ */
+export function minPanePx(leaf: Pick<ViewLeaf, 'terminal' | 'container'>, minPx: number): { w: number; h: number } {
+  const extra = overhead(leaf);
+  return { w: Math.ceil(Math.max(minPx + extra.w, extra.barControls)), h: Math.ceil(minPx + extra.h) };
+}
+
+/**
+ * What a pane's box has besides its text: its text's padding and the scroll bar's gutter across, its bar and
+ * padding down (a bar shown only on hover too: it needs the room when shown), and its bar's gear with the
+ * bar's padding (`barControls`).
+ */
+function overhead(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number; barControls: number } {
+  const text = leaf.terminal.element;
+  const style = text ? getComputedStyle(text) : null;
+  const pad = (side: 'Left' | 'Right' | 'Top' | 'Bottom') => parseFloat(style?.[`padding${side}`] ?? '') || 0;
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  const barStyle = bar ? getComputedStyle(bar) : null;
+  const barPad = (parseFloat(barStyle?.paddingLeft ?? '') || 0) + (parseFloat(barStyle?.paddingRight ?? '') || 0);
+  const gear = bar?.querySelector<HTMLElement>('.pane-header-gear')?.offsetWidth ?? 0;
+  return {
+    w: pad('Left') + pad('Right') + TEXT_GUTTER_PX,
+    h: pad('Top') + pad('Bottom') + (bar?.offsetHeight ?? 0),
+    barControls: bar ? gear + barPad : 0,
+  };
+}
+
+/** The screen a box `w` x `h` px fits for this pane (its cells, padding, gutter and bar), or null before its cells are measured. */
+export function dimsForBox(leaf: Pick<ViewLeaf, 'terminal' | 'container'>, w: number, h: number): Dims | null {
+  const cell = cellMetrics(leaf.terminal);
+  if (!cell) return null;
+  const extra = overhead(leaf);
+  return { cols: Math.max(1, Math.floor((w - extra.w) / cell.width)), rows: Math.max(1, Math.floor((h - extra.h) / cell.height)) };
 }
 
 /** A new pane's leaf in `parentContainer`, its session `sessionId` running `shellPath`, started as `opts` says. */
@@ -148,6 +194,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).size },
     (e, via) => paneKeys?.handle(e, via) ?? false,
     terminalColorTransform(),
+    // Fitted until the leaf is made; then as its tree says (Maximize Focused Pane keeps an unfocused pane's screen).
+    () => withLeaf((leaf) => host.screenRule(leaf), { fitting: true }),
   );
   segmentManager.init(terminal);
   // Settings' Focused Cursor and Unfocused Cursor (cursor-style.ts).
@@ -223,6 +271,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
   // The commands typed at its prompt, while Settings' Remember previous commands is on.
   const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
+  // What its bar says: the running command, or its program's title (bar-title.ts); its own reader of the marks.
+  const barTitleOf = new BarTitle(terminal, () => lastCommand.command, () => withLeaf((leaf) => setPaneHeaderTitle(header, barTitle(leaf)), undefined));
   // Each command as a block (experimental: command-blocks.ts): absent while its flag is off.
   const commandBlocks = isExperimentalEnabled('commandBlocks')
     ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
@@ -390,6 +440,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     outputPlace: () => output.place(),
     lastCommand,
     commandHistory,
+    barTitle: barTitleOf,
     ...(commandBlocks ? { commandBlocks } : {}),
     ...(recipes ? { recipes } : {}),
     backdrop,
@@ -409,7 +460,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   };
   made = true;
 
-  setPaneHeaderTitle(header, paneTitle(leaf));
+  setPaneHeaderTitle(header, barTitle(leaf));
   header.el.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     requestAnimationFrame(() => terminal.focus());
@@ -420,7 +471,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     }
   });
   const titleHandlers = wireTitleHandlers(leaf, () => {
-    setPaneHeaderTitle(header, paneTitle(leaf));
+    setPaneHeaderTitle(header, barTitle(leaf));
     host.callbacks.onLeafTitleChanged(leaf);
   });
 
@@ -457,6 +508,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     xtversion,
     lastCommand,
     commandHistory,
+    barTitleOf,
     ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
     ...(recipes ? [recipes] : []),
     ...(leaf.hints ? [leaf.hints] : []),
@@ -492,6 +544,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     host.setFocusedIframe(iframeId);
   };
 
+  leaf.zoomed = () => host.paneZoomed();
   wireZoom(leaf);
   // The keyboard left the pane (another pane, another window): the font and clipboard keys' releases will not come here.
   container.addEventListener('focusout', () => { leaf.fontKeys.clear(); leaf.clipboardKeys.clear(); }, { signal: listening.signal });

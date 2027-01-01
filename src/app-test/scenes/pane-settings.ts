@@ -29,10 +29,16 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
   const shells = await listShells();
   const folder = (await writeFile('pane-settings.txt', 'pane settings')).replace(/\\[^\\]*$/, '');
 
-  /** Opens the pane's settings with its gear (a trusted click on it). */
+  /**
+   * Opens the pane's settings with its gear (a trusted click on it), once slid in: the panel starts off the
+   * pane's right edge (pane-config.ts), where a press at a control's place would land outside the window.
+   */
   const openSettings = async (): Promise<HTMLElement> => {
     await w.input.click(pane().header.gear);
-    return until(() => config(), 'the pane settings', 3000, 20);
+    const panel = await until(() => config(), 'the pane settings', 3000, 20);
+    await until(() => (getComputedStyle(panel).transform === 'none' && panel.getBoundingClientRect().right <= window.innerWidth + 1) || null,
+      'the pane settings slid in', 3000, 20);
+    return panel;
   };
 
   /** Chooses the shell at `path` in the open pane settings' shell list; the warning that comes up. */

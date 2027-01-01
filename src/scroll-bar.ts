@@ -24,6 +24,7 @@
 import type { Terminal } from '@xterm/xterm';
 import { timed } from './frame-trace';
 import { windowRadiusNow } from './chrome';
+import { clipOffsetPx } from './terminal-screen';
 
 /** The scroll bar width's range in Settings, in px. */
 export const MIN_WIDTH_PX = 2;
@@ -391,7 +392,9 @@ export class PaneScrollBar {
         update();
       }),
       terminal.onResize(update),
-      terminal.onWriteParsed(update),
+      // Output may move a clipped screen (terminal-screen.ts `replaceClipped`, a frame before this one): the
+      // track placed again with it.
+      terminal.onWriteParsed(() => this.schedule(!!this.terminal.element?.parentElement?.classList.contains('screen-clipped'))),
       terminal.buffer.onBufferChange(update),
     );
     // The wheel (and the keys that page the view) scroll xterm's viewport element, and xterm follows it
@@ -399,6 +402,8 @@ export class PaneScrollBar {
     host.querySelector('.xterm-viewport')?.addEventListener('scroll', update, { passive: true, signal });
     const resized = new ResizeObserver(resize);
     resized.observe(host);
+    // The pane's box: a clipped screen keeps its size while the box around it changes.
+    if (host.parentElement) resized.observe(host.parentElement);
     this.disposables.push({ dispose: () => resized.disconnect() });
     window.addEventListener('resize', resize, { signal });
     this.place();
@@ -456,15 +461,25 @@ export class PaneScrollBar {
     this.placeDue = false;
     const host = this.terminal.element;
     if (!host) return;
-    const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset, this.look.corner);
+    // A screen larger than its pane's box (Maximize Focused Pane, terminal-screen.ts) shows part of itself
+    // in the box: the track keeps to the box, at its right edge and its height, past what is clipped.
+    const box = host.parentElement?.classList.contains('screen-clipped') ? host.parentElement : null;
+    const shown = box ?? host;
+    // Moved left and down to show its lowest text (terminal-screen.ts `clipOffsetPx`): less is clipped at the
+    // right, more at the top.
+    const offset = box ? clipOffsetPx(this.terminal) : { x: 0, y: 0 };
+    const clippedRight = box ? Math.max(0, host.offsetWidth - box.clientWidth - offset.x) : 0;
+    const clippedTop = box ? Math.max(0, host.offsetHeight - box.clientHeight - offset.y) : 0;
+    const insets = trackInsets(shown.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset, this.look.corner);
     const style = this.element.style;
     // The track runs on past the thumb to the window's edge where the thumb keeps off it.
     style.width = `${this.look.width + insets.edgeRight}px`;
-    style.right = `${insets.right}px`;
+    style.right = `${insets.right + clippedRight}px`;
     style.bottom = `${insets.bottom}px`;
+    style.top = box ? `${clippedTop}px` : '';
     style.setProperty('--pane-scroll-bar-edge', `${insets.edgeRight}px`);
-    // The track spans its host's padding box, top to `bottom`; the thumb runs in it, short of the edge.
-    this.trackHeight = Math.max(0, host.clientHeight - insets.bottom - insets.edgeBottom);
+    // The track spans the padding box it shows in, top to `bottom`; the thumb runs in it, short of the edge.
+    this.trackHeight = Math.max(0, shown.clientHeight - insets.bottom - insets.edgeBottom);
   }
 
   /** The thumb where the view is; a move of the view shows a hidden one for a while. */

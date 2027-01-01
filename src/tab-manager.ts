@@ -46,6 +46,8 @@ export type { NewButtonMode } from './tab-focus-mode';
 
 export class TabManager {
   private tabs = new Map<string, TabSession>();
+  /** Told when the selected tab changes (Settings' This Tab shows the new tab's). */
+  private readonly tabSwitched: (() => void)[] = [];
   private sessionMap = new Map<string, ViewLeaf>();
   private leafToTabId = new Map<string, string>();
   private activeTabId: string | null = null;
@@ -302,6 +304,8 @@ export class TabManager {
     this.root.appendChild(container);
 
     const viewTree = new SplitViewTree(container, this.treeCallbacks(tabId));
+    // A new tab's: Maximize Focused Pane by Default (a restored or carried tab sets its own in `init`).
+    viewTree.setMaximizeFocused(getSettings().maximizeFocusedPaneByDefault);
 
     viewTree.onEdgeNavigation = (direction) => {
       if (direction === 'up') this.enterTabFocusMode();
@@ -404,7 +408,9 @@ export class TabManager {
     tab.viewTree.detach();
     tab.tabGlyph.dispose();
 
-    if (this.view.viewedTabId === tabId) this.view.viewedTabId = null;
+    // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
+    // again (left unseen under the view, it stayed so whatever the window did after).
+    if (this.view.viewedTabId === tabId) this.view.endForSwitch();
     this.fits.unwatch(tab.tabElement);
     tab.container.remove();
     tab.tabElement.remove();
@@ -641,6 +647,7 @@ export class TabManager {
 
     // A bell that rang while the tab was hidden fades now.
     if (tab.bellPending) this.fadeBell(tab);
+    for (const fn of this.tabSwitched) fn();
 
     if (!this.focusMode.isActive) {
       const focusTarget = tab.viewTree.focusedLeaf;
@@ -665,7 +672,9 @@ export class TabManager {
     // Disposing the tree closes its panes' sessions.
     tab.tabGlyph.dispose();
     tab.viewTree.dispose();
-    if (this.view.viewedTabId === tabId) this.view.viewedTabId = null;
+    // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
+    // again (left unseen under the view, it stayed so whatever the window did after).
+    if (this.view.viewedTabId === tabId) this.view.endForSwitch();
     this.fits.unwatch(tab.tabElement);
     if (this.tooltip.tabId === tabId) this.tooltip.hide();
     tab.container.remove();
@@ -752,8 +761,28 @@ export class TabManager {
     }
   }
 
-  /** Re-apply the focused pane's minimum size in every tab, after the settings changed. */
-  applyFocusSizes(): void {
-    for (const tab of this.tabs.values()) tab.viewTree.applyFocusSizes();
+  /** Settings' This Tab: the selected tab's Maximize Focused Pane (false with no tab). */
+  get maximizeFocusedPane(): boolean {
+    return (this.activeTabId !== null && this.tabs.get(this.activeTabId)?.viewTree.maximizeFocused) || false;
+  }
+
+  /** The selected tab's Maximize Focused Pane on or off (split-view.ts); saved with the tab. */
+  setMaximizeFocusedPane(on: boolean): void {
+    if (this.activeTabId !== null) this.tabs.get(this.activeTabId)?.viewTree.setMaximizeFocused(on);
+  }
+
+  /** Maximize Focused Pane on or off in every tab: a parked window saved when it was the window's, not each tab's. */
+  setMaximizeFocusedPaneInEvery(on: boolean): void {
+    for (const tab of this.tabs.values()) tab.viewTree.setMaximizeFocused(on);
+  }
+
+  /** `fn` called whenever the selected tab changes. */
+  onTabSwitch(fn: () => void): void {
+    this.tabSwitched.push(fn);
+  }
+
+  /** Maximize Focused Pane's sizes worked out again in every tab, after the settings changed (the panes' fonts, padding and bars are their minimums). */
+  applyMaximize(): void {
+    for (const tab of this.tabs.values()) tab.viewTree.applyMaximize();
   }
 }

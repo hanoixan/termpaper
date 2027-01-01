@@ -1,0 +1,106 @@
+{
+  "name": "maximize-focused-pane",
+  "title": "Maximize Focused Pane and Restart Termpaper",
+  "description": "Settings' This Window > Maximize Focused Pane (src/split-view.ts, src/maximize-layout.ts, src/terminal-screen.ts) and Startup > Restart Termpaper (src-tauri/src/updates.rs app_restart). With no shell open, Restart Termpaper brings Termpaper back (on Windows through the holder with nothing handed on). With three panes [A | (B over C)], the mode gives the focused pane the room: the others at their minimum, their screens kept and shown from their lower left, the focused one's what fits its box; off, every screen fits its box again. Restart Termpaper keeps the window, its shells (a program writing through the restart is still writing after it) and the mode. Run with -AutoOnly: no window takes the focus.",
+  "watches": [
+    "src/split-view.ts",
+    "src/split-view-leaf.ts",
+    "src/maximize-layout.ts",
+    "src/terminal-screen.ts",
+    "src/screen-rule.ts",
+    "src/terminal.ts",
+    "src/tab-manager.ts",
+    "src/window-session.ts",
+    "src/settings-sections/this-window.ts",
+    "src/settings-sections/restart.ts",
+    "src-tauri/src/updates.rs",
+    "src-tauri/src/holder.rs",
+    "src-tauri/src/restart.rs"
+  ],
+  "dependsOn": ["settings", "pane-core", "app-shell", "rust-core"],
+  "steps": [
+    {
+      "id": "restart-no-shells",
+      "title": "Restart Termpaper with no shell open: Termpaper comes back",
+      "text": "At the launch window, no shell started, Settings > Startup > Restart Termpaper restarts Termpaper: its main window comes back, at the launch window.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "ui.waitFor", "params": { "selector": "#settings-restart-button", "text": "Restart Termpaper" } },
+        { "method": "harness.restart", "params": { "click": "#settings-restart-button" } },
+        { "method": "harness.waitReady", "params": { "window": "main", "timeoutMs": 30000 } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 }, "note": "the launch window did not come back" }
+      ]
+    },
+    {
+      "id": "panes",
+      "title": "Three panes, the mode on: the focused pane has the room",
+      "text": "The default shell, split across, its right pane split down: [A | (B over C)], C focused. This Window > Maximize Focused Pane on: C's screen is what fits its box; A, off its path, is clipped (its screen kept, shown from its lower left).",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "pane": 1, "direction": "horizontal" }, "expect": "\"panes\":3" },
+        { "method": "pane.waitFor", "params": { "pane": 2, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.screens", "expect": "\"maximize\":false" },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"maximizeFocusedPane\"] input", "value": true } },
+        { "method": "ui.click", "params": { "selector": ".settings-close" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.screens", "expect": "\"maximize\":true", "note": "the checkbox did not turn the mode on" },
+        { "method": "pane.screens", "expect": "\"focused\":2,\"maximize\":true,\"panes\":\\[\\{\"clipped\":true,[^}]*\\},\\{[^}]*\\},\\{\"clipped\":false,[^}]*\"fits\":true", "note": "A is not clipped, or C does not fit its box" }
+      ]
+    },
+    {
+      "id": "focus-moves",
+      "title": "Focus moves to A: A has the room, and fits its box",
+      "text": "Alt+Left in C gives A the focus (C has nothing to its left in its own split, so the focus goes to A): A's screen is what fits its box, and A is no longer clipped.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.key", "params": { "pane": 2, "key": "ArrowLeft", "code": "ArrowLeft", "alt": true } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.screens", "expect": "\"focused\":0,\"maximize\":true,\"panes\":\\[\\{\"clipped\":false,[^}]*\"fits\":true", "note": "A, focused, does not fit its box" }
+      ]
+    },
+    {
+      "id": "restart-keeps-mode",
+      "title": "Restart Termpaper keeps the window, its shells and the mode",
+      "text": "A's shell writes a numbered line every half second (twenty of them) and Restart Termpaper is pressed: Termpaper comes back with the three panes, the mode still on, and A's lines go on to the twentieth, once each.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "pane": 0, "command": "1..20 | ForEach-Object { \"tick-$_\"; Start-Sleep -Milliseconds 500 }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "pane": 0, "command": "for i in $(seq 1 20); do echo tick-$i; sleep 0.5; done" }, "platforms": ["linux", "wsl", "macos"] },
+        { "method": "pane.waitFor", "params": { "pane": 0, "pattern": "^tick-1\\s*$", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "harness.restart", "params": { "click": "#settings-restart-button" } },
+        { "method": "harness.waitReady", "params": { "window": "main", "timeoutMs": 30000 } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "restart: took on 3 running session\\(s\\)", "note": "the next run did not take the three shells" },
+        { "method": "pane.waitFor", "params": { "pane": 0, "pattern": "^tick-20\\s*$", "timeoutMs": 30000 }, "note": "A's program did not go on writing" },
+        { "method": "pane.text", "params": { "pane": 0 }, "expect": "tick-1\\s+tick-2\\s+tick-3\\s+tick-4\\s+tick-5\\s+tick-6\\s+tick-7\\s+tick-8\\s+tick-9\\s+tick-10\\s+tick-11\\s+tick-12\\s+tick-13\\s+tick-14\\s+tick-15\\s+tick-16\\s+tick-17\\s+tick-18\\s+tick-19\\s+tick-20\\b", "note": "a line written during the restart is missing, or came twice" },
+        { "method": "pane.screens", "expect": "\"maximize\":true", "note": "the mode did not come back on" }
+      ]
+    },
+    {
+      "id": "mode-off",
+      "title": "The mode off: every screen fits its box, none clipped",
+      "text": "This Window > Maximize Focused Pane off: every pane's screen is what fits its box again, and none is clipped.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "harness.wait", "params": { "ms": 800 } },
+        { "method": "ui.set", "params": { "selector": "[data-key=\"maximizeFocusedPane\"] input", "value": false } },
+        { "method": "ui.click", "params": { "selector": ".settings-close" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "pane.screens", "expect": "\"maximize\":false" },
+        { "method": "pane.screens", "expect": "\"panes\":\\[\\{\"clipped\":false,[^}]*\"fits\":true[^}]*\\},\\{\"clipped\":false,[^}]*\"fits\":true[^}]*\\},\\{\"clipped\":false,[^}]*\"fits\":true", "note": "a pane does not fit its box, or is still clipped" }
+      ]
+    }
+  ]
+}

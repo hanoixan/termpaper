@@ -12,6 +12,8 @@ import type { Updates } from '../src/updates';
  * as the table of contents and its heading have it, and its settings in order, each as its key and label.
  */
 const GLOBAL: [string, [string, string][]][] = [
+  ['This Tab', [['maximizeFocusedPane', 'Maximize Focused Pane (This Tab)']]],
+  ['Global', []],
   ['Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
   ['Keyboard', [['keyBindingLists', 'Key bindings']]],
   ['Clipboard', [
@@ -32,14 +34,15 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Panes', [
     ['paneBarTextSizePt', 'Pane bar text size'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
     ['equalizePanes', 'Equal pane sizes on split/close'], ['miniSplitRows', 'Mini split rows'], ['hideScrollbar', 'Hide scroll bar'],
-    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
-    ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],
+    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'],
+    ['paneShowsTimeModified', 'Show Time Last Modified'],
   ]],
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],
     ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['focusOutlineStyle', 'Focus outline style'],
     ['focusOutlineColor', 'Focus outline color'], ['focusOutlineCustomColor', 'Focus outline custom color'], ['spawnBehavior', 'Spawn behavior'],
+    ['maximizeFocusedPaneByDefault', 'Maximize Focused Pane by Default'], ['minUnfocusedPaneSize', 'Minimum Unfocused Pane Size'],
   ]],
   ['Window', [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
@@ -47,12 +50,12 @@ const GLOBAL: [string, [string, string][]][] = [
   ]],
   ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['defaultTerminal', 'Default terminal'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
   ['Advanced', [['detailedLog', 'Detailed log (for bug reports)']]],
-  ['Updates', [['checkForUpdates', 'Check for updates at start']]],
+  ['Updates', [['checkForUpdates', 'Check for updates at start'], ['includeRcs', 'Include RCs']]],
   ['Experimental', [
     ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
     ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
   ]],
-  ['About Termpaper', []],
+  ['About', []],
 ];
 
 const PANE: [string, [string, string][]][] = [
@@ -165,7 +168,7 @@ describe("Settings' order (settings-order.md)", () => {
     made.push(panel);
     panel.loadValues(parseSettings('{}'));
     const keys = [...panel.element.querySelectorAll<HTMLElement>('[data-key]')].map((r) => r.dataset.key);
-    for (const gone of ['ctrlVPastes', 'windowOpacity', 'windowMica', 'checkForUpdates']) expect(keys).not.toContain(gone);
+    for (const gone of ['ctrlVPastes', 'windowOpacity', 'windowMica', 'checkForUpdates', 'includeRcs']) expect(keys).not.toContain(gone);
     expect(panel.element.querySelector('.settings-toc-item[data-section="updates"]')).toBeNull();
     const row = (key: string) => panel.element.querySelector<HTMLElement>(`[data-key="${key}"]`)!;
     // An image by default: the page's rows hidden.

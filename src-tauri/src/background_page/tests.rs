@@ -767,3 +767,29 @@ fn webrtc_is_taken_out_of_offline_pages_and_programs_pages_only() {
     assert!(s.contains(&format!("{}/{OFFLINE_MARK}", base())));
     assert!(s.contains("about:srcdoc") && s.contains("RTCPeerConnection"));
 }
+
+#[test]
+fn a_trial_kept_before_an_end_comes_back_when_the_run_goes_on() {
+    use super::{end_trial_at, restore_trial_at};
+    let dir = std::env::temp_dir().join(format!("termpaper-trial-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("background-trial.json");
+    std::fs::write(&file, r#"{"run":"r1","source":"page.html"}"#).unwrap();
+    // A restart in place ends the trial as an exit does, keeping what it was.
+    let kept = end_trial_at(&file);
+    assert!(!file.exists());
+    // Its exec failed: this run goes on, its page still open, and so on trial again.
+    restore_trial_at(&file, kept);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        r#"{"run":"r1","source":"page.html"}"#
+    );
+    // No page was on trial: nothing comes back.
+    let kept = end_trial_at(&file);
+    let none = end_trial_at(&file);
+    assert!(none.is_none());
+    restore_trial_at(&file, none);
+    assert!(!file.exists());
+    drop(kept);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -107,8 +107,11 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await w.input.moveTo(left, false);
       await until(() => handle('left'), 'the left edge handle again', 3000, 20);
       sent.length = 0;
-      await w.input.moveTo({ x: left.x + 1, y: left.y + 12 }, false);
-      await until(() => SGR_MOTION.test(sent.join('')) || null, 'a motion report from over the handle', 3000, 20);
+      // A row and a half down: xterm reports a move only into another cell, and a fixed few px may stay in
+      // the row, as where the pane's middle falls in its row changes with the layout.
+      const row = leaf.terminal.cellSize()?.css.height ?? 20;
+      await w.input.moveTo({ x: left.x + 1, y: Math.round(left.y + row * 1.5) }, false);
+      await until(() => SGR_MOTION.test(sent.join('')) || null, `a motion report from over the handle (a ${row} px row)`, 3000, 20);
       c.ok(!!handle('left'), 'the handle went at a move along it');
       // Shift held (the terminal's own, to select under a program reading the mouse): no handle.
       await w.input.moveTo(middle, false);

@@ -187,6 +187,7 @@
       "update_check",
       "update_install",
       "update_restart",
+      "app_restart",
       "license_text"
     ],
     "selfTest": [

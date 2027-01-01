@@ -98,6 +98,12 @@ describe('a torn-off tab\'s payload', () => {
     expect(parseTearOff(JSON.stringify(p))).toEqual(p);
   });
 
+  it("keeps its tab's Maximize Focused Pane", () => {
+    const p = payload();
+    p.tab = { ...p.tab, maximizeFocusedPane: true };
+    expect(parseTearOff(JSON.stringify(p))!.tab.maximizeFocusedPane).toBe(true);
+  });
+
   it('names as live only the sessions still running', () => {
     expect(liveSessions(payload()).sort()).toEqual(['s1', 's2']);
   });

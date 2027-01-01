@@ -1001,6 +1001,48 @@ impl runner::Target for Session {
         ))
     }
 
+    /// Termpaper restarts by itself (app_restart): in place on Linux and macOS, its process the same; on
+    /// Windows its holder starts the next run, in the same job, so the old process is kept (as after an
+    /// update) until the run ends, and the new one is ended with that job.
+    fn restart_by_click(&self, selector: &str) -> Result<Value, String> {
+        self.link.forget_ready();
+        // A restart in place can end this connection before the click's answer is sent (seen on Linux):
+        // no answer is no failure by itself; the main window coming back is what counts.
+        let pressed = self.link.request(
+            "ui.click",
+            json!({ "selector": selector }),
+            Duration::from_secs(10),
+        );
+        let unanswered = pressed.err().map(|e| e.message);
+        if cfg!(windows) {
+            let process = lock(&self.process).take();
+            if let Some(process) = process {
+                if !process.wait(Duration::from_secs(40)) {
+                    return Err(format!(
+                        "Termpaper (pid {}) did not quit to restart",
+                        process.pid
+                    ));
+                }
+                process.settle_web_views(Duration::from_secs(10));
+                self.event(
+                    "termpaper.stop",
+                    json!({ "restart": true, "pid": process.pid }),
+                );
+                lock(&self.kept_runs).push(process);
+            }
+        }
+        if self.link.wait_ready("main", runner::READY_WAIT) {
+            if cfg!(windows) {
+                self.check_restart_held()?;
+            }
+            return Ok(json!({ "restarted": true, "clickUnanswered": unanswered }));
+        }
+        Err(match unanswered {
+            Some(e) => format!("the restart button's press got no answer ({e}), and the main window's page was not ready after"),
+            None => "Termpaper restarted, and its main window's page was not ready".into(),
+        })
+    }
+
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool {
         self.link.wait_ready(label, timeout)
     }
@@ -1011,6 +1053,39 @@ impl runner::Target for Session {
 
     fn cpu_time(&self) -> Option<Duration> {
         lock(&self.process).as_ref().and_then(Process::cpu_time)
+    }
+}
+
+impl Session {
+    /// Windows, after a restart by the app's own button: its next run, started by the holder, is in the
+    /// job of a run the harness keeps, so it ends with the harness run. One that is not (it left the job)
+    /// would outlive the run: it is asked to quit, and the step fails saying so.
+    fn check_restart_held(&self) -> Result<(), String> {
+        let info = self
+            .link
+            .request("app.info", json!({}), Duration::from_secs(10))
+            .map_err(|e| format!("the restarted Termpaper did not say its pid: {}", e.message))?;
+        let Some(pid) = info["pid"].as_u64().map(|p| p as u32) else {
+            return Err("the restarted Termpaper did not say its pid".into());
+        };
+        let held = lock(&self.kept_runs)
+            .iter()
+            .filter_map(|run| run.holds(pid))
+            .collect::<Vec<_>>();
+        self.event(
+            "termpaper.restarted",
+            json!({ "pid": pid, "held": held.contains(&true) }),
+        );
+        if held.is_empty() || held.contains(&true) {
+            return Ok(());
+        }
+        // Asked to quit over its connection (never ended by a pid: see `Process::kill`).
+        let _ = self
+            .link
+            .request("app.quit", json!({}), Duration::from_secs(5));
+        Err(format!(
+            "the restarted Termpaper (pid {pid}) is outside the harness's job, so it would outlive the run: asked to quit"
+        ))
     }
 }
 
