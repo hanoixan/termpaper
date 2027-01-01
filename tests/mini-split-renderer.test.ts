@@ -71,9 +71,11 @@ describe('MiniSplit and a full-screen program', () => {
     main.scrollLines(-5);
     mini.update();
     const y = main.buffer.normal.viewportY;
+    // Each terminal parses on its own timer: the strip's waited for too (on a busy CI runner it had not yet).
     const both = async (d: string) => {
       mini.write(new TextEncoder().encode(d));
       await write(main, d);
+      if (mini.terminal) await write(mini.terminal, '');
     };
     await both('\x1b[?1049h\x1b[Hfull screen');
     expect(main.buffer.active.type).toBe('alternate');
@@ -104,6 +106,7 @@ describe('MiniSplit while a full-screen program runs from it', () => {
   const both = async (main: Terminal, mini: MiniSplit, d: string) => {
     mini.write(new TextEncoder().encode(d));
     await write(main, d);
+    if (mini.terminal) await write(mini.terminal, '');
   };
   /** The pane scrolled back with the strip open and a program on the alternate screen. */
   async function held(hooks: Partial<ConstructorParameters<typeof MiniSplit>[3]> = {}) {
