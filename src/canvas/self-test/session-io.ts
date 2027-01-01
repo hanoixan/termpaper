@@ -117,10 +117,11 @@ export async function sessionIo(): Promise<SceneResult> {
     if (t.s.maxUnparsed > MAX_UNPARSED) t.failures.push(`${t.s.maxUnparsed} bytes unparsed at once`);
 
     // A big paste to a program that does not read it: it drains slowly, the strip shows, Esc drops the rest.
-    t.input.send('ping -n 30 127.0.0.1 >nul\r');
-    // Long enough for a slow cmd.exe to have started ping: until then cmd reads the paste itself, which
-    // drained before the strip could show (once on a CI runner).
-    await sleep(1500);
+    // Until cmd.exe runs the line, it reads the paste itself, which drained before the strip could show
+    // (CI, even after 1.5 s). Its echo (%OS% expanded: cmd's output, not the line typed) says it is running
+    // it, and it reads nothing more until ping ends.
+    t.input.send('echo paste-wait-%OS% & ping -n 30 127.0.0.1 >nul\r');
+    await t.until('cmd running the ping line', 10000, () => t.s.tail.includes('paste-wait-Windows_NT'));
     const t2 = performance.now();
     t.input.send(`${' '.repeat(79)}\r`.repeat((2 * 1024 * 1024) / 80));
     notes.push(`2 MiB paste handed over in ${(performance.now() - t2).toFixed(0)} ms`);
