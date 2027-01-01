@@ -71,6 +71,8 @@ export function createIframePage(html: string, width: number, height: number, la
   // copy into the surface. Coalesced, a backlog costs a close each (nine_canvases in three windows at
   // once kept the windows' pages seconds behind, 2026-11-12: replies late, the bridge unanswered).
   let pending: ImageBitmap | null = null;
+  /** The pending frame's `shown` (PageHandle.frame). */
+  let pendingShown: (() => void) | undefined;
   let copyScheduled = false;
 
   // A frame still on its initial about:blank drops messages: hold them until
@@ -127,8 +129,12 @@ export function createIframePage(html: string, width: number, height: number, la
   const copyPending = () => {
     copyScheduled = false;
     const data = pending;
+    const shown = pendingShown;
     pending = null;
-    if (data) copy(data);
+    pendingShown = undefined;
+    if (!data) return;
+    copy(data);
+    shown?.();
   };
   iframe.addEventListener('load', () => {
     loaded = true;
@@ -181,15 +187,17 @@ export function createIframePage(html: string, width: number, height: number, la
       wakeLayer();
       send({ name: '_audio_disarm' });
     },
-    frame: (data) => {
+    frame: (data, shown) => {
       if (!isBitmap(data)) return;
       // The first at once: the canvas has something to show (a freeze waits for it, CanvasHost).
       if (!drawn) {
         copy(data);
+        shown?.();
         return;
       }
       pending?.close();
       pending = data;
+      pendingShown = shown;
       if (copyScheduled) return;
       copyScheduled = true;
       requestAnimationFrame(copyPending);
@@ -208,6 +216,7 @@ export function createIframePage(html: string, width: number, height: number, la
     destroy: () => {
       pending?.close();
       pending = null;
+      pendingShown = undefined;
       queued.length = 0;
       backlog.messages = backlog.bytes = 0;
       iframe.remove();

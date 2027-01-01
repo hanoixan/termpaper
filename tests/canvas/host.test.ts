@@ -31,6 +31,21 @@ describe('CanvasHost', () => {
     expect(events.message).toHaveBeenCalledWith(record, 'click', { x: 1 });
   });
 
+  // The renderer uploads when the frame count moves: counted before the page's copy, a render between the
+  // two uploaded the old picture as the new frame, and the new one never showed.
+  it('counts a frame, and tells the renderer, once the page has it in its source', () => {
+    const { host, events, pages } = setup();
+    const record = host.create('<p>', 64, 32);
+    fromPage(pages[0], '_frame');
+    pages[0]!.holdShown = [];
+    fromPage(pages[0], '_frame');
+    expect(record.frame).toBe(1);
+    expect(events.frame).toHaveBeenCalledTimes(1);
+    pages[0]!.holdShown.shift()!();
+    expect(record.frame).toBe(2);
+    expect(events.frame).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps each page's input handlers, a replacement's until it takes over, and relays answers (RFC 7.4)", () => {
     const { host, events, pages } = setup();
     events.inputHandlers = vi.fn();

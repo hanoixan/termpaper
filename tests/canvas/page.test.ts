@@ -172,6 +172,34 @@ describe('canvas pages', () => {
     vi.restoreAllMocks();
   });
 
+  // The renderer uploads a texture when its canvas's frame count moves (TextureRenderer). Counted at the
+  // message, before the copy, a render between the two uploaded the old picture as the new frame's, and the
+  // new one never showed (self-test drawHtml, pointerInput on CI).
+  it("says when a frame is in the sampled canvas: the first at once, a later one at its copy, a replaced one never", () => {
+    class BitmapStub { close = vi.fn(); constructor(public width: number, public height: number) {} }
+    vi.stubGlobal('ImageBitmap', BitmapStub);
+    recordingContexts();
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = newPage('<p>', 8, 8, layer);
+    const shown: string[] = [];
+    page.frame(new BitmapStub(8, 8), () => shown.push('first'));
+    expect(shown).toEqual(['first']);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    page.frame(new BitmapStub(8, 8), () => shown.push('replaced'));
+    page.frame(new BitmapStub(8, 8), () => shown.push('second'));
+    expect(shown).toEqual(['first']);
+    frames[0]!(0);
+    expect(shown).toEqual(['first', 'second']);
+    page.frame(new BitmapStub(8, 8), () => shown.push('destroyed'));
+    page.destroy();
+    frames[1]!(0);
+    expect(shown).toEqual(['first', 'second']);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('freezes to a canvas copy of the last frame, which later frames do not change', async () => {
     class BitmapStub { close = vi.fn(); constructor(public width: number, public height: number) {} }
     vi.stubGlobal('ImageBitmap', BitmapStub);
