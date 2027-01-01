@@ -15,6 +15,7 @@ import { defaultShellOf, listShells } from '../shell-picker';
 import { spawnTokenToRun } from '../spawn-token';
 import { destroyWindow } from '../window-options';
 import { WindowSession, openTemplateTab, parseKwinAt, placeWithKwin, restorePreset } from '../window-session';
+import { windowsBack } from '../updates';
 import type { WindowContext } from './context';
 
 /** Where a page keeps its window session's id across a reload (`pageStorage`). */
@@ -128,7 +129,7 @@ export async function openWindowSession(ctx: WindowContext): Promise<boolean> {
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
       // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once, as they were.
-      const updated = !launch.shell && !appSuite ? await invoke<string[] | null>('update_restore').catch(() => null) : null;
+      const updated = !launch.shell && !appSuite ? windowsBack(await invoke<string[] | null>('update_restore').catch(() => null)) : null;
       if (updated) {
         opened = await restoreAfterUpdate(session, updated);
       } else if (!launch.shell && getSettings().showLaunchWindow && !appSuite) {

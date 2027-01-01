@@ -22,8 +22,8 @@ pub fn take_environment() {
 }
 
 /// The harness's variables as they were at start (`take_environment` took them out), for a restart in
-/// place (restart.rs `exec`): the next image connects to the same harness. None in every other build.
-#[cfg_attr(windows, allow(dead_code))]
+/// place (restart.rs `exec`) and for the holder that starts the next run on Windows (holder.rs): the next
+/// run connects to the same harness. None in every other build.
 pub fn environment() -> Vec<(String, String)> {
     #[cfg(feature = "dev-harness")]
     return live::environment();

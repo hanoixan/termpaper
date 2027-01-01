@@ -116,6 +116,14 @@ function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'sho
 }
 
 /** Whether the first window checks at the start: Settings has it on, in a copy that updates itself, outside a self-test. */
+/**
+ * The windows a restart or an update brings back (update_restore's ids), or null for a start as usual: no
+ * restore mark, or one of no windows (only the launch window was open, which then shows again).
+ */
+export function windowsBack(ids: string[] | null): string[] | null {
+  return ids && ids.length > 0 ? ids : null;
+}
+
 export function checksAtStart(o: { setting: boolean; installed: boolean; firstWindow: boolean; selfTest: boolean }): boolean {
   return o.setting && o.installed && o.firstWindow && !o.selfTest;
 }

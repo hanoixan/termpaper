@@ -117,6 +117,8 @@
 .settings-toc-item.settings-toc-current { color: var(--tp-text); background: var(--tp-surface0); }
 /* A section's heading in the scroll view: its name as the table of contents has it. */
 .settings-group-heading { color: var(--tp-overlay0); font-size: 11px; padding: 2px 0 2px; }
+/* This Window and Global (settings-sections/this-window.ts): the two parts the sections fall in. */
+.settings-part > .settings-group-heading { color: var(--tp-text); font-size: 13px; font-weight: 600; padding: 4px 0; }
 .settings-group[hidden] { display: none; }
 
 /* A control on one line with its label, and one under its label */

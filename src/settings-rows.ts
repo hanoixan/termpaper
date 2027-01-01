@@ -11,6 +11,7 @@ import { isDragging, wireSlider } from './slider';
 import { platformScrollBar } from './scroll-bar';
 import type { SettingsToc } from './settings-toc';
 import type { Updates } from './updates';
+import type { ThisWindowSettings } from './settings-sections/this-window';
 
 /** The settings whose value is of type `T`. */
 export type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -44,6 +45,8 @@ export interface PanelPlatform {
   backgroundRetry?: () => void;
   /** Why Screen space cannot be had here (Wayland without KWin; screen-space.ts), or none: it can. */
   screenSpaceOff?: string | null;
+  /** This window's own settings (Settings' This Window part); none: shown off and disabled. */
+  thisWindow?: ThisWindowSettings;
 }
 
 /** What a section's builder has: the rows to build with, and the panel's state it needs. */

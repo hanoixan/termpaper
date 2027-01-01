@@ -111,6 +111,15 @@ Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side
 
 If a pane is dragged below 5% of the container size, it collapses automatically.
 
+Panes can't be resized while **Maximize Focused Pane** is on (see below): the dividers don't move.
+
+### Maximize Focused Pane
+
+**Settings > This Window > Maximize Focused Pane** (off by default) gives the focused pane all the room the window's other panes can spare: each of them shrinks to 4 rows and 6 columns (each by its own font). In a window too small for that, the other panes keep their 4 rows and 6 columns and the focused pane gets what is left. Focus another pane and it takes the room. The setting is this window's own: it is saved with the window, comes back with it at the next start, after a restart, and in its window set or preset, and a new window starts with it off.
+
+- The panes keep the sizes you gave them: turn the setting off and every pane is as you sized it again. A pane split or closed while it is on is laid out as it would be with it off, and those sizes come back when you turn it off.
+- A pane's program sees the pane's size only while the pane has the focus. A pane that loses it keeps its program's screen as it was, so programs don't redraw as the focus moves; a small pane shows the bottom rows and leftmost columns of that screen, the top and the right cut off. Where a pane is larger than its screen, the screen grows to fill it, but never shrinks. Turn the setting off, and every program gets its pane's size again.
+
 ### Removing Panes
 
 - **Pane menu**: Shift+right-click a pane and choose **Remove Pane**.
@@ -261,6 +270,8 @@ The search field right of the **Settings** title shows only the settings whose l
 **About Termpaper**, the last section, gives Termpaper's version, its copyright and its license (MIT OR Apache-2.0), and shows the license files it ships at a press of each one's button: the MIT License, the Apache License 2.0, the third-party notices (the code vendored into Termpaper and the programs shipped beside it) and the third-party licenses (every Rust crate and npm package built in, with its license, made at each release build). On macOS, **About Termpaper** in the app menu and in the **Help** menu opens Settings there. The files are also installed with Termpaper, in its `licenses` folder (the Flatpak's also in `share/licenses/io.github.hanoixan.Termpaper`).
 
 From the keyboard, Settings and Pane Settings keep a *selection* (a blue ring on the control) apart from *typing* (a caret in a text field). **Up** and **Down** move the selection along the settings and along the table of contents at the left; **Left** goes from a setting to its section in the table of contents, **Right** from there into the section (a slider keeps Left and Right, which move it); **Tab** and **Shift+Tab** move it too. A text field the selection reaches takes no text until **Enter** or a typed character (which goes in) starts typing; **Enter** or **Escape** then ends it, the field selected again. **Space** or **Enter** ticks a box, and opens a list. **Escape** on a selected control closes the panel. A right click in it, or in any of the settings' or Pane Settings' fields, shows Termpaper's Cut, Copy, Paste and Select All, which work on the field and leave the panel open; **Escape** closes that menu alone.
+
+Settings has two parts. **This Window**, first, has the settings that are this window's own, saved with the window and not in `settings.json`: **Maximize Focused Pane** (see [Maximize Focused Pane](#maximize-focused-pane)). **Global**, the rest, has the settings every window shares.
 
 ### Available Settings
 

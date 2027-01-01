@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 import { log } from '../src/log';
 import { parseSettings } from '../src/settings';
 import { SettingsPanel } from '../src/settings-panel';
-import { checksAtStart, describeUpdate, UPDATE_REPLACED_EVENT, Updates } from '../src/updates';
+import { checksAtStart, describeUpdate, UPDATE_REPLACED_EVENT, Updates, windowsBack } from '../src/updates';
 import type { UpdateStatus } from '../src/updates';
 import * as contract from '../src/generated/contract';
 
@@ -317,5 +317,16 @@ describe('updates', () => {
     for (const key of tauri) expect(ours, key).toContain(key);
     expect(english).toContain('LangString deleteAppData ${LANG_ENGLISH} "Also delete settings and window sets"');
     expect(english).not.toContain('{{');
+  });
+});
+
+describe('the windows a restart or an update brings back', () => {
+  it('are the saved ones', () => {
+    expect(windowsBack(['a', 'b'])).toEqual(['a', 'b']);
+  });
+
+  it('are none with no mark, or a mark of no windows (only the launch window was open): the start is as usual', () => {
+    expect(windowsBack(null)).toBeNull();
+    expect(windowsBack([])).toBeNull();
   });
 });

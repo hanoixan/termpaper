@@ -188,6 +188,7 @@ describe('Settings from the keyboard', () => {
   it('Left goes to the section in the table of contents, Right into a section, Up from the first entry to the search', () => {
     const { panel, search } = settings();
     press('ArrowDown');
+    // This Window's checkbox is off (no window here): the first control is Content's.
     press('ArrowLeft');
     expect(at()).toBe('toc:page-content');
     press('ArrowDown');
@@ -202,6 +203,9 @@ describe('Settings from the keyboard', () => {
     press('ArrowUp');
     press('ArrowUp');
     expect(at()).toBe('toc:page-content');
+    press('ArrowUp');
+    press('ArrowUp');
+    expect(at()).toBe('toc:this-window');
     press('ArrowUp');
     expect(active()).toBe(search);
     press('ArrowLeft');

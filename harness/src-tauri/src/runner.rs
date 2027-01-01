@@ -25,6 +25,11 @@ pub trait Target: Sync {
     /// Quits Termpaper (`update`: as for an update, its windows saved to come back), starts it again with
     /// the same profile, and waits for its main window.
     fn restart(&self, update: bool) -> Result<Value, String>;
+    /// Presses the button `selector` names in Termpaper's main window (Settings' Restart Termpaper), which
+    /// restarts Termpaper by itself, and waits for its main window to come back.
+    fn restart_by_click(&self, selector: &str) -> Result<Value, String> {
+        Err(format!("this target cannot restart by a click on {selector}"))
+    }
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool;
     /// The window that became ready last, other than the main one.
     fn newest_window(&self) -> Option<String>;
@@ -414,7 +419,10 @@ impl Runner<'_> {
             .map(Duration::from_millis)
             .unwrap_or_else(|| own_wait.map_or(COMMAND_WAIT, |w| w + COMMAND_GRACE));
         match method {
-            "harness.restart" => self.target.restart(params["update"] == json!(true)),
+            "harness.restart" => match params["click"].as_str() {
+                Some(selector) => self.target.restart_by_click(selector),
+                None => self.target.restart(params["update"] == json!(true)),
+            },
             // Where the windows are now, kept for harness.windowsAsRemembered.
             // Where Termpaper cannot place windows (app.info's positions false: Wayland without KWin),
             // `wherePlaced` leaves the windows' places alone: nothing to remember or to check.

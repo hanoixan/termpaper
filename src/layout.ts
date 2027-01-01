@@ -85,6 +85,8 @@ export interface WindowLayout {
   bounds: WindowBounds | null;
   activeTab: number;
   tabs: TabLayout[];
+  /** Settings' This Window: Maximize Focused Pane, saved only while on. */
+  maximizeFocusedPane?: true;
 }
 
 /**
@@ -270,6 +272,7 @@ export function parseWindowLayout(raw: unknown): WindowLayout | null {
     bounds: parseBounds(r.bounds),
     activeTab: Math.max(0, Math.min(active, tabs.length - 1)),
     tabs,
+    ...(r.maximizeFocusedPane === true ? { maximizeFocusedPane: true as const } : {}),
   };
 }
 

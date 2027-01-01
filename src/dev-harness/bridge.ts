@@ -60,6 +60,7 @@ import { traceBlinks } from './blink-trace';
 import { keysCapture, keyWalk, keysPress, settingsNav } from './keyboard';
 import { dropPoint, tearTo } from './tab-rejoin';
 import { dragTo as paneDragTo, dropPoint as paneDropPoint, paneLayout } from './pane-drag';
+import { paneScreens } from './pane-screens';
 import { designMetrics, fieldMenu, focusStandIn, paneCursor, paneSettingsClose, settingsSearch, settingsToc, stripView, tabDrag, tabHover, themeLook, themeOsSwitch } from './ui-design';
 import { cellMetrics } from '../cell-metrics';
 import { pasteWarningShown } from '../paste-warning';
@@ -92,7 +93,7 @@ const PLATFORM_DEFAULT_SETTINGS: readonly string[] = ['hideScrollbar', 'scrollba
 const WAIT_MS = 10_000;
 
 /** What the bridge uses of the tab manager. */
-export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow' | 'enterTabFocusMode' | 'exitTabFocusMode'>;
+export type Tabs = Pick<TabManager, 'tabIds' | 'activeTab' | 'treeOf' | 'createTab' | 'closeTab' | 'switchTab' | 'createWindow' | 'enterTabFocusMode' | 'exitTabFocusMode' | 'maximizeFocusedPane'>;
 
 /** What the bridge reaches outside the tab manager: replaced in its tests. */
 export interface Outside {
@@ -1562,6 +1563,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneDropPoint(tabs, params);
     case 'pane.layout':
       return paneLayout(tabs, params);
+    case 'pane.screens':
+      return paneScreens(tabs);
     case 'tab.tearTo':
       return tearTo(params);
     case 'tab.keySelect': {

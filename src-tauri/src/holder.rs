@@ -173,6 +173,9 @@ pub fn start(mut hand: HandOver, start_now: bool) -> Result<(), String> {
         .arg(ARG)
         .arg(std::process::id().to_string())
         .arg(if start_now { "start" } else { "wait" })
+        // The dev harness's variables (none in other builds): the run the holder starts connects to the
+        // same harness, as a restart in place's does (restart.rs). The holder itself never reads them.
+        .envs(crate::dev_harness::environment())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

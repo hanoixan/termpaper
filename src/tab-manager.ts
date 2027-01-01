@@ -46,6 +46,7 @@ export type { NewButtonMode } from './tab-focus-mode';
 
 export class TabManager {
   private tabs = new Map<string, TabSession>();
+  private _maximizeFocusedPane = false;
   private sessionMap = new Map<string, ViewLeaf>();
   private leafToTabId = new Map<string, string>();
   private activeTabId: string | null = null;
@@ -302,6 +303,7 @@ export class TabManager {
     this.root.appendChild(container);
 
     const viewTree = new SplitViewTree(container, this.treeCallbacks(tabId));
+    viewTree.setMaximizeFocused(this._maximizeFocusedPane);
 
     viewTree.onEdgeNavigation = (direction) => {
       if (direction === 'up') this.enterTabFocusMode();
@@ -750,6 +752,15 @@ export class TabManager {
       const leaves = tab.viewTree.getAllLeaves();
       for (const leaf of leaves) fn(leaf.terminal, leaf);
     }
+  }
+
+  /** Settings' This Window: Maximize Focused Pane, in every tab of this window (off in a new window). */
+  get maximizeFocusedPane(): boolean { return this._maximizeFocusedPane; }
+
+  /** Maximize Focused Pane on or off in every tab (split-view.ts); saved with the window's session. */
+  setMaximizeFocusedPane(on: boolean): void {
+    this._maximizeFocusedPane = on;
+    for (const tab of this.tabs.values()) tab.viewTree.setMaximizeFocused(on);
   }
 
   /** Maximize Focused Pane's sizes worked out again in every tab, after the settings changed (the panes' fonts, padding and bars are their minimums). */

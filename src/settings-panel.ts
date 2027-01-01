@@ -29,6 +29,7 @@ import { buildTabsSection } from './settings-sections/tabs';
 import { buildUpdatesSection } from './settings-sections/updates';
 import { buildWindowSection, type WindowLoaders } from './settings-sections/window';
 import { RESTART_BUTTON_ID } from './settings-sections/restart';
+import { buildThisWindowSection } from './settings-sections/this-window';
 
 /** What the sections show of the settings as loaded, in the order `loadValues` shows them. */
 interface SectionLoaders {
@@ -38,6 +39,8 @@ interface SectionLoaders {
   colors: SectionLoader;
   window: WindowLoaders;
   startup: SectionLoader;
+  /** This Window's: the window's own values. */
+  thisWindow: () => void;
 }
 
 export class SettingsPanel {
@@ -125,6 +128,8 @@ export class SettingsPanel {
       revealRestart: () => this.revealRestart(),
     };
 
+    // This window's own settings first, then a Global heading over the rest (settings-sections/this-window.ts).
+    const thisWindow = buildThisWindowSection(ctx, platform.thisWindow);
     // The sections, in the owner's order (settings-order.md), each under its heading and named in the table
     // of contents at the panel's left (settings-toc.ts).
     buildContentSection(ctx);
@@ -147,7 +152,7 @@ export class SettingsPanel {
     const experimental = buildExperimentalSection(ctx);
     // Termpaper's version and licenses (the macOS menu bar's About Termpaper opens here: openAbout).
     buildAboutSection(ctx);
-    this.loaders = { experimental, panes, font, colors, window: windowSection, startup };
+    this.loaders = { experimental, panes, font, colors, window: windowSection, startup, thisWindow };
 
     // Said while a search finds nothing.
     const empty = document.createElement('div');
@@ -290,6 +295,7 @@ export class SettingsPanel {
     rows.loadSelects(settings);
     loaders.startup(settings);
     loaders.window.frame(settings);
+    loaders.thisWindow();
     // Rows shown or hidden by these (Background type's): the search's dividers again; the table of contents.
     this.refreshSearch();
   }
