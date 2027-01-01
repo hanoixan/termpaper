@@ -95,6 +95,8 @@ export interface LeafHost {
   adopt(leaf: ViewLeaf): void;
   /** How the pane's screen follows its box (Maximize Focused Pane: screen-rule.ts). */
   screenRule(leaf: ViewLeaf): ScreenRule;
+  /** A pane's font zoomed: Maximize Focused Pane lays the window out again, its minimum changed. */
+  paneZoomed(): void;
 }
 
 /** The least a pane may be shown at with Maximize Focused Pane on: rows and columns of its own cells. */
@@ -533,6 +535,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     host.setFocusedIframe(iframeId);
   };
 
+  leaf.zoomed = () => host.paneZoomed();
   wireZoom(leaf);
   // The keyboard left the pane (another pane, another window): the font and clipboard keys' releases will not come here.
   container.addEventListener('focusout', () => { leaf.fontKeys.clear(); leaf.clipboardKeys.clear(); }, { signal: listening.signal });

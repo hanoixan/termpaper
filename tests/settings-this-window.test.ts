@@ -42,4 +42,13 @@ describe("Settings' This Window part", () => {
     const { p } = panel();
     expect(p.element.querySelector('.settings-toc')?.textContent).toContain('This Window');
   });
+
+  it("shows the window's value at each open: a restore sets it after the panel loaded", () => {
+    const thisWindow = { on: false, maximizeFocusedPane: () => thisWindow.on, setMaximizeFocusedPane: vi.fn() };
+    const p = new SettingsPanel(vi.fn(), { windowOpacity: true, thisWindow });
+    p.loadValues(parseSettings('{}'));
+    thisWindow.on = true;
+    p.open();
+    expect(box(p).checked).toBe(true);
+  });
 });

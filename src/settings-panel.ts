@@ -341,6 +341,8 @@ export class SettingsPanel {
     this.isOpen = true;
     // Asked again at each opening: a package may have been upgraded under this run meanwhile.
     this.platform.updates?.loadStatus(true).catch(warnWith('update', 'update_status failed:'));
+    // This window's own settings as they are now: a restore or a preset may have set them since the load.
+    this.loaders.thisWindow();
     this.el.classList.add('settings-panel-open');
     const active = document.activeElement;
     this.returnFocus = active && active !== document.body && !this.el.contains(active) ? active : null;

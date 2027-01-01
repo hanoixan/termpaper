@@ -42,17 +42,21 @@ export function maximizeLayout(root: MaxNode, focusId: string, w: number, h: num
     if (node.kind === 'leaf') return;
     const n = node.children.length;
     const vertical = node.direction === 'vertical';
-    const extent = (vertical ? bw : bh) - divider * Math.max(0, n - 1);
+    const box = vertical ? bw : bh;
+    const dividers = divider * Math.max(0, n - 1);
+    const extent = box - dividers;
     const path = onPath ? node.children.findIndex((c) => holds(c, focusId)) : -1;
+    // The page draws a child of share s at s x box less its part of the dividers (split-view-layout.ts
+    // applyLayout): a child meant to be px wide has the share (px + dividers / n) / box.
     let px: number[];
     if (path < 0 || extent <= 0) {
-      px = own(node.sizes).map((s) => s * Math.max(0, extent));
+      px = own(node.sizes).map((s) => Math.max(0, s * box - dividers / n));
       out.push(own(node.sizes));
     } else {
       px = node.children.map((c) => { const m = minSize(c, divider); return vertical ? m.w : m.h; });
       const rest = px.reduce((a, v, i) => (i === path ? a : a + v), 0);
       px[path] = Math.max(0, extent - rest);
-      out.push(px.map((v) => v / extent));
+      out.push(px.map((v) => (v + dividers / n) / box));
     }
     node.children.forEach((c, i) => walk(c, vertical ? px[i]! : bw, vertical ? bh : px[i]!, i === path));
   };

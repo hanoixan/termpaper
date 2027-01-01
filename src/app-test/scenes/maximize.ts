@@ -49,7 +49,7 @@ export async function maximizeFocusedPane(ctx: Ctx): Promise<SceneResult> {
       c.ok(off === null, `B: ${off}`);
       const width = a.container.getBoundingClientRect().width;
       const min = minPanePx(a).w;
-      c.ok(width <= min + MIN_SLACK_PX, `A is ${width} px wide, its minimum ${min}`);
+      c.ok(width <= min + MIN_SLACK_PX && width >= min - 1, `A is ${width} px wide, its minimum ${min}`);
       c.note(`A ${Math.round(width)} px (min ${min}), B ${b.terminal.cols}x${b.terminal.rows}`);
     });
 

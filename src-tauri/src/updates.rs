@@ -71,8 +71,27 @@ static SAVED_CHANGED: Condvar = Condvar::new();
 
 /// The marker's text, written at `now` (ms since 1970) by program `exe`, with the session ids of the
 /// windows that saved for the update (none yet while they save).
+#[cfg(test)]
 pub fn marker_text(now: u64, exe: &Path, windows: &[String]) -> String {
-    serde_json::json!({ "at": now, "exe": exe, "windows": windows }).to_string()
+    marker_text_saved(now, exe, windows, false)
+}
+
+/// The marker, with `saved`: every window answered that it saved (the windows named are all there are).
+pub fn marker_text_saved(now: u64, exe: &Path, windows: &[String], saved: bool) -> String {
+    let mut mark = serde_json::json!({ "at": now, "exe": exe, "windows": windows });
+    if saved {
+        mark["saved"] = serde_json::Value::Bool(true);
+    }
+    mark.to_string()
+}
+
+/// Whether a marker brings back nothing: every window saved and none named a session (only the launch
+/// window was open). The next start is then an ordinary one. A marker with no windows otherwise (written
+/// before they saved, or a save cut short) brings back the last state.
+pub fn marker_restores_nothing(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|m| m["saved"] == serde_json::Value::Bool(true))
+        && marker_windows(text).is_empty()
 }
 
 /// The most windows a marker brings back.
@@ -364,7 +383,7 @@ fn save_all_parking(app: &tauri::AppHandle, close: bool, park: bool) {
             let ids = saved_ids(saved.as_ref());
             drop(saved);
             crate::applog::info(&format!("update: {} windows saved to come back", ids.len()));
-            write_marker_with(app, &ids);
+            write_marker_with(app, &ids, done);
             return;
         }
         saved = SAVED_CHANGED
@@ -397,15 +416,15 @@ fn wait_closed(app: &tauri::AppHandle) {
 /// The marker, for the next start: written before the windows save (a run stopped meanwhile brings back
 /// its last state), and again with the windows that saved (`save_all`).
 fn write_marker(app: &tauri::AppHandle) {
-    write_marker_with(app, &[]);
+    write_marker_with(app, &[], false);
 }
 
-fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
+fn write_marker_with(app: &tauri::AppHandle, windows: &[String], saved: bool) {
     let Some(dir) = data_dir(app) else { return };
     let _ = std::fs::create_dir_all(&dir);
     if let Err(e) = crate::config::write_atomic(
         &dir.join(MARKER),
-        &marker_text(crate::installer::now_ms(), &program(), windows),
+        &marker_text_saved(crate::installer::now_ms(), &program(), windows, saved),
     ) {
         crate::applog::warn(&format!(
             "update: the restore mark could not be written: {e}"
@@ -871,12 +890,18 @@ pub fn update_restore(app: tauri::AppHandle) -> Option<Vec<String>> {
     }
     let fresh = marker_fresh(&text, crate::installer::now_ms(), &exe);
     let windows = marker_windows(&text);
+    let nothing = marker_restores_nothing(&text);
     crate::applog::info(&format!(
-        "update: restore mark found ({}, {} windows)",
+        "update: restore mark found ({}, {} windows{})",
         if fresh { "taken" } else { "too old" },
-        windows.len()
+        windows.len(),
+        if nothing {
+            ", nothing to bring back"
+        } else {
+            ""
+        }
     ));
-    fresh.then_some(windows)
+    (fresh && !nothing).then_some(windows)
 }
 
 /// What Settings' Updates shows of this copy.
@@ -1120,6 +1145,35 @@ mod tests {
         } else {
             PathBuf::from("/home/u/Termpaper/src-tauri/target/release/termpaper")
         }
+    }
+
+    #[test]
+    fn a_mark_from_a_save_that_ended_with_no_windows_restores_nothing() {
+        let exe = &installed_exe();
+        // Every window answered and none named a session (only the launch window was open): an
+        // ordinary start, the launch window again.
+        assert!(marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &[],
+            true
+        )));
+        // Written before they saved, a save cut short, or an older mark: the last state comes back.
+        assert!(!marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &[],
+            false
+        )));
+        assert!(!marker_restores_nothing(&marker_text(1, exe, &[])));
+        assert!(!marker_restores_nothing("{\"at\":1,\"windows\":[]}"));
+        // Windows named: they come back.
+        assert!(!marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &["a1".to_string()],
+            true
+        )));
     }
 
     #[test]

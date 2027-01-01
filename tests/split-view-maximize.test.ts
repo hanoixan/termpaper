@@ -18,6 +18,7 @@ import { SplitViewTree } from '../src/split-view';
 import { maximizeLayout } from '../src/maximize-layout';
 import { minPanePx } from '../src/split-view-leaf';
 import { DIVIDER_PX } from '../src/split-view-layout';
+import { zoomPane } from '../src/pane-wiring';
 
 /** The observers made, with what each watches: a test calls them as a resize would. */
 const observers: { cb: () => void; targets: Element[] }[] = [];
@@ -80,7 +81,8 @@ describe('Maximize Focused Pane in a split tree', () => {
     tree.focusPane(b.paneId);
     expect(split().sizes).toEqual([0.5, 0.5]);
     expect(split().shown).toEqual(expected(b));
-    expect(split().shown![0]! * (W - DIVIDER_PX)).toBeCloseTo(minPanePx(a).w);
+    // As the page draws it: its share of the width, less half the divider.
+    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a).w);
   });
 
   it('follows the focus', () => {
@@ -132,8 +134,33 @@ describe('Maximize Focused Pane in a split tree', () => {
     tree.focusPane(b.paneId);
     W = 900;
     for (const o of observers) if (o.targets.includes(root)) o.cb();
-    expect(split().shown![0]! * (W - DIVIDER_PX)).toBeCloseTo(minPanePx(a).w);
+    // As the page draws it: its share of the width, less half the divider.
+    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a).w);
     W = 1200;
+  });
+
+  it('a hidden tab (its area 0 x 0) keeps its shown sizes, so showing it again resizes nothing', () => {
+    tree.setMaximizeFocused(true);
+    tree.focusPane(b.paneId);
+    const shown = split().shown;
+    const saved = W;
+    W = 0;
+    for (const o of observers) if (o.targets.includes(root)) o.cb();
+    W = saved;
+    expect(split().shown).toEqual(shown);
+  });
+
+  it('a zoom of an unfocused pane lays the window out again: its minimum follows its font', () => {
+    const cell = { width: 8, height: 17 };
+    vi.spyOn(a.terminal, 'cellSize').mockImplementation(() => ({ css: { ...cell }, device: { ...cell } }));
+    tree.setMaximizeFocused(true);
+    tree.focusPane(b.paneId);
+    const before = split().shown![0]!;
+    cell.width = 16;
+    cell.height = 34;
+    zoomPane(a, 6);
+    expect(split().shown![0]).toBeGreaterThan(before);
+    expect(split().shown).toEqual(expected(b));
   });
 
   it('a pane\'s screen: fitted with the mode off, and while it has focus', () => {

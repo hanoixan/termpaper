@@ -75,6 +75,8 @@ export interface ViewLeaf extends PaneMeta {
   fit: () => void;
   /** Ctrl+wheel and font size key zoom for this pane, in points relative to the Settings font size. */
   fontOffset: number;
+  /** After a zoom: its tree lays the window out again (Maximize Focused Pane's minimums follow the font). */
+  zoomed?: () => void;
   /** Its font size keys (keys/font-keys.ts): Ctrl++, Ctrl+- and Ctrl+0, Cmd's on macOS. */
   fontKeys: FontKeys;
   /** Its copy and paste keys (keys/clipboard-keys.ts): Settings > Keyboard's Copy and Paste lists, their defaults the platform's. */

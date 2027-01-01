@@ -128,7 +128,9 @@ export class SplitViewTree {
     const root = this._root;
     const focused = this.__focusedLeaf;
     const box = { w: this.rootContainer.clientWidth, h: this.rootContainer.clientHeight };
-    const on = this._maximize && root?.kind === 'split' && focused !== null && box.w > 0 && box.h > 0;
+    // A hidden tab has no area: its shown sizes stay as they were, so showing it again resizes nothing.
+    if (this._maximize && (box.w <= 0 || box.h <= 0)) return;
+    const on = this._maximize && root?.kind === 'split' && focused !== null;
     const shown = on && root ? maximizeLayout(maxNode(root), focused.paneId, box.w, box.h, DIVIDER_PX) : [];
     let k = 0;
     const visit = (node: ViewNode | null): void => {
@@ -243,6 +245,7 @@ export class SplitViewTree {
         this.callbacks.onLeafCreated(leaf);
       },
       screenRule: (leaf) => this.screenRule(leaf),
+      paneZoomed: () => { if (this._maximize) this.applyMaximize(); },
     };
   })();
 
@@ -283,9 +286,10 @@ export class SplitViewTree {
       const index = split.children.indexOf(path[i + 1]!);
       const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
       const share = nth(split.sizes, index) / total;
-      const between = DIVIDER_PX * (split.children.length - 1);
-      if (split.direction === 'vertical') w = (w - between) * share;
-      else h = (h - between) * share;
+      // As the page draws it (split-view-layout.ts applyLayout): its share, less its part of the dividers.
+      const part = (DIVIDER_PX * (split.children.length - 1)) / split.children.length;
+      if (split.direction === 'vertical') w = w * share - part;
+      else h = h * share - part;
     }
     return { w, h };
   }
