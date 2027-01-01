@@ -445,7 +445,6 @@ export class SettingsPanel {
     this.nav.typeIn(this.searchInput);
   }
 
-  /** The search emptied: every setting shows again. */
   /** Startup's Restart Termpaper button shown (no search hiding it) and focused, not pressed. */
   revealRestart(): void {
     if (this.searchInput.value) this.clearSearch();
@@ -455,6 +454,7 @@ export class SettingsPanel {
     button.focus();
   }
 
+  /** The search emptied: every setting shows again. */
   private clearSearch(): void {
     this.searchInput.value = '';
     this.applySearch('');

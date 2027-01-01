@@ -4,6 +4,11 @@ import { log } from '../log';
 import { px, type SectionContext, type SectionLoader } from '../settings-rows';
 import { fontStack } from '../terminal';
 
+/** The Font size slider's largest size (px). */
+const FONT_SIZE_MAX = 32;
+/** The preview's line height, as a share of the font size: room for the largest size's line. */
+const PREVIEW_LINE = 1.25;
+
 export function buildFontSection({ rows, onChanged }: SectionContext): SectionLoader {
   const font = rows.addGroup('font', 'Font');
 
@@ -47,9 +52,15 @@ export function buildFontSection({ rows, onChanged }: SectionContext): SectionLo
   const preview = document.createElement('div');
   preview.textContent = 'The quick brown fox 0O 1lI {}[] => !=';
   preview.className = 'settings-font-preview';
+  // One height, the largest size's line: the Font size slider under it stays put as the size changes (a
+  // double click's first press sets the size under the pointer; a preview that shrank moved the slider away
+  // from the second).
+  const line = `${Math.ceil(FONT_SIZE_MAX * PREVIEW_LINE)}px`;
+  preview.style.height = line;
+  preview.style.lineHeight = line;
   font.appendChild(preview);
 
-  rows.addSlider(font, 'fontSize', 'Font size', 8, 32, 1, px);
+  rows.addSlider(font, 'fontSize', 'Font size', 8, FONT_SIZE_MAX, 1, px);
   rows.addSlider(font, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
 
   return (settings) => {
