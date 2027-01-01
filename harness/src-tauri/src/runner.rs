@@ -28,7 +28,9 @@ pub trait Target: Sync {
     /// Presses the button `selector` names in Termpaper's main window (Settings' Restart Termpaper), which
     /// restarts Termpaper by itself, and waits for its main window to come back.
     fn restart_by_click(&self, selector: &str) -> Result<Value, String> {
-        Err(format!("this target cannot restart by a click on {selector}"))
+        Err(format!(
+            "this target cannot restart by a click on {selector}"
+        ))
     }
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool;
     /// The window that became ready last, other than the main one.

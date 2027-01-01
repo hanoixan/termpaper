@@ -1094,7 +1094,10 @@ mod tests {
     #[test]
     fn a_restart_is_refused_while_one_is_under_way() {
         UPDATING.store(true, Ordering::SeqCst);
-        assert_eq!(restart_guard(), Err("an update is already under way".to_string()));
+        assert_eq!(
+            restart_guard(),
+            Err("an update is already under way".to_string())
+        );
         assert!(UPDATING.load(Ordering::SeqCst));
         UPDATING.store(false, Ordering::SeqCst);
         assert_eq!(restart_guard(), Ok(()));
