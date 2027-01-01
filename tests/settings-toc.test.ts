@@ -94,7 +94,7 @@ describe("Settings' table of contents", () => {
 
   it('scrolls the section pressed to the top of the scroll view, and marks it', () => {
     const { view, toc, entry } = settings();
-    expect(current(toc)).toEqual(['page-content']);
+    expect(current(toc)).toEqual(['this-window']);
     entry('tabs').click();
     expect(view.scrollTop).toBe(contentTop(view, 'tabs'));
     expect(current(toc)).toEqual(['tabs']);
@@ -111,7 +111,7 @@ describe("Settings' table of contents", () => {
     view.scrollTop = contentTop(view, 'colors') - 60;
     expect(current(toc)).toEqual(['font']);
     view.scrollTop = 0;
-    expect(current(toc)).toEqual(['page-content']);
+    expect(current(toc)).toEqual(['this-window']);
   });
 
   it('marks the last section pressed though the view cannot scroll its heading to the top', () => {
@@ -129,13 +129,13 @@ describe("Settings' table of contents", () => {
   it('is reached by Tab, moved along by Up and Down, and Enter gives the keyboard to the section', () => {
     const { panel, view, toc, entry } = settings();
     panel.open();
-    const first = entry('page-content');
+    const first = entry('this-window');
     expect(first.tabIndex).toBe(0);
     first.focus();
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(entry('keyboard'));
-    expect(current(toc)).toEqual(['keyboard']);
-    entry('keyboard').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(entry('global'));
+    expect(current(toc)).toEqual(['global']);
+    entry('global').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(entry('about'));
     entry('about').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(first);

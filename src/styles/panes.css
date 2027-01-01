@@ -21,6 +21,9 @@
 .split-divider.vertical { cursor: col-resize; }
 .split-divider.horizontal { cursor: row-resize; }
 .split-divider:hover { background: var(--tp-blue); }
+/* Maximize Focused Pane on (split-view.ts): the dividers are not dragged, so they show no resize cursor or hover. */
+.split-view-locked .split-divider { cursor: default; }
+.split-view-locked .split-divider:hover { background: var(--tp-surface0); }
 
 .split-view-leaf {
   flex: 1;
@@ -246,6 +249,10 @@
 /* A pane's terminal and its line feed content, one column (segment-manager.ts). */
 .segment-root { display: flex; flex-direction: column; overflow-y: hidden; }
 .term-segment.active { flex: 1; min-height: 0; }
+/* A screen larger than its box (Maximize Focused Pane, terminal-screen.ts): laid out whole, its lower-left corner
+   at the box's, so the bottom rows and the leftmost columns show and the top and the right are clipped. */
+.term-segment.active.screen-clipped { position: relative; overflow: hidden; }
+.term-segment.active.screen-clipped > .xterm { position: absolute; left: 0; bottom: 0; }
 
 /* A line feed content item over the rows its program reserved: its frame (or the still it froze to), the
    shield over a frame without the keyboard, and its maximize and close buttons, shown while hovered. */

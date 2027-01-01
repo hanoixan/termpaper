@@ -511,7 +511,8 @@ export class WindowSession {
   private async layoutNow(id: string, read = false): Promise<WindowLayout | null> {
     const { tabs, activeTab } = this.tabs.captureTabs();
     if (tabs.length === 0) return null;
-    return { version: 1, id, bounds: await currentBounds(read), activeTab, tabs };
+    const maximize = this.tabs.maximizeFocusedPane ? { maximizeFocusedPane: true as const } : {};
+    return { version: 1, id, bounds: await currentBounds(read), activeTab, tabs, ...maximize };
   }
 
   /** The panes' history, collected (`changedOnly`: null if none changed) and saved in the session file. */
@@ -639,6 +640,8 @@ export class WindowSession {
    * their shells running on.
    */
   private async restoreTabs(layout: WindowLayout): Promise<void> {
+    // Before its tabs are built: their panes start as the mode has them.
+    this.tabs.setMaximizeFocusedPane(layout.maximizeFocusedPane === true);
     const parked = await this.tabs.claimParked(layout.id);
     if (parked) {
       this.tabs.openParked(parked);
@@ -829,6 +832,7 @@ export class WindowSession {
 
   private async buildFromSet(name: string, autoUpdate: boolean, entry: SetWindow): Promise<boolean> {
     await applyBounds(entry.layout.bounds);
+    this.tabs.setMaximizeFocusedPane(entry.layout.maximizeFocusedPane === true);
     await this.tabs.restoreTabs(entry.layout.tabs, entry.layout.activeTab, entry.scrollback, true);
     if (this.tabs.tabCount === 0) return false;
     // Its own session (a fresh id): the set's window, in this run.
@@ -858,7 +862,8 @@ export async function savePreset(name: string, tabs: TabManager): Promise<void> 
   if (!isValidPresetName(name)) throw new Error(`Invalid preset name: ${name}`);
   const { tabs: layout, activeTab } = tabs.captureTabs();
   const { width, height } = await currentBounds();
-  await writeConfig(presetPath(name), stableStringify({ version: 1, name, size: { width, height }, activeTab, tabs: asPreset(layout) }));
+  const maximize = tabs.maximizeFocusedPane ? { maximizeFocusedPane: true } : {};
+  await writeConfig(presetPath(name), stableStringify({ version: 1, name, size: { width, height }, activeTab, tabs: asPreset(layout), ...maximize }));
 }
 
 export function deletePreset(name: string): Promise<void> {
@@ -888,6 +893,7 @@ export async function openPresetWindow(name: string): Promise<void> {
 export async function restorePreset(name: string, tabs: TabManager): Promise<boolean> {
   const layout = parseWindowLayout(await readJson(presetPath(name)));
   if (!layout) return false;
+  tabs.setMaximizeFocusedPane(layout.maximizeFocusedPane === true);
   await tabs.restoreTabs(withFreshIds(layout.tabs, () => crypto.randomUUID()), layout.activeTab, {}, true);
   return true;
 }

@@ -8,8 +8,7 @@ import { invoke } from './invoke';
 import { getSettings } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes } from './layout';
-import { focusSizes } from './focus-size';
-import type { PathStep } from './focus-size';
+import { maximizeLayout, type MaxNode } from './maximize-layout';
 import type { LayoutNode } from './layout';
 import { openPaneConfig } from './pane-config';
 import { focusedFrameOf, releaseFrameHold } from './frame-focus';
@@ -24,11 +23,12 @@ import type { Edge } from './edge-split';
 import { warnWith } from './log';
 import { pageChords } from './key-bindings';
 import { runAppAction } from './app-actions';
-import { buildLeaf, type LeafHost } from './split-view-leaf';
+import { buildLeaf, dimsForBox, minPanePx, type LeafHost } from './split-view-leaf';
+import type { ScreenRule } from './terminal-screen';
 import { showLeafMenu } from './split-view-menu';
 import { PaneRestarts } from './split-view-restart';
 import {
-  applyLayout, collectLeaves, createDivider, edgeMinShare, findFirstLeaf, findNeighbor, keepShownSizes, replaceChild, resizeInDirection,
+  applyLayout, collectLeaves, createDivider, DIVIDER_PX, edgeMinShare, findFirstLeaf, findNeighbor, keepShownSizes, replaceChild, resizeInDirection,
   wireDivider as wireDividerDrag,
 } from './split-view-layout';
 import { bindingFromPage, handleKeyAccelerator, handleMiniSplitKey, type PaneKeyHost } from './split-view-keys';
@@ -42,9 +42,14 @@ export {
   type LeafOptions, type SplitNode, type SplitViewCallbacks, type ViewLeaf, type ViewNode,
 } from './split-view-types';
 
-
-/** Shown sizes this close to the user's are the user's (rounding in the focus sizes). */
-const SIZE_EPSILON = 1e-9;
+/** A tab's tree as Maximize Focused Pane's layout reads it: each pane with its least size. */
+function maxNode(node: ViewNode): MaxNode {
+  if (node.kind === 'leaf') {
+    const min = minPanePx(node);
+    return { kind: 'leaf', id: node.paneId, minW: min.w, minH: min.h };
+  }
+  return { kind: 'split', direction: node.direction, sizes: node.sizes, children: node.children.map(maxNode) };
+}
 
 // ---------------------------------------------------------------------------
 // SplitViewTree
@@ -58,6 +63,10 @@ export class SplitViewTree {
   private _heldArrows = new Set<string>();
   private _pickingShell = false;
   private __focusedIframeId: string | null = null;
+  /** Maximize Focused Pane, on in this tab (the window's setting: TabManager). */
+  private _maximize = false;
+  /** Panes whose screen has been set by `screenRule` (or came with them): kept from then on in the mode. */
+  private screened = new WeakSet<ViewLeaf>();
   /** What the tree listens with on the window and the document, until it is disposed. */
   private listening = new AbortController();
   /** Where Alt+Arrow goes: panes' terminals and items, and past the tab's edge (see PaneNavigator). */
@@ -92,42 +101,48 @@ export class SplitViewTree {
     }
     this.__focusedLeaf = leaf;
     this.updateFocusHighlight();
-    this.applyFocusSizes();
+    this.applyMaximize();
+    // Maximize Focused Pane: the pane given focus fits its box now, even where its box did not change.
+    if (changed && this._maximize) leaf?.fit();
     if (changed) this.callbacks.onFocusedLeafChanged(leaf);
   }
 
+  /** Maximize Focused Pane (the window's This Window setting): on, the focused pane is shown as large as the others allow. */
+  get maximizeFocused(): boolean { return this._maximize; }
+
+  /** Maximize Focused Pane on or off: the sizes shown are worked out again, and resizing is locked while it is on. */
+  setMaximizeFocused(on: boolean): void {
+    if (on === this._maximize) return;
+    this._maximize = on;
+    this.rootContainer.classList.toggle('split-view-locked', on);
+    this.applyMaximize();
+    // Every screen as the mode now says: off, each fits its box again; on, the focused one fits.
+    for (const leaf of this.getAllLeaves()) leaf.fit();
+  }
+
   /**
-   * Show the focused pane at least the share of the tab set by the
-   * focusMinWidth and focusMinHeight settings, by showing the splits above it
-   * at other sizes. The user's sizes are left as they are.
+   * The sizes each split shows: with Maximize Focused Pane on, the focused pane as large as the other panes'
+   * minimums allow (maximize-layout.ts); off, the user's. The user's sizes are never changed here.
    */
-  applyFocusSizes(): void {
-    const { focusMinWidth, focusMinHeight } = getSettings();
-    const path: SplitNode[] = [];
-    const steps: PathStep[] = [];
-    if (focusMinWidth > 0 || focusMinHeight > 0) {
-      let child: ViewNode | null = this.__focusedLeaf;
-      while (child?.parent) {
-        const parent: SplitNode = child.parent;
-        const index = parent.children.indexOf(child);
-        if (index < 0 || parent.sizes.length !== parent.children.length) break;
-        path.unshift(parent);
-        steps.unshift({ direction: parent.direction, sizes: parent.sizes, index });
-        child = parent;
-      }
-    }
-    const shown = focusSizes(steps, focusMinWidth / 100, focusMinHeight / 100);
+  applyMaximize(): void {
+    const root = this._root;
+    const focused = this.__focusedLeaf;
+    const box = { w: this.rootContainer.clientWidth, h: this.rootContainer.clientHeight };
+    // A hidden tab has no area: its shown sizes stay as they were, so showing it again resizes nothing.
+    if (this._maximize && (box.w <= 0 || box.h <= 0)) return;
+    const on = this._maximize && root?.kind === 'split' && focused !== null;
+    const shown = on && root ? maximizeLayout(maxNode(root), focused.paneId, box.w, box.h, DIVIDER_PX) : [];
+    let k = 0;
     const visit = (node: ViewNode | null): void => {
       if (!node || node.kind !== 'split') return;
-      const want = shown[path.indexOf(node)];
-      const next = want?.some((s, k) => Math.abs(s - nth(node.sizes, k)) > SIZE_EPSILON) ? want : undefined;
-      if (String(next) !== String(node.shown)) {
-        node.shown = next;
+      const want = on ? shown[k++] : undefined;
+      if (String(want) !== String(node.shown)) {
+        node.shown = want;
         applyLayout(node);
       }
       node.children.forEach(visit);
     };
-    visit(this._root);
+    visit(root);
   }
 
   private get _focusedIframeId(): string | null { return this.__focusedIframeId; }
@@ -169,6 +184,12 @@ export class SplitViewTree {
   constructor(rootContainer: HTMLElement, callbacks: SplitViewCallbacks) {
     this.rootContainer = rootContainer;
     this.callbacks = callbacks;
+    // The tab's area resized (the window, its bar): Maximize Focused Pane's sizes are worked out again.
+    if (typeof ResizeObserver !== 'undefined') {
+      const area = new ResizeObserver(() => { if (this._maximize) this.applyMaximize(); });
+      area.observe(rootContainer);
+      this.listening.signal.addEventListener('abort', () => area.disconnect());
+    }
 
     window.addEventListener('message', (event) => {
       const { type, name, data } = event.data ?? {};
@@ -223,12 +244,54 @@ export class SplitViewTree {
         this._focusedLeaf = leaf;
         this.callbacks.onLeafCreated(leaf);
       },
+      screenRule: (leaf) => this.screenRule(leaf),
+      paneZoomed: () => { if (this._maximize) this.applyMaximize(); },
     };
   })();
 
   /** A new pane's leaf in `parentContainer`, its session `sessionId` running `shellPath` (split-view-leaf.ts). */
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
-    return buildLeaf(this.leafHost, sessionId, parentContainer, shellPath, opts);
+    const leaf = buildLeaf(this.leafHost, sessionId, parentContainer, shellPath, opts);
+    // Its shell's screen came with it (a restart's, a reload's): it is its own already.
+    if (opts.carriedScrollback && opts.carriedSize) this.screened.add(leaf);
+    return leaf;
+  }
+
+  /**
+   * How `leaf`'s screen follows its box: fitted with Maximize Focused Pane off and while it has focus; else
+   * kept, grown only (screen-rule.ts). The first time it is kept, unless its screen came with it, it starts
+   * from the screen its box has with the mode off (the user's sizes), never the minimum.
+   */
+  screenRule(leaf: ViewLeaf): ScreenRule {
+    if (!this._maximize || leaf === this.__focusedLeaf) {
+      this.screened.add(leaf);
+      return { fitting: true };
+    }
+    if (this.screened.has(leaf)) return { fitting: false };
+    this.screened.add(leaf);
+    const box = this.plainBox(leaf);
+    const base = box ? dimsForBox(leaf, box.w, box.h) : null;
+    return base ? { fitting: false, base } : { fitting: false };
+  }
+
+  /** `leaf`'s box in px with the user's sizes (Maximize Focused Pane off), or null outside this tree. */
+  private plainBox(leaf: ViewLeaf): { w: number; h: number } | null {
+    const path: ViewNode[] = [];
+    for (let n: ViewNode | null = leaf; n; n = n.parent) path.unshift(n);
+    if (path[0] !== this._root) return null;
+    let w = this.rootContainer.clientWidth;
+    let h = this.rootContainer.clientHeight;
+    for (let i = 0; i + 1 < path.length; i++) {
+      const split = path[i] as SplitNode;
+      const index = split.children.indexOf(path[i + 1]!);
+      const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
+      const share = nth(split.sizes, index) / total;
+      // As the page draws it (split-view-layout.ts applyLayout): its share, less its part of the dividers.
+      const part = (DIVIDER_PX * (split.children.length - 1)) / split.children.length;
+      if (split.direction === 'vertical') w = w * share - part;
+      else h = h * share - part;
+    }
+    return { w, h };
   }
 
   /**
@@ -279,7 +342,7 @@ export class SplitViewTree {
     // Same direction as parent → insert as sibling
     if (parent && parent.direction === direction) {
       // A pull sizes the new pane as it was seen: the sizes shown become the user's, as a divider's drag makes them.
-      if (place.share !== undefined) keepShownSizes(parent);
+      if (place.share !== undefined && !this._maximize) keepShownSizes(parent);
       const idx = parent.children.indexOf(leaf);
       const size = nth(parent.sizes, idx);
       const newSize = size * share;
@@ -694,6 +757,8 @@ export class SplitViewTree {
 
   /** `leaf` grown toward `direction` (Alt+Shift+Arrow): false if it cannot grow. */
   resizeInDirection(leaf: ViewLeaf, direction: NavigationDirection): boolean {
+    // Locked while Maximize Focused Pane is on: what shows is not the user's sizes.
+    if (this._maximize) return false;
     return resizeInDirection(leaf, direction);
   }
 
@@ -737,7 +802,7 @@ export class SplitViewTree {
 
   /** Dragging `divider` resizes the two children of `node` beside it (split-view-layout.ts). */
   private wireDivider(node: SplitNode, divider: HTMLElement): void {
-    wireDividerDrag(node, divider, this.listening.signal, (leaf) => this.removeLeaf(leaf));
+    wireDividerDrag(node, divider, this.listening.signal, (leaf) => this.removeLeaf(leaf), () => this._maximize);
   }
 
 

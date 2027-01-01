@@ -7,18 +7,19 @@ import { platformChrome } from '../chrome';
 import type { Settings } from '../settings';
 import { percent, type SectionContext, type SectionLoader } from '../settings-rows';
 import { THEME_SETTINGS } from '../theme';
+import { restartLink } from './restart';
 
 /** The note under Window frame while the choice is this run's frame. */
 const FRAME_HINT = 'Applies at the next start.';
 
 /**
  * The note under Window frame: FRAME_HINT, or, while the choice (`chosen`) is not the frame this run
- * started with (`runningSystem`), what to do for it: Termpaper reads it only as it starts, so every
- * window must close and Termpaper open again.
+ * started with (`runningSystem`), that it applies at the next start, before a link to Restart Termpaper
+ * (null: no link).
  */
-function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean): string {
-  if ((chosen === 'system') === runningSystem) return FRAME_HINT;
-  return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: close every Termpaper window, then open Termpaper again.`;
+function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean): string | null {
+  if ((chosen === 'system') === runningSystem) return null;
+  return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: `;
 }
 
 /** The Window section's loaders: its chrome color, and the note under Window frame. */
@@ -61,7 +62,9 @@ export function buildWindowSection(ctx: SectionContext): WindowLoaders {
       }
     },
     frame: (settings) => {
-      frameHint.textContent = frameHintText(settings.windowFrame, !!platform.systemFrame);
+      const text = frameHintText(settings.windowFrame, !!platform.systemFrame);
+      if (text === null) frameHint.textContent = FRAME_HINT;
+      else frameHint.replaceChildren(text, restartLink(ctx.revealRestart));
     },
   };
 }

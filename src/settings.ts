@@ -131,10 +131,6 @@ export interface Settings {
   paneBarTextSizePt: number;
   /** Show the pane bar only while the mouse is over the pane. */
   paneHeaderHoverOnly: boolean;
-  /** Smallest width the focused pane is shown at, in percent of the tab; 0 is off. */
-  focusMinWidth: number;
-  /** Smallest height the focused pane is shown at, in percent of the tab; 0 is off. */
-  focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
   /** The cursor in the pane with the keyboard, and in the others (cursor-style.ts). */
@@ -262,8 +258,6 @@ const DEFAULTS: Readonly<Settings> = {
   equalizePanes: false,
   paneBarTextSizePt: PANE_BAR_TEXT_DEFAULT_PT,
   paneHeaderHoverOnly: false,
-  focusMinWidth: 0,
-  focusMinHeight: 0,
   miniSplitRows: 6,
   focusedCursor: 'underline',
   unfocusedCursor: 'faintUnderline',

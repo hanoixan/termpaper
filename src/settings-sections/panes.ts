@@ -1,10 +1,8 @@
-/** Settings' Panes section: the pane bar, splits, the mini split, the scroll bar, previous commands and the focused pane's least size. */
+/** Settings' Panes section: the pane bar, splits, the mini split, the scroll bar and previous commands. */
 import { PANE_BAR_TEXT_MAX_PT, PANE_BAR_TEXT_MIN_PT } from '../layout';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from '../scroll-bar';
 import { px, type SectionContext, type SectionLoader } from '../settings-rows';
 import { isDragging } from '../slider';
-
-const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
 
 /** Scrollback's choices: a number of rows, or unlimited (settings.ts scrollbackLines). */
 const SCROLLBACK_CHOICES = ['1000', '5000', '10000', '50000', '100000', '1000000', 'unlimited'];
@@ -27,8 +25,6 @@ export function buildPanesSection({ rows }: SectionContext): SectionLoader {
   rows.addHint(panes, 'The most lines of history each pane keeps. The newest 10,000 stay in memory; older lines are kept in a file on disk and read back as you scroll up or find.');
   rows.addCheckbox(panes, 'rememberCommands', 'Remember previous commands');
   rows.addHint(panes, "On: each pane keeps its last 16 commands, from its shell's prompt marks (OSC 133), in the pane menu. Off: none are kept.");
-  rows.addSlider(panes, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
-  rows.addSlider(panes, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
   rows.addCheckbox(panes, 'paneShowsTimeModified', 'Show Time Last Modified');
 
   // Hide scroll bar: the system's value while unset, said so; a button to go back to it once set. The

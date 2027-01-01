@@ -38,6 +38,18 @@ describe('normalizeSizes', () => {
 });
 
 describe('parseWindowLayout', () => {
+  const minimal = { version: 1, id: 'w', bounds: null, activeTab: 0, tabs: [{ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: 'p', shell: 'cmd.exe', startCwd: null, cwd: null, command: null } }] };
+
+  it('keeps Maximize Focused Pane when it is on', () => {
+    expect(parseWindowLayout({ ...minimal, maximizeFocusedPane: true })!.maximizeFocusedPane).toBe(true);
+  });
+
+  it('leaves Maximize Focused Pane out when it is off, absent or not a boolean', () => {
+    for (const value of [false, undefined, 'yes', 1]) {
+      expect('maximizeFocusedPane' in parseWindowLayout({ ...minimal, maximizeFocusedPane: value })!).toBe(false);
+    }
+  });
+
   const file = {
     version: 1,
     id: 'w1',

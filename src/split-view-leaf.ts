@@ -35,7 +35,10 @@ import { closePaneConfigIn } from './pane-config';
 import { applyCursor } from './cursor-style';
 import { wirePaneRightClick } from './pane-right-click';
 import { MiniSplit } from './mini-split';
-import { PaneScrollBar, scrollBarLook } from './scroll-bar';
+import { PaneScrollBar, scrollBarLook, TEXT_GUTTER_PX } from './scroll-bar';
+import { cellMetrics } from './cell-metrics';
+import type { Dims } from './screen-rule';
+import type { ScreenRule } from './terminal-screen';
 import { hasExited, markExited } from './process-exit';
 import { isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
@@ -90,6 +93,44 @@ export interface LeafHost {
   requestEdgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf | null>;
   /** The made leaf taken into the tree: its root if it has none, and focused. */
   adopt(leaf: ViewLeaf): void;
+  /** How the pane's screen follows its box (Maximize Focused Pane: screen-rule.ts). */
+  screenRule(leaf: ViewLeaf): ScreenRule;
+  /** A pane's font zoomed: Maximize Focused Pane lays the window out again, its minimum changed. */
+  paneZoomed(): void;
+}
+
+/** The least a pane may be shown at with Maximize Focused Pane on: rows and columns of its own cells. */
+const MIN_ROWS = 4;
+const MIN_COLS = 6;
+/** A cell's size before the terminal has measured one: about a 14px font's. */
+const UNMEASURED_CELL = { width: 8, height: 17 };
+
+/**
+ * A pane's least size in px with Maximize Focused Pane on (maximize-layout.ts): MIN_ROWS by MIN_COLS of its
+ * own cells (its font, a zoomed one included), with its text's padding, the scroll bar's gutter and its bar.
+ */
+export function minPanePx(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number } {
+  const cell = cellMetrics(leaf.terminal) ?? UNMEASURED_CELL;
+  const extra = overhead(leaf);
+  return { w: Math.ceil(MIN_COLS * cell.width + extra.w), h: Math.ceil(MIN_ROWS * cell.height + extra.h) };
+}
+
+/** What a pane's box has besides its cells: its text's padding and the scroll bar's gutter across, its bar and padding down. */
+function overhead(leaf: Pick<ViewLeaf, 'terminal' | 'container'>): { w: number; h: number } {
+  const text = leaf.terminal.element;
+  const style = text ? getComputedStyle(text) : null;
+  const pad = (side: 'Left' | 'Right' | 'Top' | 'Bottom') => parseFloat(style?.[`padding${side}`] ?? '') || 0;
+  const bar = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+  const barH = bar && getComputedStyle(bar).position !== 'absolute' ? bar.offsetHeight : 0;
+  return { w: pad('Left') + pad('Right') + TEXT_GUTTER_PX, h: pad('Top') + pad('Bottom') + barH };
+}
+
+/** The screen a box `w` x `h` px fits for this pane (its cells, padding, gutter and bar), or null before its cells are measured. */
+export function dimsForBox(leaf: Pick<ViewLeaf, 'terminal' | 'container'>, w: number, h: number): Dims | null {
+  const cell = cellMetrics(leaf.terminal);
+  if (!cell) return null;
+  const extra = overhead(leaf);
+  return { cols: Math.max(1, Math.floor((w - extra.w) / cell.width)), rows: Math.max(1, Math.floor((h - extra.h) / cell.height)) };
 }
 
 /** A new pane's leaf in `parentContainer`, its session `sessionId` running `shellPath`, started as `opts` says. */
@@ -148,6 +189,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, opts.carriedFontOffset ?? 0).size },
     (e, via) => paneKeys?.handle(e, via) ?? false,
     terminalColorTransform(),
+    // Fitted until the leaf is made; then as its tree says (Maximize Focused Pane keeps an unfocused pane's screen).
+    () => withLeaf((leaf) => host.screenRule(leaf), { fitting: true }),
   );
   segmentManager.init(terminal);
   // Settings' Focused Cursor and Unfocused Cursor (cursor-style.ts).
@@ -492,6 +535,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     host.setFocusedIframe(iframeId);
   };
 
+  leaf.zoomed = () => host.paneZoomed();
   wireZoom(leaf);
   // The keyboard left the pane (another pane, another window): the font and clipboard keys' releases will not come here.
   container.addEventListener('focusout', () => { leaf.fontKeys.clear(); leaf.clipboardKeys.clear(); }, { signal: listening.signal });

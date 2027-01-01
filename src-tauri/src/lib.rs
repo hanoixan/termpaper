@@ -1495,6 +1495,7 @@ fn app_commands() -> (
         updates::update_check,
         updates::update_install,
         updates::update_restart,
+        updates::app_restart,
         licenses::license_text,
     ]
 }

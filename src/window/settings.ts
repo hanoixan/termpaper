@@ -49,6 +49,11 @@ export function makeWindowContext(tabs: TabsContext): WindowContext {
     // Settings' Load again for a background page that could not be opened, or was left out for safety.
     backgroundRetry: () => backgroundPage.apply(getSettings(), true),
     screenSpaceOff: platform.screenSpaceOff ?? null,
+    // Settings' This Window: this window's own, held by its tabs and saved with its session.
+    thisWindow: {
+      maximizeFocusedPane: () => tabManager.maximizeFocusedPane,
+      setMaximizeFocusedPane: (on) => tabManager.setMaximizeFocusedPane(on),
+    },
   });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
@@ -183,7 +188,7 @@ export function wireSettingsChanges(ctx: WindowContext): void {
     tabManager.applyTabLook();
     tabManager.applyViewTabOnHover(settings.viewTabOnHover);
     tabManager.recolorActivity();
-    tabManager.applyFocusSizes();
+    tabManager.applyMaximize();
     settingsPanel.loadValues(settings);
   });
 

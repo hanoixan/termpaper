@@ -12,6 +12,8 @@ import type { Updates } from '../src/updates';
  * as the table of contents and its heading have it, and its settings in order, each as its key and label.
  */
 const GLOBAL: [string, [string, string][]][] = [
+  ['This Window', [['maximizeFocusedPane', 'Maximize Focused Pane (This Window)']]],
+  ['Global', []],
   ['Content', [['allowPageContent', 'Allow Page Content'], ['frozenContentCapture', 'Frozen Content Capture']]],
   ['Keyboard', [['keyBindingLists', 'Key bindings']]],
   ['Clipboard', [
@@ -32,8 +34,8 @@ const GLOBAL: [string, [string, string][]][] = [
   ['Panes', [
     ['paneBarTextSizePt', 'Pane bar text size'], ['paneHeaderHoverOnly', 'Show pane bar only on hover'],
     ['equalizePanes', 'Equal pane sizes on split/close'], ['miniSplitRows', 'Mini split rows'], ['hideScrollbar', 'Hide scroll bar'],
-    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'], ['focusMinWidth', 'Focused pane min width'],
-    ['focusMinHeight', 'Focused pane min height'], ['paneShowsTimeModified', 'Show Time Last Modified'],
+    ['scrollbarWidth', 'Scroll bar width'], ['scrollbackLines', 'Scrollback'], ['rememberCommands', 'Remember previous commands'],
+    ['paneShowsTimeModified', 'Show Time Last Modified'],
   ]],
   ['Tabs', [
     ['tabTitleSizePt', 'Tab title size'], ['tabWidth', 'Tab width'],

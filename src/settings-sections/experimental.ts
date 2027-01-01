@@ -6,11 +6,12 @@
  */
 import { experimentalFlags } from '../experimental';
 import type { SectionContext, SectionLoader } from '../settings-rows';
+import { restartLink } from './restart';
 
 /** Said under each experimental feature: Termpaper reads them only as it starts (experimental.ts). */
 const EXPERIMENTAL_HINT = 'Takes effect when Termpaper next starts.';
 
-export function buildExperimentalSection({ rows, onChanged, loaded }: SectionContext): SectionLoader {
+export function buildExperimentalSection({ rows, onChanged, loaded, revealRestart }: SectionContext): SectionLoader {
   /** The section's checkboxes, by flag id. */
   const boxes = new Map<string, HTMLInputElement>();
   const flags = experimentalFlags();
@@ -36,7 +37,7 @@ export function buildExperimentalSection({ rows, onChanged, loaded }: SectionCon
       row.dataset.key = key;
       parent.appendChild(row);
       boxes.set(flag.id, input);
-      rows.addHint(parent, `${flag.description} ${EXPERIMENTAL_HINT}`);
+      rows.addHint(parent, `${flag.description} ${EXPERIMENTAL_HINT} `).appendChild(restartLink(revealRestart));
     }
   }
   // As saved: this run's may differ until the next start.

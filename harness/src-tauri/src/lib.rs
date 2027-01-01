@@ -1001,6 +1001,45 @@ impl runner::Target for Session {
         ))
     }
 
+    /// Termpaper restarts by itself (app_restart): in place on Linux and macOS, its process the same; on
+    /// Windows its holder starts the next run, in the same job, so the old process is kept (as after an
+    /// update) until the run ends, and the new one is ended with that job.
+    fn restart_by_click(&self, selector: &str) -> Result<Value, String> {
+        self.link.forget_ready();
+        // A restart in place can end this connection before the click's answer is sent (seen on Linux):
+        // no answer is no failure by itself; the main window coming back is what counts.
+        let pressed = self.link.request(
+            "ui.click",
+            json!({ "selector": selector }),
+            Duration::from_secs(10),
+        );
+        let unanswered = pressed.err().map(|e| e.message);
+        if cfg!(windows) {
+            let process = lock(&self.process).take();
+            if let Some(process) = process {
+                if !process.wait(Duration::from_secs(40)) {
+                    return Err(format!(
+                        "Termpaper (pid {}) did not quit to restart",
+                        process.pid
+                    ));
+                }
+                process.settle_web_views(Duration::from_secs(10));
+                self.event(
+                    "termpaper.stop",
+                    json!({ "restart": true, "pid": process.pid }),
+                );
+                lock(&self.kept_runs).push(process);
+            }
+        }
+        if self.link.wait_ready("main", runner::READY_WAIT) {
+            return Ok(json!({ "restarted": true, "clickUnanswered": unanswered }));
+        }
+        Err(match unanswered {
+            Some(e) => format!("the restart button's press got no answer ({e}), and the main window's page was not ready after"),
+            None => "Termpaper restarted, and its main window's page was not ready".into(),
+        })
+    }
+
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool {
         self.link.wait_ready(label, timeout)
     }

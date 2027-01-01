@@ -71,8 +71,27 @@ static SAVED_CHANGED: Condvar = Condvar::new();
 
 /// The marker's text, written at `now` (ms since 1970) by program `exe`, with the session ids of the
 /// windows that saved for the update (none yet while they save).
+#[cfg(test)]
 pub fn marker_text(now: u64, exe: &Path, windows: &[String]) -> String {
-    serde_json::json!({ "at": now, "exe": exe, "windows": windows }).to_string()
+    marker_text_saved(now, exe, windows, false)
+}
+
+/// The marker, with `saved`: every window answered that it saved (the windows named are all there are).
+pub fn marker_text_saved(now: u64, exe: &Path, windows: &[String], saved: bool) -> String {
+    let mut mark = serde_json::json!({ "at": now, "exe": exe, "windows": windows });
+    if saved {
+        mark["saved"] = serde_json::Value::Bool(true);
+    }
+    mark.to_string()
+}
+
+/// Whether a marker brings back nothing: every window saved and none named a session (only the launch
+/// window was open). The next start is then an ordinary one. A marker with no windows otherwise (written
+/// before they saved, or a save cut short) brings back the last state.
+pub fn marker_restores_nothing(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|m| m["saved"] == serde_json::Value::Bool(true))
+        && marker_windows(text).is_empty()
 }
 
 /// The most windows a marker brings back.
@@ -364,7 +383,7 @@ fn save_all_parking(app: &tauri::AppHandle, close: bool, park: bool) {
             let ids = saved_ids(saved.as_ref());
             drop(saved);
             crate::applog::info(&format!("update: {} windows saved to come back", ids.len()));
-            write_marker_with(app, &ids);
+            write_marker_with(app, &ids, done);
             return;
         }
         saved = SAVED_CHANGED
@@ -397,15 +416,15 @@ fn wait_closed(app: &tauri::AppHandle) {
 /// The marker, for the next start: written before the windows save (a run stopped meanwhile brings back
 /// its last state), and again with the windows that saved (`save_all`).
 fn write_marker(app: &tauri::AppHandle) {
-    write_marker_with(app, &[]);
+    write_marker_with(app, &[], false);
 }
 
-fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
+fn write_marker_with(app: &tauri::AppHandle, windows: &[String], saved: bool) {
     let Some(dir) = data_dir(app) else { return };
     let _ = std::fs::create_dir_all(&dir);
     if let Err(e) = crate::config::write_atomic(
         &dir.join(MARKER),
-        &marker_text(crate::installer::now_ms(), &program(), windows),
+        &marker_text_saved(crate::installer::now_ms(), &program(), windows, saved),
     ) {
         crate::applog::warn(&format!(
             "update: the restore mark could not be written: {e}"
@@ -414,7 +433,6 @@ fn write_marker_with(app: &tauri::AppHandle, windows: &[String]) {
 }
 
 /// The marker taken back: an update that did not happen restores nothing at the next start.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn remove_marker(app: &tauri::AppHandle) {
     if let Some(dir) = data_dir(app) {
         match std::fs::remove_file(dir.join(MARKER)) {
@@ -472,7 +490,7 @@ pub fn save_and_quit(app: &tauri::AppHandle) {
     UPDATING.store(true, Ordering::SeqCst);
     write_marker(app);
     #[cfg(windows)]
-    if hand_on(app, false) {
+    if matches!(hand_on(app, false, false), HandOn::Handed) {
         app.exit(0);
         return;
     }
@@ -528,35 +546,54 @@ fn undo_exec(app: &tauri::AppHandle, hand: crate::restart::HandOver) {
     let _ = app.emit("restart-undone", ());
 }
 
+/// What became of a hand-over (`hand_on`).
+#[cfg(windows)]
+#[derive(Debug)]
+enum HandOn {
+    /// The holder has the shells.
+    Handed,
+    /// There were no shells to keep.
+    Nothing,
+    /// The holder could not take them, for this reason.
+    Failed(String),
+}
+
 /// Windows: every window saved and parked, and its shells handed to a holder (restart.rs, holder.rs),
 /// which keeps them for the next run (`start_now`: and starts it, once this one has gone). The marker
-/// names the windows to bring back. False if there were none to keep or the holder could not take
-/// them: the windows are then this run's again, as they were (saved: the caller goes on as before).
+/// names the windows to bring back. Unless `Handed` (none to keep, or the holder could not take them),
+/// the windows are this run's again, as they were (saved: the caller goes on as before). `even_empty`:
+/// with no shells the holder still takes the windows, and starts the next run (`start_now`).
 #[cfg(windows)]
-fn hand_on(app: &tauri::AppHandle, start_now: bool) -> bool {
+fn hand_on(app: &tauri::AppHandle, start_now: bool, even_empty: bool) -> HandOn {
     save_all_parking(app, false, true);
     let mut hand = crate::restart::collect(
         &app.state::<crate::tear_off::TearOffs>(),
         &app.state::<crate::session::SessionManager>(),
     );
-    if hand.sessions.is_empty() {
+    if hand.sessions.is_empty() && !even_empty {
         undo_hand_on(app, hand);
-        return false;
+        return HandOn::Nothing;
     }
-    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
-    hand.relaunch = Some(crate::restart::Relaunch {
-        exe: program(),
-        args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
-    });
+    hand.relaunch = Some(relaunch(app));
     match crate::holder::start(hand.clone(), start_now) {
-        Ok(()) => true,
+        Ok(()) => HandOn::Handed,
         Err(e) => {
             crate::applog::warn(&format!(
                 "restart: the shells could not be kept ({e}); they stay"
             ));
             undo_hand_on(app, hand);
-            false
+            HandOn::Failed(e)
         }
+    }
+}
+
+/// How the next run is started: this program, with this run's profile and focus.
+#[cfg(windows)]
+fn relaunch(app: &tauri::AppHandle) -> crate::restart::Relaunch {
+    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
+    crate::restart::Relaunch {
+        exe: program(),
+        args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
     }
 }
 
@@ -703,7 +740,7 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
 #[cfg(windows)]
 fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     write_marker(app);
-    if !hand_on(app, true) {
+    if !matches!(hand_on(app, true, false), HandOn::Handed) {
         return Err("Termpaper restarts through its installer here".into());
     }
     crate::applog::info(&format!(
@@ -853,12 +890,18 @@ pub fn update_restore(app: tauri::AppHandle) -> Option<Vec<String>> {
     }
     let fresh = marker_fresh(&text, crate::installer::now_ms(), &exe);
     let windows = marker_windows(&text);
+    let nothing = marker_restores_nothing(&text);
     crate::applog::info(&format!(
-        "update: restore mark found ({}, {} windows)",
+        "update: restore mark found ({}, {} windows{})",
         if fresh { "taken" } else { "too old" },
-        windows.len()
+        windows.len(),
+        if nothing {
+            ", nothing to bring back"
+        } else {
+            ""
+        }
     ));
-    fresh.then_some(windows)
+    (fresh && !nothing).then_some(windows)
 }
 
 /// What Settings' Updates shows of this copy.
@@ -957,7 +1000,7 @@ pub async fn update_install(
         let saver = app.clone();
         // The shells go to a holder for the next run (`hand_on`); none, the windows still save.
         let handed = tauri::async_runtime::spawn_blocking(move || {
-            let handed = hand_on(&saver, false);
+            let handed = matches!(hand_on(&saver, false, false), HandOn::Handed);
             if !handed {
                 save_all(&saver, false);
             }
@@ -1007,9 +1050,7 @@ pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
     if !replaced_now(this_kind(), &version) {
         return Err("Termpaper's program has not been replaced".into());
     }
-    if UPDATING.swap(true, Ordering::SeqCst) {
-        return Err("an update is already under way".into());
-    }
+    restart_guard()?;
     let restarter = app.clone();
     tauri::async_runtime::spawn_blocking(move || restart(&restarter))
         .await
@@ -1017,9 +1058,77 @@ pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
         .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
 }
 
+/// Takes the one restart (or update) that may be under way: refused while another is.
+fn restart_guard() -> Result<(), String> {
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return Err("an update is already under way".into());
+    }
+    Ok(())
+}
+
+/// Settings' Restart Termpaper: the program started again with its windows and shells, no update
+/// needed. Never a restart that ends the shells while there are shells: if they cannot be kept, it
+/// fails and this run goes on.
+#[tauri::command]
+pub async fn app_restart(app: tauri::AppHandle) -> Result<(), String> {
+    restart_guard()?;
+    let restarter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || restart_any(&restarter))
+        .await
+        .map_err(|e| e.to_string())?
+        .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
+}
+
+/// Windows: as an update's restart, and without shells the holder still starts the next run (with an
+/// empty hand-over) once this one has gone.
+#[cfg(windows)]
+fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
+    write_marker(app);
+    let failed = match hand_on(app, true, true) {
+        HandOn::Handed => None,
+        HandOn::Nothing => Some("Termpaper could not start again".to_string()),
+        HandOn::Failed(e) => Some(format!("Termpaper could not keep its shells: {e}")),
+    };
+    if let Some(why) = failed {
+        // This run goes on: the next start restores nothing it did not save itself.
+        remove_marker(app);
+        return Err(why);
+    }
+    crate::applog::info(&format!("restart: restarting {}", program().display()));
+    app.exit(0);
+    Ok(())
+}
+
+/// Linux and macOS: the program executed in place, shells or none (restart.rs), so the same process
+/// comes back. It returns only if the program could not be executed: nothing was ended then (the
+/// windows and shells are back as they were), and the restart fails rather than start a new process,
+/// which would end the shells.
+#[cfg(unix)]
+fn restart_any(app: &tauri::AppHandle) -> Result<(), String> {
+    write_marker(app);
+    let why = exec_with_shells(app, &exec_target(), true);
+    remove_marker(app);
+    Err(format!("Termpaper could not start again: {why}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restart (an update's or the app's) never starts while one is under way, and leaves the flag set.
+    #[test]
+    fn a_restart_is_refused_while_one_is_under_way() {
+        UPDATING.store(true, Ordering::SeqCst);
+        assert_eq!(
+            restart_guard(),
+            Err("an update is already under way".to_string())
+        );
+        assert!(UPDATING.load(Ordering::SeqCst));
+        UPDATING.store(false, Ordering::SeqCst);
+        assert_eq!(restart_guard(), Ok(()));
+        assert!(UPDATING.load(Ordering::SeqCst));
+        UPDATING.store(false, Ordering::SeqCst);
+    }
 
     /// An installed program's path, in this platform's own form.
     fn installed_exe() -> PathBuf {
@@ -1036,6 +1145,35 @@ mod tests {
         } else {
             PathBuf::from("/home/u/Termpaper/src-tauri/target/release/termpaper")
         }
+    }
+
+    #[test]
+    fn a_mark_from_a_save_that_ended_with_no_windows_restores_nothing() {
+        let exe = &installed_exe();
+        // Every window answered and none named a session (only the launch window was open): an
+        // ordinary start, the launch window again.
+        assert!(marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &[],
+            true
+        )));
+        // Written before they saved, a save cut short, or an older mark: the last state comes back.
+        assert!(!marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &[],
+            false
+        )));
+        assert!(!marker_restores_nothing(&marker_text(1, exe, &[])));
+        assert!(!marker_restores_nothing("{\"at\":1,\"windows\":[]}"));
+        // Windows named: they come back.
+        assert!(!marker_restores_nothing(&marker_text_saved(
+            1,
+            exe,
+            &["a1".to_string()],
+            true
+        )));
     }
 
     #[test]
