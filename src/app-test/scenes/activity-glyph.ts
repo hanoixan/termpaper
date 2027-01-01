@@ -167,7 +167,9 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
       const x = close.getBoundingClientRect();
       c.ok(Math.abs(g.left - x.left) < 0.6 && Math.abs(g.width - x.width) < 0.6, `the glyph ${JSON.stringify(g)} is not in the close button's place ${JSON.stringify(x)}`);
       c.ok(!seen(corner(second).querySelector('.tab-status-activity')), 'the selected tab shows its glyph');
-      c.ok(seen(corner(second).querySelector('.tab-close')), 'the selected tab shows no close button');
+      // It fades in (0.1 s, titlebar.css): read at once, a busy runner saw the fade's first frame, opacity 0.
+      const shown = await until(() => seen(corner(second).querySelector('.tab-close')) || null, 'the close button', 1000, 20).catch(() => false);
+      c.ok(shown, 'the selected tab shows no close button');
       c.ok(!ctx.tm.tabElementOf(first)!.querySelector('.tab-text .tab-activity'), 'the glyph is still beside the title');
     } finally {
       await ctx.tm.closeTab(second);
