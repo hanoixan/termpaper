@@ -19,6 +19,7 @@ import { answerXtversion } from './xtversion';
 import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { reapplySettings, computeTerminalTheme, terminalColorTransform, getSettings, applyPaneBackgrounds, paneColor } from './settings';
 import { LastCommand } from './last-command';
+import { BarTitle } from './bar-title';
 import { CommandHistory } from './command-history';
 import { CommandBlocks } from './command-blocks';
 import { CommandBlockView } from './command-block-view';
@@ -62,7 +63,7 @@ import { ScrollbackStore } from './scrollback-store';
 import { storeRows } from './scrollback';
 import { bindings } from './key-bindings';
 import { clipboardAction, copyFrom, copyOfNow, hasSelectionIn, isTerminalInput, keysPlatform, macClicks, typingTerminal } from './split-view-keys';
-import { leafStartup, paneTitle, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
+import { barTitle, leafStartup, type LeafOptions, type SplitViewCallbacks, type ViewLeaf } from './split-view-types';
 
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
@@ -270,6 +271,8 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
   // The commands typed at its prompt, while Settings' Remember previous commands is on.
   const commandHistory = new CommandHistory(terminal, opts.history ?? null, () => getSettings().rememberCommands);
+  // What its bar says: the running command, or its program's title (bar-title.ts); its own reader of the marks.
+  const barTitleOf = new BarTitle(terminal, () => lastCommand.command, () => withLeaf((leaf) => setPaneHeaderTitle(header, barTitle(leaf)), undefined));
   // Each command as a block (experimental: command-blocks.ts): absent while its flag is off.
   const commandBlocks = isExperimentalEnabled('commandBlocks')
     ? new CommandBlockView(terminal, new CommandBlocks(terminal, () => withLeaf((leaf) => leaf.cwd, null)))
@@ -437,6 +440,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     outputPlace: () => output.place(),
     lastCommand,
     commandHistory,
+    barTitle: barTitleOf,
     ...(commandBlocks ? { commandBlocks } : {}),
     ...(recipes ? { recipes } : {}),
     backdrop,
@@ -456,7 +460,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
   };
   made = true;
 
-  setPaneHeaderTitle(header, paneTitle(leaf));
+  setPaneHeaderTitle(header, barTitle(leaf));
   header.el.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     requestAnimationFrame(() => terminal.focus());
@@ -467,7 +471,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     }
   });
   const titleHandlers = wireTitleHandlers(leaf, () => {
-    setPaneHeaderTitle(header, paneTitle(leaf));
+    setPaneHeaderTitle(header, barTitle(leaf));
     host.callbacks.onLeafTitleChanged(leaf);
   });
 
@@ -504,6 +508,7 @@ export function buildLeaf(host: LeafHost, sessionId: string, parentContainer: HT
     xtversion,
     lastCommand,
     commandHistory,
+    barTitleOf,
     ...(commandBlocks ? [commandBlocks, commandBlocks.blocks] : []),
     ...(recipes ? [recipes] : []),
     ...(leaf.hints ? [leaf.hints] : []),

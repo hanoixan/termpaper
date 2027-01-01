@@ -7,6 +7,7 @@ import { invoke } from './invoke';
 import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ViewLeaf, capturePane } from './split-view';
+import { paneTitle } from './split-view-types';
 import type { TabLayout } from './layout';
 import { TearOffAnchor } from './tab-drag';
 import { carryTab } from './tear-off';
@@ -304,7 +305,7 @@ export class TabDrops {
     await this.carrier.releaseAndDrain(tabId, released);
     const tab = this.host.tabs.get(tabId);
     if (!tab || !tab.viewTree.getAllLeaves().includes(leaf)) return null;
-    const layout: TabLayout = { shellName: tab.shellName, title: leaf.header?.title.textContent || tab.shellName, focusedPane: leaf.paneId, root: capturePane(leaf) };
+    const layout: TabLayout = { shellName: tab.shellName, title: paneTitle(leaf) || tab.shellName, focusedPane: leaf.paneId, root: capturePane(leaf) };
     const live = isLive(leaf) ? [leaf.sessionId] : [];
     try {
       const token = await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, [leaf])), sessionIds: live });
