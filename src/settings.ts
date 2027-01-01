@@ -22,7 +22,7 @@ import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type Col
 
 /** Settings' Minimum Unfocused Pane Size: its range's top, and its default (about 4 rows of the default font). */
 export const MIN_UNFOCUSED_PANE_MAX_PX = 512;
-export const MIN_UNFOCUSED_PANE_DEFAULT_PX = 64;
+const MIN_UNFOCUSED_PANE_DEFAULT_PX = 64;
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */

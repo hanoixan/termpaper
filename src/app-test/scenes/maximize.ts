@@ -1,5 +1,5 @@
 /**
- * maximizeFocusedPane: Settings' This Window > Maximize Focused Pane (split-view.ts, terminal-screen.ts), in
+ * maximizeFocusedPane: Settings' This Tab > Maximize Focused Pane (split-view.ts, terminal-screen.ts), in
  * the real layout, panes [A | (B over C)].
  *
  * - On, the focused pane's screen is what fits its box, and A, off the focus path, is at its minimum width.

@@ -95,7 +95,7 @@ describe("Settings' table of contents", () => {
 
   it('scrolls the section pressed to the top of the scroll view, and marks it', () => {
     const { view, toc, entry } = settings();
-    expect(current(toc)).toEqual(['this-window']);
+    expect(current(toc)).toEqual(['this-tab']);
     entry('tabs').click();
     expect(view.scrollTop).toBe(contentTop(view, 'tabs'));
     expect(current(toc)).toEqual(['tabs']);
@@ -112,7 +112,7 @@ describe("Settings' table of contents", () => {
     view.scrollTop = contentTop(view, 'colors') - 60;
     expect(current(toc)).toEqual(['font']);
     view.scrollTop = 0;
-    expect(current(toc)).toEqual(['this-window']);
+    expect(current(toc)).toEqual(['this-tab']);
   });
 
   it('marks the last section pressed though the view cannot scroll its heading to the top', () => {
@@ -130,7 +130,7 @@ describe("Settings' table of contents", () => {
   it('is reached by Tab, moved along by Up and Down, and Enter gives the keyboard to the section', () => {
     const { panel, view, toc, entry } = settings();
     panel.open();
-    const first = entry('this-window');
+    const first = entry('this-tab');
     expect(first.tabIndex).toBe(0);
     first.focus();
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));

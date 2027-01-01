@@ -149,6 +149,9 @@ describe('Settings from the keyboard', () => {
   it('Down from the search goes to the first setting, then down and up the settings, and Up from the first back', () => {
     const { search } = settings();
     expect(press('ArrowDown')).toBe(true);
+    // This Tab's checkbox is off (no tab here): its Make this the default link is the first control.
+    expect(at()).toBe('settings-link');
+    press('ArrowDown');
     expect(at()).toBe('allowPageContent');
     press('ArrowDown');
     expect(at()).toBe('frozenContentCapture');
@@ -158,6 +161,8 @@ describe('Settings from the keyboard', () => {
     press('ArrowUp');
     press('ArrowUp');
     expect(at()).toBe('allowPageContent');
+    press('ArrowUp');
+    expect(at()).toBe('settings-link');
     press('ArrowUp');
     expect(active()).toBe(search);
     expect(search.dataset.keynav).toBe('selected');
@@ -188,7 +193,8 @@ describe('Settings from the keyboard', () => {
   it('Left goes to the section in the table of contents, Right into a section, Up from the first entry to the search', () => {
     const { panel, search } = settings();
     press('ArrowDown');
-    // This Window's checkbox is off (no window here): the first control is Content's.
+    // This Tab's checkbox is off (no tab here): the first control is its link, then Content's.
+    press('ArrowDown');
     press('ArrowLeft');
     expect(at()).toBe('toc:page-content');
     press('ArrowDown');
@@ -205,7 +211,7 @@ describe('Settings from the keyboard', () => {
     expect(at()).toBe('toc:page-content');
     press('ArrowUp');
     press('ArrowUp');
-    expect(at()).toBe('toc:this-window');
+    expect(at()).toBe('toc:this-tab');
     press('ArrowUp');
     expect(active()).toBe(search);
     press('ArrowLeft');
