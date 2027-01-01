@@ -15,7 +15,7 @@ import { timed } from './frame-trace';
 import { isExperimentalEnabled } from './experimental';
 import { getSettings } from './settings';
 import { memoryRows } from './scrollback';
-import { applyScreen, type ScreenRule } from './terminal-screen';
+import { applyScreen, replaceClipped, type ScreenRule } from './terminal-screen';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -157,6 +157,13 @@ export function createTerminal(
   });
   terminal.loadAddon({ activate: () => {}, dispose: fitting.dispose });
   fitting.fit();
+  // A clipped screen (Maximize Focused Pane) placed again for its new text, at most once a frame.
+  let placeDue = 0;
+  const clippedText = terminal.onWriteParsed(() => {
+    if (placeDue || !terminal.element?.parentElement?.classList.contains('screen-clipped')) return;
+    placeDue = requestAnimationFrame(() => { placeDue = 0; replaceClipped(terminal); });
+  });
+  terminal.loadAddon({ activate: () => {}, dispose: () => { clippedText.dispose(); if (placeDue) cancelAnimationFrame(placeDue); } });
 
   return { terminal, renderer, fit: fitting.fit, holdFit: fitting.hold };
 }

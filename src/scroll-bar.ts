@@ -24,6 +24,7 @@
 import type { Terminal } from '@xterm/xterm';
 import { timed } from './frame-trace';
 import { windowRadiusNow } from './chrome';
+import { clipOffsetPx } from './terminal-screen';
 
 /** The scroll bar width's range in Settings, in px. */
 export const MIN_WIDTH_PX = 2;
@@ -458,12 +459,15 @@ export class PaneScrollBar {
     this.placeDue = false;
     const host = this.terminal.element;
     if (!host) return;
-    // A screen larger than its pane's box (Maximize Focused Pane, terminal-screen.ts) shows its lower left
+    // A screen larger than its pane's box (Maximize Focused Pane, terminal-screen.ts) shows part of itself
     // in the box: the track keeps to the box, at its right edge and its height, past what is clipped.
     const box = host.parentElement?.classList.contains('screen-clipped') ? host.parentElement : null;
     const shown = box ?? host;
-    const clippedRight = box ? Math.max(0, host.offsetWidth - box.clientWidth) : 0;
-    const clippedTop = box ? Math.max(0, host.offsetHeight - box.clientHeight) : 0;
+    // Moved left and down to show its lowest text (terminal-screen.ts `clipOffsetPx`): less is clipped at the
+    // right, more at the top.
+    const offset = box ? clipOffsetPx(this.terminal) : { x: 0, y: 0 };
+    const clippedRight = box ? Math.max(0, host.offsetWidth - box.clientWidth - offset.x) : 0;
+    const clippedTop = box ? Math.max(0, host.offsetHeight - box.clientHeight - offset.y) : 0;
     const insets = trackInsets(shown.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset, this.look.corner);
     const style = this.element.style;
     // The track runs on past the thumb to the window's edge where the thumb keeps off it.
