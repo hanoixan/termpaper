@@ -160,6 +160,8 @@ export async function blobVideo(): Promise<SceneResult> {
     await pane.send(`td;k=${pane.k};t=1;v=1;r=4;c=8;a=stretch`);
     await pane.send(`dr;k=${pane.k};t=1`);
     await pane.settle(1000);
+    // The video's first picture: on a busy CI runner it had not decoded by 1 s. Wait for it, not a guess.
+    for (const end = performance.now() + 8000; near(at(pane, 4, 2), BACKGROUND, 4) && performance.now() < end; ) await pane.settle(200);
     const width = Math.floor(8 * pane.cell.width);
     const sample = () => JSON.stringify([0, 1, 2, 3].map((r) => pane.row(Math.floor((r + 0.5) * pane.cell.height), 0, width)));
     const before = sample();

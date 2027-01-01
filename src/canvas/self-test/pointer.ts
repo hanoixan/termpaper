@@ -75,6 +75,8 @@ export async function pointerInput(): Promise<SceneResult> {
     const edge: [number, number] = [gap[0], rect.top + (4 * css.height - fitted) / 2 + 0.75];
     for (const p of [middle, gap, tile]) await press(p[0], p[1]);
     await pane.settle(400);
+    // The page paints each press in its own frame: on a busy runner the last had not shown by 400 ms.
+    for (const end = performance.now() + 4000; !(yellow(shown(middle)) && yellow(shown(tile))) && performance.now() < end; ) await pane.settle(100);
     const routedReports = reports.length;
     const got = { middle: shown(middle), gap: shown(gap), edge: shown(edge), tile: shown(tile) };
     // Just before Escape, still this pane's page frame: xterm did not take the keyboard back after the settle.

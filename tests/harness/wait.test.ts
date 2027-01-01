@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { Terminal } from '@xterm/headless';
-import { bufferText, until, matchIn } from '../../src/harness/wait';
+import { bufferText, until, matchIn, textAfterMarker } from '../../src/harness/wait';
 
 const write = (t: Terminal, s: string) => new Promise<void>((r) => t.write(s, r));
 
@@ -27,5 +27,26 @@ describe('until', () => {
 
   it('takes an async condition', async () => {
     expect(await until(async () => 'yes', 'async', 100)).toBe('yes');
+  });
+});
+
+describe('textAfterMarker', () => {
+  it('takes what follows the marker\'s own line, not the command that echoes it', () => {
+    const text = 'C:\\>echo ROGUE-0& rogue.exe\nROGUE-0\n####\nHP 12/12\n';
+    expect(textAfterMarker(text, 'ROGUE-0')).toBe('####\nHP 12/12\n');
+  });
+
+  // ConPTY's repaint may leave the marker's row flagged as wrapped: the buffer text then joins it onto the
+  // row above (bufferText), and no line is the marker alone, though it still ends its line.
+  it('finds a marker joined onto the line above it', () => {
+    const text = 'C:\\>echo ROGUE-0& rogue.exe          ROGUE-0\n####\nHP 12/12\n';
+    expect(textAfterMarker(text, 'ROGUE-0')).toBe('####\nHP 12/12\n');
+  });
+
+  it('takes the last, and a longer marker is not it', () => {
+    const text = 'ROGUE-0\nold\nROGUE-100\nnew\n';
+    expect(textAfterMarker(text, 'ROGUE-0')).toBe('old\nROGUE-100\nnew\n');
+    expect(textAfterMarker(text, 'ROGUE-100')).toBe('new\n');
+    expect(textAfterMarker('C:\\>echo X-1& run\n', 'X-1')).toBeNull();
   });
 });

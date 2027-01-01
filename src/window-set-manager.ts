@@ -52,6 +52,12 @@ export class WindowSetManager {
    * watcher's refresh (a set just deleted) could draw the list over New pressed while it was listing.
    */
   private view = 0;
+  /**
+   * The list shown now, changed in place to `sets`: its rows, Update and Auto-update stay the same elements,
+   * and the keyboard where it is. A set's file changes at each save of an auto-updated set's window: drawn
+   * anew, a click pressed on the old Auto-update box and released on the new one was lost.
+   */
+  private fillList: ((sets: SetSummary[]) => void) | null = null;
   /** What had the keyboard when the manager opened: it gets it back when it closes. */
   private returnFocus: Element | null = null;
 
@@ -107,6 +113,7 @@ export class WindowSetManager {
     this.overlay = null;
     this.dialog = null;
     this.back = null;
+    this.fillList = null;
     const back = this.returnFocus;
     this.returnFocus = null;
     if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
@@ -119,7 +126,8 @@ export class WindowSetManager {
     const at = this.view;
     const sets = await this.actions.list();
     if (at !== this.view || !this.dialog?.querySelector('.wsm-list')) return;
-    this.showListOf(sets);
+    if (this.fillList) this.fillList(sets);
+    else this.showListOf(sets);
   }
 
   private heading(text: string, closeButton: boolean): HTMLElement {
@@ -161,11 +169,9 @@ export class WindowSetManager {
   }
 
   private showListOf(sets: SetSummary[]): void {
-    this.sets = sets;
     const dialog = this.dialog;
     if (!dialog) return;
     this.back = null;
-    if (!this.sets.some((s) => s.name === this.selected)) this.selected = this.sets[0]?.name ?? null;
     const chosen = () => this.sets.find((s) => s.name === this.selected) ?? null;
 
     const actions = document.createElement('div');
@@ -193,7 +199,7 @@ export class WindowSetManager {
     list.tabIndex = 0;
     list.setAttribute('role', 'listbox');
     const rows = new Map<string, HTMLElement>();
-    const select = (name: string | null) => {
+    const select = (name: string | null, scroll = true) => {
       this.selected = name;
       for (const [n, row] of rows) {
         row.classList.toggle('wsm-selected', n === name);
@@ -203,10 +209,9 @@ export class WindowSetManager {
       update.disabled = !set;
       autoBox.disabled = !set;
       autoBox.checked = set?.autoUpdate ?? true;
-      if (name) rows.get(name)?.scrollIntoView({ block: 'nearest' });
+      if (name && scroll) rows.get(name)?.scrollIntoView({ block: 'nearest' });
     };
-    const now = Date.now();
-    for (const set of this.sets) {
+    const newRow = (set: SetSummary) => {
       const row = document.createElement('div');
       row.className = 'wsm-row';
       row.setAttribute('role', 'option');
@@ -218,8 +223,6 @@ export class WindowSetManager {
       name.textContent = set.name;
       const meta = document.createElement('div');
       meta.className = 'wsm-meta';
-      meta.textContent = `${count(set.windows.length, 'window')} · loaded ${timeAgo(set.lastLoaded, now)}`;
-      meta.title = set.windows.map((titles) => titles.join(', ')).join('\n');
       body.append(name, meta);
       const del = document.createElement('button');
       del.className = 'wsm-delete';
@@ -234,14 +237,35 @@ export class WindowSetManager {
       row.addEventListener('click', () => select(set.name));
       row.addEventListener('dblclick', () => this.load(set.name));
       rows.set(set.name, row);
-      list.appendChild(row);
-    }
-    if (this.sets.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'wsm-empty';
-      empty.textContent = 'No window sets yet. New saves the windows open now as one.';
-      list.appendChild(empty);
-    }
+      return row;
+    };
+    const fill = (next: SetSummary[]) => {
+      this.sets = next;
+      if (!this.sets.some((s) => s.name === this.selected)) this.selected = this.sets[0]?.name ?? null;
+      const names = new Set(this.sets.map((s) => s.name));
+      for (const [name, row] of rows) {
+        if (names.has(name)) continue;
+        row.remove();
+        rows.delete(name);
+      }
+      list.querySelector('.wsm-empty')?.remove();
+      const now = Date.now();
+      this.sets.forEach((set, i) => {
+        const row = rows.get(set.name) ?? newRow(set);
+        const meta = row.querySelector<HTMLElement>('.wsm-meta')!;
+        meta.textContent = `${count(set.windows.length, 'window')} · loaded ${timeAgo(set.lastLoaded, now)}`;
+        meta.title = set.windows.map((titles) => titles.join(', ')).join('\n');
+        // Moved only when out of place: a row under a press stays put.
+        if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
+      });
+      if (this.sets.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'wsm-empty';
+        empty.textContent = 'No window sets yet. New saves the windows open now as one.';
+        list.appendChild(empty);
+      }
+      select(this.selected, false);
+    };
     list.addEventListener('keydown', (e) => {
       const at = this.sets.findIndex((s) => s.name === this.selected);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -257,7 +281,9 @@ export class WindowSetManager {
       }
     });
 
+    fill(sets);
     dialog.replaceChildren(this.heading('Window Sets', true), actions, list);
+    this.fillList = fill;
     select(this.selected);
     make.focus();
   }

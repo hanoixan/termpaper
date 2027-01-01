@@ -15,7 +15,7 @@ import { primaryMonitor } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
 import { newWindowOptions } from '../window-options';
 import { evalIn, Input } from '../harness/input';
-import { pause, until } from '../harness/wait';
+import { pause, textAfterMarker, until } from '../harness/wait';
 import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
 import { nth } from '../bounds';
@@ -120,13 +120,10 @@ export class Win {
     return this.withTail(pane, until(async () => (await this.text(pane)).match(re), what, ms, 50));
   }
 
-  /** Like waitForBuffer, but only in what follows the last line that is exactly `marker`. */
+  /** Like waitForBuffer, but only in what follows the last line that ends with `marker` (textAfterMarker). */
   waitForBufferAfter(pane: number, marker: string, re: RegExp, ms = 15000): Promise<RegExpMatchArray> {
-    return this.withTail(pane, until(async () => {
-      const text = await this.text(pane);
-      const at = text.lastIndexOf(`\n${marker}\n`);
-      return at < 0 ? null : text.slice(at + marker.length + 2).match(re);
-    }, `${re} after ${marker} in ${this.name} pane ${pane}`, ms, 50));
+    return this.withTail(pane, until(async () => textAfterMarker(await this.text(pane), marker)?.match(re) ?? null,
+      `${re} after ${marker} in ${this.name} pane ${pane}`, ms, 50));
   }
 
   /** Waits for pane `pane`'s shell to be at its prompt. */
