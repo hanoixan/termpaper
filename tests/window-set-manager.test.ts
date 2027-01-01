@@ -168,6 +168,36 @@ describe('the window set manager', () => {
     expect(button('Update').disabled).toBe(true);
   });
 
+  // A set's file changes on disk at each save of a window of an auto-updated set. A refresh that drew the
+  // list anew lost a click pressed on the old Auto-update box and released on its new one, and moved the
+  // keyboard to New.
+  it('a refresh changes the list in place: its Auto-update box, rows and keyboard stay', async () => {
+    const sets: SetSummary[] = [
+      { name: 'dev', lastLoaded: 2, autoUpdate: true, windows: [['build'], ['logs']] },
+      { name: 'servers', lastLoaded: 1, autoUpdate: false, windows: [['web']] },
+    ];
+    const a = actions(sets);
+    const manager = new WindowSetManager(a);
+    await manager.open();
+    const box = q<HTMLInputElement>('.wsm-auto input')!;
+    const row = q('.wsm-row[data-set="servers"]')!;
+    const list = q<HTMLElement>('.wsm-list')!;
+    list.focus();
+    sets[1] = { ...sets[1]!, autoUpdate: true, windows: [['web'], ['db']] };
+    sets.push({ name: 'new', lastLoaded: 0, autoUpdate: true, windows: [] });
+    await manager.refresh();
+    expect(q('.wsm-auto input')).toBe(box);
+    expect(box.checked).toBe(true);
+    expect(q('.wsm-row[data-set="servers"]')).toBe(row);
+    expect(row.querySelector('.wsm-meta')!.textContent).toMatch(/^2 windows · /);
+    expect(all('.wsm-name').map((e) => e.textContent)).toEqual(['dev', 'servers', 'new']);
+    expect(document.activeElement).toBe(list);
+    sets.splice(0, 1);
+    await manager.refresh();
+    expect(all('.wsm-name').map((e) => e.textContent)).toEqual(['servers', 'new']);
+    expect(q('.wsm-selected .wsm-name')!.textContent).toBe('servers');
+  });
+
   it('a refresh still listing when New is pressed leaves New shown (a set deleted, then New at once)', async () => {
     const a = actions();
     const manager = new WindowSetManager(a);
