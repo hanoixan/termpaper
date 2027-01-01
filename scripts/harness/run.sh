@@ -40,6 +40,11 @@
 # after a permission), which takes the run up from its record, writes where this said; on macOS a wait
 # without --detach ends with the first harness, not the reopened one.
 #
+# WSL: a run of automatic steps alone (--auto-only, or --soak) opens its windows on a private X display
+# (Xvfb, scripts/harness/off-screen.sh), never on WSLg's: WSLg's Windows client activates every new window,
+# taking the focus from the user's own work. It needs Xvfb (sudo apt-get install -y xvfb), and does not start
+# without it. A run with manual steps opens on WSLg, to be looked at.
+#
 # Linux over ssh (no DISPLAY or WAYLAND_DISPLAY here): the graphical session's environment is taken from
 # its plasmashell (KDE). macOS: the harness is started with
 # open (LaunchServices), so it runs in the user's session; it starts Termpaper itself.
@@ -228,13 +233,23 @@ else
     echo "screen: $(kscreen-doctor --dpms show 2>&1 | tr '\n' ' ')"
     if command -v kde-inhibit > /dev/null; then keep_on=(kde-inhibit --power --screenSaver); fi
   fi
+  # WSL, automatic steps only (or a soak): the windows go on a private display (off-screen.sh), never on
+  # WSLg's, whose Windows client activates every new window and takes the user's focus. A run with manual
+  # steps stays on WSLg: those steps are answered by looking.
+  if [ "$platform" = wsl ] && { [ ${#auto_only[@]} -gt 0 ] || [ "$soak" -eq 1 ]; }; then
+    command -v Xvfb > /dev/null || {
+      echo "Xvfb is not installed: an automatic WSL run opens its windows on a private display so they never take the Windows desktop's focus (sudo apt-get install -y xvfb)" >&2
+      exit 2
+    }
+    keep_on=(bash "$repo/scripts/harness/off-screen.sh" ${keep_on[@]+"${keep_on[@]}"})
+  fi
   if [ "$detach" -eq 1 ]; then
     # setsid -f: forked and in a session of its own before this shell ends. Started with "&", it was still
     # this shell's child when the shell ended, and under WSL the session's relay (what `wsl -e` runs it in)
     # then ends every process it started, so the harness went with `wsl -e bash -lc ...`.
-    setsid -f nohup "${keep_on[@]}" "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
+    setsid -f nohup ${keep_on[@]+"${keep_on[@]}"} "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   else
-    "${keep_on[@]}" "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
+    ${keep_on[@]+"${keep_on[@]}"} "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   fi
 fi
 if [ "$detach" -eq 1 ] && [ "$soak" -eq 1 ]; then echo "started: it ends by itself at its time, or early with scripts/soak.sh --stop"

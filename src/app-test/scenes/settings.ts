@@ -5,9 +5,9 @@
  * - A slider dragged fast, one way and back, follows the pointer to the end;
  *   after the release, moves (with or without the button held) change nothing,
  *   and the next slider pressed is the one that moves.
- * - A double click on a slider gives it its default.
+ * - A double click on a slider gives it its default (the preview above it keeps its height as the size changes).
  * - Its search, typed, shows only the settings it finds ("color" finds the colors), a divider between
- *   sections, and Esc in it clears it, the panel staying open.
+ *   sections; Esc ends the typing, and a second Esc clears it, the panel staying open.
  * - It takes the keyboard as it opens; its X and Esc close it and give the keyboard back to the pane
  *   that had it, and that Esc never reaches the shell.
  * - A press of the left, middle or right button outside it closes it, and the
@@ -112,9 +112,16 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
       const found = shownLabels();
       c.note(`"color" finds ${JSON.stringify(found)}, ${dividers()} divider(s)`);
       c.ok(found.includes('Background color') && found.includes('Window chrome color') && !found.includes('Font size'), `"color" found ${JSON.stringify(found)}`);
-      c.ok(dividers() === 1, `${dividers()} dividers between what "color" found in two sections`);
+      // A divider between each two sections it found in (Colors, Tabs, Window).
+      const sections = new Set([...document.querySelectorAll<HTMLElement>('.settings-panel [data-search-label]')]
+        .filter((el) => el.getClientRects().length > 0).map((el) => el.closest<HTMLElement>('.settings-group')?.dataset.section));
+      c.ok(sections.size >= 2 && dividers() === sections.size - 1, `${dividers()} dividers between what "color" found in ${sections.size} sections (${[...sections].join(', ')})`);
+      // Typing in the search, Esc ends the typing first, the phrase kept (settings-keynav.ts); the next clears it.
       await input.key('Escape');
-      await until(() => shownLabels().length === all || null, 'every setting again after Esc', 3000, 50);
+      await until(() => (search.dataset.keynav === 'selected' && document.activeElement === search) || null, 'the search selected after the first Esc', 3000, 50);
+      c.ok(search.value === 'color' && panelOpen(), 'the first Esc in the search cleared the phrase, or closed the panel');
+      await input.key('Escape');
+      await until(() => shownLabels().length === all || null, 'every setting again after the second Esc', 3000, 50);
       c.ok(panelOpen() && search.value === '', 'Esc in the search with a phrase closed the panel, or left the phrase');
     });
 
@@ -139,7 +146,10 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
       await until(() => !panelOpen(), 'the panel closed by Esc', 3000, 50);
       await until(() => terminalHasKeyboard(), 'the pane\'s keyboard back after Esc', 3000, 50);
       await open();
+      // In view first: a press where it is not (below the panel's fold) is a press outside, which closes it.
+      sliderOf('Font size').scrollIntoView({ block: 'center' });
       await input.click(sliderOf('Font size'));
+      c.ok(panelOpen(), 'the click on the Font size slider closed the panel');
       await input.click('.settings-close');
       await until(() => !panelOpen(), 'the panel closed by its X', 3000, 50);
       await until(() => terminalHasKeyboard(), 'the pane\'s keyboard back after the X', 3000, 50);

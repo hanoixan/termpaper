@@ -433,40 +433,17 @@ mod job {
         /// shells leaves them (and their console hosts, and its holder) in the job, but the next start
         /// waits only for the web views, whose profile folder it opens.
         pub fn web_views_running(&self) -> u32 {
-            use windows::Win32::System::JobObjects::{
-                JobObjectBasicProcessIdList, JOBOBJECT_BASIC_PROCESS_ID_LIST,
-            };
             use windows::Win32::System::Threading::{
                 OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
                 PROCESS_QUERY_LIMITED_INFORMATION,
             };
-            // The list's ids start after its two u32 counts: one usize in on 64-bit, two on 32-bit.
-            const IDS_AT: usize =
-                std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
-                    / std::mem::size_of::<usize>();
-            // A header and room for 1024 ids; a usize buffer keeps the list's alignment.
-            let mut buf = vec![0usize; IDS_AT + 1024];
-            // SAFETY: the pointer and byte length describe `buf`, which outlives the call.
-            let ok = unsafe {
-                QueryInformationJobObject(
-                    Some(self.0),
-                    JobObjectBasicProcessIdList,
-                    buf.as_mut_ptr() as *mut std::ffi::c_void,
-                    (buf.len() * std::mem::size_of::<usize>()) as u32,
-                    None,
-                )
-            };
-            if ok.is_err() {
+            let Some(ids) = self.process_ids() else {
                 return self.running();
-            }
-            // SAFETY: `buf` is usize-aligned, larger than the header, and the call filled it.
-            let list = unsafe { &*(buf.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
-            let ids = &buf[IDS_AT..IDS_AT + (list.NumberOfProcessIdsInList as usize).min(1024)];
+            };
             ids.iter()
                 // SAFETY: `name` and `size` describe a live local buffer; the handle is closed here.
                 .filter(|&&pid| unsafe {
-                    let Ok(process) =
-                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32)
+                    let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
                     else {
                         return false;
                     };
@@ -485,6 +462,41 @@ mod job {
                             .ends_with("msedgewebview2.exe")
                 })
                 .count() as u32
+        }
+
+        /// Whether process `pid` is in the job (false when the job cannot be asked).
+        pub fn contains(&self, pid: u32) -> bool {
+            self.process_ids().is_some_and(|ids| ids.contains(&pid))
+        }
+
+        /// The ids of the processes in the job (the first 1024), or None when it cannot be asked.
+        fn process_ids(&self) -> Option<Vec<u32>> {
+            use windows::Win32::System::JobObjects::{
+                JobObjectBasicProcessIdList, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+            };
+            // The list's ids start after its two u32 counts: one usize in on 64-bit, two on 32-bit.
+            const IDS_AT: usize =
+                std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
+                    / std::mem::size_of::<usize>();
+            // A header and room for 1024 ids; a usize buffer keeps the list's alignment.
+            let mut buf = vec![0usize; IDS_AT + 1024];
+            // SAFETY: the pointer and byte length describe `buf`, which outlives the call.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr() as *mut std::ffi::c_void,
+                    (buf.len() * std::mem::size_of::<usize>()) as u32,
+                    None,
+                )
+            };
+            if ok.is_err() {
+                return None;
+            }
+            // SAFETY: `buf` is usize-aligned, larger than the header, and the call filled it.
+            let list = unsafe { &*(buf.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST) };
+            let ids = &buf[IDS_AT..IDS_AT + (list.NumberOfProcessIdsInList as usize).min(1024)];
+            Some(ids.iter().map(|&pid| pid as u32).collect())
         }
 
         /// Ends every process in the job.
@@ -603,6 +615,17 @@ impl Process {
         true
     }
 
+    /// Windows: whether process `pid` is in its job, so ends with it (a restart's next run, started by its
+    /// holder, should be). None elsewhere, or with no job.
+    pub fn holds(&self, pid: u32) -> Option<bool> {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            return Some(job.contains(pid));
+        }
+        let _ = pid;
+        None
+    }
+
     /// As `settle`, but for its web views alone: after a restart that keeps the shells, they and what
     /// keeps them stay (see `Job::web_views_running`).
     pub fn settle_web_views(&self, timeout: Duration) -> bool {
@@ -664,6 +687,25 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restart that keeps the shells starts the next run from its holder: the harness checks that run is
+    /// in its job (so the job ends it with the harness run) by its pid.
+    #[cfg(windows)]
+    #[test]
+    fn a_job_says_which_processes_it_holds() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let job = job::Job::holding(&child).unwrap();
+        assert!(job.contains(child.id()));
+        assert!(!job.contains(std::process::id()));
+        job.end();
+        let _ = child.wait();
+    }
 
     fn launch(unfocused: bool) -> Launch {
         Launch {

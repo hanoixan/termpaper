@@ -525,12 +525,14 @@ fn exec_with_shells(app: &tauri::AppHandle, exe: &Path, always: bool) -> String 
     let args: Vec<String> = std::env::args().skip(1).collect();
     // As at an exit: this run ends cleanly (no exit runs before an exec).
     crate::applog::info("exit: Termpaper restarts in place");
-    crate::ending(app);
+    let ended = crate::ending(app);
     let e = crate::restart::exec::exec(&hand, exe, &args);
     crate::applog::warn(&format!(
         "restart: {} could not be executed: {e}",
         exe.display()
     ));
+    // This run goes on: what its end undid comes back.
+    crate::unending(app, ended);
     undo_exec(app, hand);
     e.to_string()
 }

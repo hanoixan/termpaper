@@ -1719,14 +1719,40 @@ fn trial(app: &tauri::AppHandle, source: &str) {
     }
 }
 
-/// No background page is on trial any more: Termpaper exits cleanly, or the page was closed.
-pub fn end_trial(app: &tauri::AppHandle) {
-    if let Some(f) = trial_file(app).filter(|f| f.is_file()) {
-        if let Err(e) = std::fs::remove_file(&f) {
-            crate::applog::warn(&format!(
-                "background page: the trial file was not removed ({e}): its page waits for Load again at the next start"
-            ));
-        }
+/// No background page is on trial any more: Termpaper exits cleanly, or the page was closed. What the
+/// trial file held, for `restore_trial` should this run go on after all (a restart whose exec failed).
+pub fn end_trial(app: &tauri::AppHandle) -> Option<Vec<u8>> {
+    trial_file(app).and_then(|f| end_trial_at(&f))
+}
+
+/// `end_trial` at `file`: what it held, or None with no page on trial.
+pub(crate) fn end_trial_at(file: &std::path::Path) -> Option<Vec<u8>> {
+    let kept = std::fs::read(file).ok()?;
+    if let Err(e) = std::fs::remove_file(file) {
+        crate::applog::warn(&format!(
+            "background page: the trial file was not removed ({e}): its page waits for Load again at the next start"
+        ));
+    }
+    Some(kept)
+}
+
+/// The run goes on after `end_trial` (a restart in place whose exec failed): its page, still open, is on
+/// trial again, as it was.
+// Only a restart in place (macOS, Linux) goes on after its end.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn restore_trial(app: &tauri::AppHandle, kept: Option<Vec<u8>>) {
+    if let Some(f) = trial_file(app) {
+        restore_trial_at(&f, kept);
+    }
+}
+
+/// `restore_trial` at `file`.
+pub(crate) fn restore_trial_at(file: &std::path::Path, kept: Option<Vec<u8>>) {
+    let Some(kept) = kept else { return };
+    if let Err(e) = std::fs::write(file, kept) {
+        crate::applog::warn(&format!(
+            "background page: the trial file was not written again ({e}): a page that hangs is opened again at the next start"
+        ));
     }
 }
 
@@ -1905,7 +1931,7 @@ pub fn background_page_close(window: tauri::WebviewWindow, pane: Option<String>)
     }
     // Another window may still show the page: the trial goes on while any does.
     if lock().pages.is_empty() {
-        end_trial(window.app_handle());
+        let _ = end_trial(window.app_handle());
     }
 }
 
