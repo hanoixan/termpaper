@@ -42,6 +42,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['tabMargin', 'Tab margin'], ['tabPadding', 'Tab padding'], ['tabCornerRadius', 'Tab corner round'],
     ['viewTabOnHover', 'View tab on hover'], ['showTabActivity', 'Show tab activity'], ['focusOutlineStyle', 'Focus outline style'],
     ['focusOutlineColor', 'Focus outline color'], ['focusOutlineCustomColor', 'Focus outline custom color'], ['spawnBehavior', 'Spawn behavior'],
+    ['maximizeFocusedPaneByDefault', 'Maximize Focused Pane by Default'], ['minUnfocusedPaneSize', 'Minimum Unfocused Pane Size'],
   ]],
   ['Window', [
     ['theme', 'Theme'], ['windowOpacity', 'Window opacity'], ['windowFrame', 'Window frame'], ['windowMica', 'Mica backdrop'],
@@ -54,7 +55,7 @@ const GLOBAL: [string, [string, string][]][] = [
     ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
     ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
   ]],
-  ['About Termpaper', []],
+  ['About', []],
 ];
 
 const PANE: [string, [string, string][]][] = [

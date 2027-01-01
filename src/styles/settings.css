@@ -4,8 +4,10 @@
 .settings-panel {
   position: fixed;
   top: var(--tp-strip-height, 36px);
-  right: -370px;
-  width: 370px;
+  /* Its table of contents 2 characters wider than Pane Settings', and the panel with it. */
+  --tp-toc-width: calc(98px + 2ch);
+  right: calc(-370px - 2ch);
+  width: calc(370px + 2ch);
   height: calc(100vh - var(--tp-strip-height, 36px));
   display: flex;
   flex-direction: column;
@@ -113,6 +115,8 @@
   cursor: pointer;
 }
 .settings-toc-item[hidden] { display: none; }
+/* The sections inside Global, indented under it (This Tab and Global are not). */
+.settings-toc-item[data-section="global"] ~ .settings-toc-item { padding-left: calc(6px + 2ch); }
 .settings-toc-item:hover { color: var(--tp-text); background: var(--tp-surface0); }
 .settings-toc-item.settings-toc-current { color: var(--tp-text); background: var(--tp-surface0); }
 /* A section's heading in the scroll view: its name as the table of contents has it. */

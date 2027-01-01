@@ -20,6 +20,10 @@ import { cursorChoice, FOCUSED_CURSORS, UNFOCUSED_CURSORS, type FocusedCursor, t
 import { themeMode, themeSettingOf, type ThemeSetting } from './theme';
 import { parseColorScheme, schemeFor, type AnsiColor, type ColorScheme, type ColorSchemeSetting } from './color-scheme';
 
+/** Settings' Minimum Unfocused Pane Size: its range's top, and its default (about 4 rows of the default font). */
+export const MIN_UNFOCUSED_PANE_MAX_PX = 512;
+export const MIN_UNFOCUSED_PANE_DEFAULT_PX = 64;
+
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
   windowAudioStartsMuted: boolean;
@@ -120,6 +124,13 @@ export interface Settings {
   /** The custom color, #rrggbb: the lighter orange of the logo by default. */
   focusOutlineCustomColor: string;
   spawnBehavior: string;
+  /** A new tab's Maximize Focused Pane (Settings' This Tab sets a tab's own). */
+  maximizeFocusedPaneByDefault: boolean;
+  /**
+   * With Maximize Focused Pane on, the least an unfocused pane's text area is, across and down, in px
+   * (0 to MIN_UNFOCUSED_PANE_MAX_PX): its bar, padding and scroll bar's gutter come on top (split-view-leaf.ts `minPanePx`).
+   */
+  minUnfocusedPaneSize: number;
   terminalPadding: number;
   fontFamily: string;
   fontSize: number;
@@ -257,6 +268,8 @@ const DEFAULTS: Readonly<Settings> = {
   focusOutlineColor: 'custom',
   focusOutlineCustomColor: FOCUS_OUTLINE_DEFAULT_COLOR,
   spawnBehavior: 'newWindow',
+  maximizeFocusedPaneByDefault: false,
+  minUnfocusedPaneSize: MIN_UNFOCUSED_PANE_DEFAULT_PX,
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
   fontSize: 14,
@@ -329,6 +342,7 @@ export function parseSettings(raw: string): Settings {
   merged.tabMargin = clampTabSize(merged.tabMargin, TAB_MARGIN_MIN_PX, TAB_MARGIN_MAX_PX, TAB_MARGIN_DEFAULT_PX);
   merged.tabPadding = clampTabSize(merged.tabPadding, TAB_PADDING_MIN_PX, TAB_PADDING_MAX_PX, TAB_PADDING_DEFAULT_PX);
   merged.tabCornerRadius = clampTabSize(merged.tabCornerRadius, TAB_RADIUS_MIN_PX, TAB_RADIUS_MAX_PX, TAB_RADIUS_DEFAULT_PX);
+  merged.minUnfocusedPaneSize = Math.round(clampTabSize(merged.minUnfocusedPaneSize, 0, MIN_UNFOCUSED_PANE_MAX_PX, MIN_UNFOCUSED_PANE_DEFAULT_PX));
   // The focused tab's outline: an unknown style or color is the default's, a custom color not #rrggbb too.
   if (!FOCUS_OUTLINE_STYLES.includes(merged.focusOutlineStyle)) merged.focusOutlineStyle = 'solid';
   if (merged.focusOutlineColor !== 'font') merged.focusOutlineColor = 'custom';

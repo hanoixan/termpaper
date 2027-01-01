@@ -85,8 +85,8 @@ describe('Pane Settings', () => {
     const dialogs = css('dialogs.css');
     expect(dialogs).toMatch(/\.pane-config \{[^}]*top: var\(--tp-pane-config-top, 0px\);[^}]*right: 0;[^}]*bottom: 0;[^}]*width: min\(370px, 100%\);[^}]*transform: translateX\(100%\);[^}]*transition: transform 0\.2s ease;/);
     expect(dialogs).toMatch(/\.pane-config\.pane-config-open \{ transform: none; \}/);
-    // The Settings panel's width (its settings' 280 px and its table of contents' 90) and slide.
-    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*width: 370px;[^}]*transition: right 0\.2s ease;/);
+    // The Settings panel's width (Pane Settings', with 2 characters more for its table of contents) and slide.
+    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*width: calc\(370px \+ 2ch\);[^}]*transition: right 0\.2s ease;/);
   });
 });
 

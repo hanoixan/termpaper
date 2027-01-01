@@ -75,7 +75,7 @@ interface SliderFormat {
 
 /** The checkboxes `loadCheckboxes` shows (the platform's and the sections' own are shown by them). */
 const CHECKBOXES = [
-  'windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'includeRcs',
+  'windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'windowMica', 'paneShowsTimeModified', 'detailedLog', 'checkForUpdates', 'includeRcs', 'maximizeFocusedPaneByDefault',
   'viewTabOnHover', 'warnMultiLinePaste', 'shiftRightClickToProgram', 'programsSetClipboard', 'rememberCommands', 'hideBarWhenMaximized',
   'showTabActivity', 'equalizePanes', 'backgroundPageNetwork', 'backgroundSound', 'backgroundSoftwareGl',
 ] as const;

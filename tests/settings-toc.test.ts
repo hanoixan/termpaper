@@ -83,12 +83,13 @@ function settings(): { panel: SettingsPanel; view: HTMLElement; toc: HTMLElement
 const current = (toc: HTMLElement) => [...toc.querySelectorAll<HTMLElement>('.settings-toc-current')].map((e) => e.dataset.section);
 
 describe("Settings' table of contents", () => {
-  it('sits left of the settings, under the header, its column 98 px wide', () => {
+  it('sits left of the settings, under the header, its column 98 px and 2 characters wide, the sections in Global indented', () => {
     const { panel, toc, view } = settings();
     const main = panel.element.querySelector('.settings-main')!;
     expect([...main.children]).toEqual([toc, view]);
     expect(toc.tagName).toBe('NAV');
-    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*right: -370px;[^}]*width: 370px;/);
+    expect(css('settings.css')).toMatch(/\.settings-panel \{[^}]*--tp-toc-width: calc\(98px \+ 2ch\);[^}]*right: calc\(-370px - 2ch\);[^}]*width: calc\(370px \+ 2ch\);/);
+    expect(css('settings.css')).toMatch(/\.settings-toc-item\[data-section="global"\] ~ \.settings-toc-item \{ padding-left: calc\(6px \+ 2ch\); \}/);
     expect(css('settings.css')).toMatch(/\.settings-toc, \.pane-config-toc \{[^}]*width: var\(--tp-toc-width, 98px\);/);
   });
 

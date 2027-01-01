@@ -170,3 +170,17 @@ describe('the strip\'s height', () => {
     setTabStripHeight(36, root);
   });
 });
+
+describe('Maximize Focused Pane by Default and Minimum Unfocused Pane Size', () => {
+  it('default to off and 64 px', () => {
+    const s = parseSettings('{}');
+    expect(s.maximizeFocusedPaneByDefault).toBe(false);
+    expect(s.minUnfocusedPaneSize).toBe(64);
+  });
+
+  it('keep the size within 0 to 512 px, a size that is no number the default', () => {
+    expect(parseSettings('{"minUnfocusedPaneSize": 900}').minUnfocusedPaneSize).toBe(512);
+    expect(parseSettings('{"minUnfocusedPaneSize": -3}').minUnfocusedPaneSize).toBe(0);
+    expect(parseSettings('{"minUnfocusedPaneSize": "x"}').minUnfocusedPaneSize).toBe(64);
+  });
+});
