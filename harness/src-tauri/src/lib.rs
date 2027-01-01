@@ -1032,6 +1032,9 @@ impl runner::Target for Session {
             }
         }
         if self.link.wait_ready("main", runner::READY_WAIT) {
+            if cfg!(windows) {
+                self.check_restart_held()?;
+            }
             return Ok(json!({ "restarted": true, "clickUnanswered": unanswered }));
         }
         Err(match unanswered {
@@ -1050,6 +1053,39 @@ impl runner::Target for Session {
 
     fn cpu_time(&self) -> Option<Duration> {
         lock(&self.process).as_ref().and_then(Process::cpu_time)
+    }
+}
+
+impl Session {
+    /// Windows, after a restart by the app's own button: its next run, started by the holder, is in the
+    /// job of a run the harness keeps, so it ends with the harness run. One that is not (it left the job)
+    /// would outlive the run: it is asked to quit, and the step fails saying so.
+    fn check_restart_held(&self) -> Result<(), String> {
+        let info = self
+            .link
+            .request("app.info", json!({}), Duration::from_secs(10))
+            .map_err(|e| format!("the restarted Termpaper did not say its pid: {}", e.message))?;
+        let Some(pid) = info["pid"].as_u64().map(|p| p as u32) else {
+            return Err("the restarted Termpaper did not say its pid".into());
+        };
+        let held = lock(&self.kept_runs)
+            .iter()
+            .filter_map(|run| run.holds(pid))
+            .collect::<Vec<_>>();
+        self.event(
+            "termpaper.restarted",
+            json!({ "pid": pid, "held": held.contains(&true) }),
+        );
+        if held.is_empty() || held.contains(&true) {
+            return Ok(());
+        }
+        // Asked to quit over its connection (never ended by a pid: see `Process::kill`).
+        let _ = self
+            .link
+            .request("app.quit", json!({}), Duration::from_secs(5));
+        Err(format!(
+            "the restarted Termpaper (pid {pid}) is outside the harness's job, so it would outlive the run: asked to quit"
+        ))
     }
 }
 
