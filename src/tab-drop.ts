@@ -18,7 +18,7 @@ import { toScreen, type DragPlace } from './drag-screen';
 import type { Edge } from './edge-split';
 import { log, warnWith } from './log';
 import { isLive, type TabCarrier } from './tab-carry';
-import { place, type TabsHost } from './tab-session';
+import { asNewTab, place, type TabsHost } from './tab-session';
 import type { TabStrip } from './tab-strip';
 
 /**
@@ -305,7 +305,8 @@ export class TabDrops {
     await this.carrier.releaseAndDrain(tabId, released);
     const tab = this.host.tabs.get(tabId);
     if (!tab || !tab.viewTree.getAllLeaves().includes(leaf)) return null;
-    const layout: TabLayout = { shellName: tab.shellName, title: paneTitle(leaf) || tab.shellName, focusedPane: leaf.paneId, root: capturePane(leaf) };
+    // A tab of its own now: a new tab, taking Maximize Focused Pane by Default.
+    const layout: TabLayout = asNewTab({ shellName: tab.shellName, title: paneTitle(leaf) || tab.shellName, focusedPane: leaf.paneId, root: capturePane(leaf) });
     const live = isLive(leaf) ? [leaf.sessionId] : [];
     try {
       const token = await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, [leaf])), sessionIds: live });

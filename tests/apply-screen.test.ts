@@ -12,7 +12,7 @@ function fake(cols: number, rows: number): ScreenTerminal & { host: HTMLElement;
     resize: vi.fn((c: number, r: number) => { t.cols = c; t.rows = r; }),
     cellSize: () => ({ css: { width: 10, height: 20 }, device: { width: 10, height: 20 } }),
     // A blank screen: a clipped one shows its lower left.
-    buffer: { active: { baseY: 0, getLine: () => ({ getCell: () => ({ getChars: () => '', getWidth: () => 1 }) }) } },
+    buffer: { active: { baseY: 0, getLine: () => ({ translateToString: () => '', getCell: () => ({ getChars: () => '', getWidth: () => 1 }) }) } },
   };
   return t;
 }

@@ -11,7 +11,7 @@ import { clipAnchor, clipped, screenFor, type AnchorRow, type Dims } from './scr
 
 /** What `applyScreen` uses of a terminal. */
 export type ScreenTerminal = Pick<Terminal, 'cols' | 'rows' | 'element' | 'resize' | 'cellSize'> & {
-  readonly buffer: { readonly active: { readonly baseY: number; getLine(y: number): { getCell(x: number): { getChars(): string; getWidth(): number } | undefined } | undefined } };
+  readonly buffer: { readonly active: { readonly baseY: number; getLine(y: number): { translateToString(trimRight?: boolean): string; getCell(x: number): { getChars(): string; getWidth(): number } | undefined } | undefined } };
 };
 
 /** Each terminal's last box (`proposed`), for `replaceClipped`; and its clipped screen's offset in px. */
@@ -49,16 +49,24 @@ export function clipOffsetPx(terminal: ScreenTerminal): { x: number; y: number }
   return offsets.get(terminal) ?? { x: 0, y: 0 };
 }
 
-/** The screen's rows as `clipAnchor` reads them: each cell's text, a wide character's second cell null. */
+/**
+ * The screen's rows as `clipAnchor` reads them, its lowest row with text found by its text alone: that row's
+ * cells (a wide character's second cell null), every other row empty. Read at each frame of a clipped pane's
+ * output, so the rest of the screen is not read cell by cell.
+ */
 function screenRows(terminal: ScreenTerminal): AnchorRow[] {
   const buffer = terminal.buffer.active;
-  return Array.from({ length: terminal.rows }, (_, y) => {
+  const rows: AnchorRow[] = Array.from({ length: terminal.rows }, () => []);
+  for (let y = terminal.rows - 1; y >= 0; y--) {
     const line = buffer.getLine(buffer.baseY + y);
-    return Array.from({ length: terminal.cols }, (_, x) => {
-      const cell = line?.getCell(x);
+    if (!line?.translateToString(true).trim()) continue;
+    rows[y] = Array.from({ length: terminal.cols }, (_, x) => {
+      const cell = line.getCell(x);
       return cell && cell.getWidth() === 0 ? null : cell?.getChars() ?? '';
     });
-  });
+    break;
+  }
+  return rows;
 }
 
 /** The screen laid out whole in the host, anchored at its lowest text, when larger than `box`; or fitted to it as usual. */
@@ -78,13 +86,20 @@ function place(terminal: ScreenTerminal, box: Dims): void {
     offsets.delete(terminal);
     return;
   }
+  const style = getComputedStyle(el);
+  const pad = (side: string) => parseFloat(style.getPropertyValue(`padding-${side}`)) || 0;
+  const width = terminal.cols * cell.width + pad('left') + pad('right') + TEXT_GUTTER_PX;
+  const height = terminal.rows * cell.height + pad('top') + pad('bottom');
+  el.style.width = `${width}px`;
+  el.style.height = `${height}px`;
   const { rowsBelow, colsLeft } = clipAnchor(screenRows(terminal), screen, box);
-  const offset = { x: colsLeft * cell.width, y: rowsBelow * cell.height };
+  // Never past the screen's own edges in px: the box is mostly a part of a cell larger than its whole cells,
+  // and no blank may show above the first row or right of the last column.
+  const offset = {
+    x: Math.min(colsLeft * cell.width, Math.max(0, width - host.clientWidth)),
+    y: Math.min(rowsBelow * cell.height, Math.max(0, height - host.clientHeight)),
+  };
   offsets.set(terminal, offset);
   el.style.bottom = `${-offset.y}px`;
   el.style.left = `${-offset.x}px`;
-  const style = getComputedStyle(el);
-  const pad = (side: string) => parseFloat(style.getPropertyValue(`padding-${side}`)) || 0;
-  el.style.width = `${terminal.cols * cell.width + pad('left') + pad('right') + TEXT_GUTTER_PX}px`;
-  el.style.height = `${terminal.rows * cell.height + pad('top') + pad('bottom')}px`;
 }

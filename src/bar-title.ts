@@ -3,8 +3,8 @@
  * Termpaper's bash, zsh and PowerShell hooks): a title a program set while it ran (OSC 0, 1 or 2 between its
  * command's start and the next prompt), until the next command starts; else the command started last, read
  * from the screen as it starts (command-history.ts `typedSince`, whatever Remember previous commands says);
- * else the last command the shell reported (last-command.ts, OSC 1339: a command on more than one line, or a
- * restored pane's). Null for a shell that marks nothing (cmd.exe): the bar shows what it did before
+ * else the last command the shell reported (last-command.ts, OSC 1339: a command on more than one line once
+ * reported, never its predecessor while it runs; or a restored pane's). Null for a shell that marks nothing (cmd.exe): the bar shows what it did before
  * (split-view-types.ts `paneTitle`).
  *
  * A title is the shell's, and left out, when it comes while no command runs (a prompt's title), before any
@@ -43,6 +43,8 @@ export class BarTitle {
   /** Where the running command started (C); null while none runs. */
   private started: Spot | null = null;
   private command: string | null = null;
+  /** A command started that could not be read (more than one line): the reported last command is its predecessor's until the shell reports this one. */
+  private unread = false;
   private programTitle: string | null = null;
   /** The last program title taken, where it came, and the one before it: put back if the prompt follows with no output. */
   private lastTitle: { at: Spot; previous: string | null } | null = null;
@@ -59,13 +61,13 @@ export class BarTitle {
       onPromptMark(parser, () => this.prompt()),
       ...TITLE_OSCS.map((ident) => parser.registerOscHandler(ident, (data) => { this.title(data); return false; })),
       // LastCommand's handler, registered before this one, runs after it: the bar is told once it has the report.
-      parser.registerOscHandler(LAST_COMMAND_OSC, () => { queueMicrotask(() => this.changed()); return false; }),
+      parser.registerOscHandler(LAST_COMMAND_OSC, () => { this.unread = false; queueMicrotask(() => this.changed()); return false; }),
     ];
   }
 
   /** The bar's text, or null: the bar shows what it did before. */
   get text(): string | null {
-    return this.programTitle ?? this.command ?? this.lastCommand();
+    return this.programTitle ?? this.command ?? (this.unread ? null : this.lastCommand());
   }
 
   private get buffer() {
@@ -87,6 +89,7 @@ export class BarTitle {
     if (this.started && BarTitle.same(this.started, this.spot())) return;
     this.started = this.spot();
     this.command = from && this.buffer.type === 'normal' ? typedSince(this.buffer, from) : null;
+    this.unread = this.command === null;
     this.programTitle = null;
     this.lastTitle = null;
     this.changed();

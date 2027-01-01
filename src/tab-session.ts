@@ -186,6 +186,11 @@ export interface TabsHost {
   detachTab(tabId: string): void;
 }
 
+/** `layout` as a new tab's (a pane dragged out into a tab of its own): Maximize Focused Pane by Default's. */
+export function asNewTab(layout: Omit<TabLayout, 'maximizeFocusedPane'>): TabLayout {
+  return getSettings().maximizeFocusedPaneByDefault ? { ...layout, maximizeFocusedPane: true } : layout;
+}
+
 /** A tab as saved, or null if it has no pane. */
 export function tabLayout(tab: TabSession): TabLayout | null {
   const root = tab.viewTree.captureLayout();

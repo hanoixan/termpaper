@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
 
 import { TabManager } from '../src/tab-manager';
+import { asNewTab } from '../src/tab-session';
 import { SplitViewTree } from '../src/split-view';
 import { updateSetting } from '../src/settings';
 import { installFakeTree, rowLayout, setUpPage } from './fixtures/tab-harness';
@@ -81,5 +82,15 @@ describe("a tab's Maximize Focused Pane", () => {
     heard.mockClear();
     tabs.switchTab(tabs.tabIds()[0]!);
     expect(heard).toHaveBeenCalled();
+  });
+});
+
+describe('a pane dragged out into a tab of its own', () => {
+  it('takes Maximize Focused Pane by Default, being a new tab', () => {
+    const base = { shellName: 'pwsh', title: 't', focusedPane: 'p1', root: rowLayout(1) };
+    updateSetting('maximizeFocusedPaneByDefault', true);
+    expect(asNewTab(base).maximizeFocusedPane).toBe(true);
+    updateSetting('maximizeFocusedPaneByDefault', false);
+    expect('maximizeFocusedPane' in asNewTab(base)).toBe(false);
   });
 });

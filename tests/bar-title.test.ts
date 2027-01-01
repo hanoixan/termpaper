@@ -69,11 +69,12 @@ describe("a pane bar's text, from its shell's marks", () => {
     expect(bar.text).toBe('htop');
   });
 
-  it('a command on more than one line shows the last command the shell reported', async () => {
+  it('a command on more than one line: nothing of its own while it runs (never the command before), then the one the shell reports', async () => {
     const { term, bar, setLast } = pane('earlier');
     await write(term, `${prompt}for x in 1 2\r\n> do echo $x; done\r\n${C}`);
-    expect(bar.text).toBe('earlier');
+    expect(bar.text).toBeNull();
     setLast('for x in 1 2; do echo $x; done');
+    await write(term, `1\r\n2\r\n${D}\x1b]1339;last-command;tok;for x in 1 2; do echo $x; done\x07${prompt}`);
     expect(bar.text).toBe('for x in 1 2; do echo $x; done');
   });
 

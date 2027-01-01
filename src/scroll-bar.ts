@@ -392,7 +392,9 @@ export class PaneScrollBar {
         update();
       }),
       terminal.onResize(update),
-      terminal.onWriteParsed(update),
+      // Output may move a clipped screen (terminal-screen.ts `replaceClipped`, a frame before this one): the
+      // track placed again with it.
+      terminal.onWriteParsed(() => this.schedule(!!this.terminal.element?.parentElement?.classList.contains('screen-clipped'))),
       terminal.buffer.onBufferChange(update),
     );
     // The wheel (and the keys that page the view) scroll xterm's viewport element, and xterm follows it
