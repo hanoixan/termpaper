@@ -184,6 +184,11 @@ export interface Settings {
   detailedLog: boolean;
   /** The first window asks GitHub's releases for a later Termpaper a while after the start (updates.ts). */
   checkForUpdates: boolean;
+  /**
+   * A check for updates offers the latest release or release candidate, whichever GitHub created last, not
+   * only the latest release (src-tauri/src/update_channel.rs).
+   */
+  includeRcs: boolean;
   /** A question before a paste of more than one line into a program that has not asked for bracketed paste (paste-warning.ts). */
   warnMultiLinePaste: boolean;
   /**
@@ -270,6 +275,7 @@ const DEFAULTS: Readonly<Settings> = {
   hideBarWhenMaximized: false,
   detailedLog: false,
   checkForUpdates: true,
+  includeRcs: false,
   warnMultiLinePaste: true,
   shiftRightClickToProgram: false,
   programsSetClipboard: true,

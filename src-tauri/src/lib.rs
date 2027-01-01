@@ -130,6 +130,7 @@ mod system_sound_mac;
 mod tear_off;
 mod teardown;
 mod theme;
+mod update_channel;
 mod updates;
 mod user_path;
 mod window_files;

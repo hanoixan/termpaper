@@ -7,10 +7,33 @@ fn main() {
     // watches the config files that existed on its last run, so name this one.
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
     contract();
+    commit();
     identifier();
     handoff_proxy();
     ship_backgrounds();
     tauri_build::build()
+}
+
+/// The commit this program is built from, as TERMPAPER_COMMIT (update_channel.rs): the workflows' GITHUB_SHA,
+/// else the checkout's HEAD, else empty. A release candidate and the release promoted from it are tags of
+/// this commit, so "Include RCs" tells which release a copy is, installed by the updater or by hand.
+fn commit() {
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    let sha = std::env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_default();
+    println!("cargo:rustc-env=TERMPAPER_COMMIT={sha}");
 }
 
 #[path = "src/ship_backgrounds.rs"]

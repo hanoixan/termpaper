@@ -7,7 +7,8 @@
 # them) and uploads them; `publish` merges the platforms' latest.json into one. Every file carries the plain
 # version, and latest.json names them at the release v<version>, so they work once promoted. The updater
 # reads latest.json from the latest release (tauri.conf.json plugins.updater.endpoints), which a prerelease
-# never is, so a candidate changes nothing for installed copies.
+# never is, so a candidate changes nothing for installed copies, except those with Settings' "Include RCs" on
+# (src-tauri/src/update_channel.rs): they fetch its files from its own tag, and tell it by its commit.
 #
 # Secrets:
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the updater's key (required)

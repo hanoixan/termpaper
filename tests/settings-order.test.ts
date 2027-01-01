@@ -49,7 +49,7 @@ const GLOBAL: [string, [string, string][]][] = [
   ]],
   ['Startup', [['defaultShell', 'Default shell'], ['shellsFile', 'Shells file'], ['defaultTerminal', 'Default terminal'], ['showLaunchWindow', 'Show launch window at start'], ['windowAudioStartsMuted', 'Mute at window start']]],
   ['Advanced', [['detailedLog', 'Detailed log (for bug reports)']]],
-  ['Updates', [['checkForUpdates', 'Check for updates at start']]],
+  ['Updates', [['checkForUpdates', 'Check for updates at start'], ['includeRcs', 'Include RCs']]],
   ['Experimental', [
     ['experimental.commandBlocks', 'Command blocks (Experimental)'], ['experimental.recipes', 'Recipes (Experimental)'], ['experimental.hints', 'Hints (Experimental)'],
     ['experimental.sshHosts', 'SSH hosts (Experimental)'], ['experimental.themes', 'Themes (Experimental)'],
@@ -167,7 +167,7 @@ describe("Settings' order (settings-order.md)", () => {
     made.push(panel);
     panel.loadValues(parseSettings('{}'));
     const keys = [...panel.element.querySelectorAll<HTMLElement>('[data-key]')].map((r) => r.dataset.key);
-    for (const gone of ['ctrlVPastes', 'windowOpacity', 'windowMica', 'checkForUpdates']) expect(keys).not.toContain(gone);
+    for (const gone of ['ctrlVPastes', 'windowOpacity', 'windowMica', 'checkForUpdates', 'includeRcs']) expect(keys).not.toContain(gone);
     expect(panel.element.querySelector('.settings-toc-item[data-section="updates"]')).toBeNull();
     const row = (key: string) => panel.element.querySelector<HTMLElement>(`[data-key="${key}"]`)!;
     // An image by default: the page's rows hidden.

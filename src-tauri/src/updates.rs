@@ -948,24 +948,32 @@ pub struct Available {
 #[derive(Default)]
 pub struct Found(Mutex<Option<tauri_plugin_updater::Update>>);
 
-/// Asks the endpoint (tauri.conf.json plugins.updater) whether a later version is out.
+/// Asks the endpoint (tauri.conf.json plugins.updater) whether a later version is out; with `include_rcs`
+/// (Settings' "Include RCs"), the latest release or release candidate, whichever GitHub created last
+/// (update_channel.rs).
 #[tauri::command]
 pub async fn update_check(
     app: tauri::AppHandle,
     found: tauri::State<'_, Found>,
+    include_rcs: Option<bool>,
 ) -> Result<Option<Available>, String> {
     use tauri_plugin_updater::UpdaterExt;
     if !this_kind().updates_itself() {
         return Err("this copy was not installed by an installer the updater updates".into());
     }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
+    let (update, shown) = if include_rcs.unwrap_or(false) {
+        check_with_candidates(&app).await?
+    } else {
+        let update = app
+            .updater()
+            .map_err(|e| e.to_string())?
+            .check()
+            .await
+            .map_err(|e| e.to_string())?;
+        (update, None)
+    };
     let available = update.as_ref().map(|u| Available {
-        version: u.version.clone(),
+        version: shown.clone().unwrap_or_else(|| u.version.clone()),
         notes: u.body.clone(),
     });
     crate::applog::info(&match &available {
@@ -974,6 +982,89 @@ pub async fn update_check(
     });
     *crate::session::lock(&found.0) = update;
     Ok(available)
+}
+
+/// The latest release or candidate, whichever GitHub created last, if later than this program
+/// (`update_channel::is_later`), and for a candidate its name (`0.3.0-rc.2`) to show: its files fetched
+/// from its own tag, as its latest.json names them at the release it becomes.
+async fn check_with_candidates(
+    app: &tauri::AppHandle,
+) -> Result<(Option<tauri_plugin_updater::Update>, Option<String>), String> {
+    use crate::update_channel::{
+        at_tag, commits_of, is_later, newest, releases_of, repo_of, COMMIT,
+    };
+    use tauri_plugin_updater::UpdaterExt;
+    let endpoint = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("endpoints"))
+        .and_then(|e| e.get(0))
+        .and_then(|e| e.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let repo = repo_of(&endpoint).ok_or("the updater's endpoint is not a GitHub release")?;
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let client = reqwest::Client::builder()
+        .user_agent("Termpaper")
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let get = |path: &str| {
+        let request = client
+            .get(format!("https://api.github.com/repos/{repo}/{path}"))
+            .header("Accept", "application/vnd.github+json");
+        async move {
+            let text = request
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
+        }
+    };
+    let releases = releases_of(&get("releases?per_page=50").await?);
+    let commits = commits_of(&get("tags?per_page=100").await?);
+    let Some(chosen) = newest(&releases).cloned() else {
+        return Ok((None, None));
+    };
+    let manifest = chosen.manifest.clone().unwrap_or_default();
+    let url = manifest.parse().map_err(|e| format!("{manifest}: {e}"))?;
+    let judged = chosen.clone();
+    let update = app
+        .updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .version_comparator(move |current, remote| {
+            is_later(
+                remote.version.cmp(&current),
+                &judged,
+                COMMIT,
+                &releases,
+                &commits,
+            )
+        })
+        .build()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !chosen.prerelease {
+        return Ok((update, None));
+    }
+    let update = update.map(|mut u| {
+        if let Ok(moved) = at_tag(u.download_url.as_str(), &u.version, &chosen.tag).parse() {
+            u.download_url = moved;
+        }
+        u
+    });
+    Ok((update, Some(chosen.tag.trim_start_matches('v').to_string())))
 }
 
 /// Downloads the update found and checks its signature, then installs it: on Windows the windows save
