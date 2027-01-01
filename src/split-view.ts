@@ -45,7 +45,7 @@ export {
 /** A tab's tree as Maximize Focused Pane's layout reads it: each pane with its least size. */
 function maxNode(node: ViewNode): MaxNode {
   if (node.kind === 'leaf') {
-    const min = minPanePx(node);
+    const min = minPanePx(node, getSettings().minUnfocusedPaneSize);
     return { kind: 'leaf', id: node.paneId, minW: min.w, minH: min.h };
   }
   return { kind: 'split', direction: node.direction, sizes: node.sizes, children: node.children.map(maxNode) };

@@ -19,6 +19,7 @@ import { maximizeLayout } from '../src/maximize-layout';
 import { minPanePx } from '../src/split-view-leaf';
 import { DIVIDER_PX } from '../src/split-view-layout';
 import { zoomPane } from '../src/pane-wiring';
+import { updateSetting } from '../src/settings';
 
 /** The observers made, with what each watches: a test calls them as a resize would. */
 const observers: { cb: () => void; targets: Element[] }[] = [];
@@ -36,6 +37,8 @@ const callbacks = (): SplitViewCallbacks => ({
 });
 
 const SHELL = 'C:\\Windows\\System32\\cmd.exe';
+/** Settings' Minimum Unfocused Pane Size, as by default. */
+const MIN = 64;
 let W = 1200;
 const H = 800;
 
@@ -65,7 +68,7 @@ describe('Maximize Focused Pane in a split tree', () => {
 
   const split = () => tree.root as SplitNode;
   const expected = (focus: ViewLeaf) => {
-    const [ma, mb] = [minPanePx(a), minPanePx(b)];
+    const [ma, mb] = [minPanePx(a, MIN), minPanePx(b, MIN)];
     return maximizeLayout({ kind: 'split', direction: 'vertical', sizes: split().sizes, children: [
       { kind: 'leaf', id: a.paneId, minW: ma.w, minH: ma.h }, { kind: 'leaf', id: b.paneId, minW: mb.w, minH: mb.h },
     ] }, focus.paneId, W, H, DIVIDER_PX)[0];
@@ -82,7 +85,7 @@ describe('Maximize Focused Pane in a split tree', () => {
     expect(split().sizes).toEqual([0.5, 0.5]);
     expect(split().shown).toEqual(expected(b));
     // As the page draws it: its share of the width, less half the divider.
-    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a).w);
+    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a, MIN).w);
   });
 
   it('follows the focus', () => {
@@ -135,7 +138,7 @@ describe('Maximize Focused Pane in a split tree', () => {
     W = 900;
     for (const o of observers) if (o.targets.includes(root)) o.cb();
     // As the page draws it: its share of the width, less half the divider.
-    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a).w);
+    expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a, MIN).w);
     W = 1200;
   });
 
@@ -150,7 +153,7 @@ describe('Maximize Focused Pane in a split tree', () => {
     expect(split().shown).toEqual(shown);
   });
 
-  it('a zoom of an unfocused pane lays the window out again: its minimum follows its font', () => {
+  it("an unfocused pane's minimum is Minimum Unfocused Pane Size, whatever its font; the setting changed, the window is laid out again", () => {
     const cell = { width: 8, height: 17 };
     vi.spyOn(a.terminal, 'cellSize').mockImplementation(() => ({ css: { ...cell }, device: { ...cell } }));
     tree.setMaximizeFocused(true);
@@ -159,8 +162,14 @@ describe('Maximize Focused Pane in a split tree', () => {
     cell.width = 16;
     cell.height = 34;
     zoomPane(a, 6);
-    expect(split().shown![0]).toBeGreaterThan(before);
-    expect(split().shown).toEqual(expected(b));
+    expect(split().shown![0]).toBeCloseTo(before);
+    updateSetting('minUnfocusedPaneSize', 300);
+    try {
+      tree.applyMaximize();
+      expect(split().shown![0]! * W - DIVIDER_PX / 2).toBeCloseTo(minPanePx(a, 300).w);
+    } finally {
+      updateSetting('minUnfocusedPaneSize', MIN);
+    }
   });
 
   it('a pane\'s screen: fitted with the mode off, and while it has focus', () => {
@@ -178,9 +187,9 @@ describe('Maximize Focused Pane in a split tree', () => {
     const first = tree.screenRule(a);
     // Half of the width (the user's sizes), less the divider, the gutter and the text's padding; the
     // whole height less the bar and the padding.
-    const min = minPanePx(a);
-    expect(first.base!.cols).toBe(Math.floor(((W - DIVIDER_PX) / 2 - (min.w - 6 * 10)) / 10));
-    expect(first.base!.rows).toBe(Math.floor((H - (min.h - 4 * 20)) / 20));
+    const min = minPanePx(a, MIN);
+    expect(first.base!.cols).toBe(Math.floor(((W - DIVIDER_PX) / 2 - (min.w - MIN)) / 10));
+    expect(first.base!.rows).toBe(Math.floor((H - (min.h - MIN)) / 20));
     expect(tree.screenRule(a)).toEqual({ fitting: false });
   });
 
@@ -205,5 +214,41 @@ describe('Maximize Focused Pane in a split tree', () => {
     expect(root.classList.contains('split-view-locked')).toBe(true);
     tree.setMaximizeFocused(false);
     expect(root.classList.contains('split-view-locked')).toBe(false);
+  });
+});
+
+/** A pane's least size: Minimum Unfocused Pane Size across and down, its bar, padding and gutter on top. */
+describe('minPanePx', () => {
+  function leaf(opts: { hover?: boolean; gear?: number; barPad?: number } = {}) {
+    const container = document.createElement('div');
+    const bar = document.createElement('div');
+    bar.className = 'pane-header';
+    bar.style.paddingLeft = `${opts.barPad ?? 0}px`;
+    bar.style.paddingRight = `${opts.barPad ?? 0}px`;
+    if (opts.hover) bar.style.position = 'absolute';
+    Object.defineProperty(bar, 'offsetHeight', { get: () => 22 });
+    const gear = document.createElement('button');
+    gear.className = 'pane-header-gear';
+    Object.defineProperty(gear, 'offsetWidth', { get: () => opts.gear ?? 20 });
+    bar.appendChild(gear);
+    const text = document.createElement('div');
+    text.style.padding = '8px';
+    container.append(bar, text);
+    document.body.appendChild(container);
+    return { container, terminal: { element: text } } as unknown as Parameters<typeof minPanePx>[0];
+  }
+
+  it('is the setting plus the padding and gutter across, plus the bar and padding down', () => {
+    expect(minPanePx(leaf(), 100)).toEqual({ w: 100 + 16 + 15, h: 100 + 16 + 22 });
+  });
+
+  it('at 0 keeps the bar down and room for its gear across', () => {
+    const m = minPanePx(leaf({ gear: 60, barPad: 10 }), 0);
+    expect(m.h).toBe(16 + 22);
+    expect(m.w).toBe(60 + 20);
+  });
+
+  it('keeps room for a bar shown only on hover', () => {
+    expect(minPanePx(leaf({ hover: true }), 0).h).toBe(16 + 22);
   });
 });

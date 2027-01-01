@@ -13,6 +13,7 @@ import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, SETTLE, sleep } from '../app';
 import type { SplitNode, ViewLeaf, ViewNode } from '../../split-view';
 import { dimsForBox, minPanePx } from '../../split-view-leaf';
+import { getSettings } from '../../settings';
 
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 /** A screen may be a cell off what its box fits: the box's px rounded, the scroll bar's gutter. */
@@ -49,7 +50,7 @@ export async function maximizeFocusedPane(ctx: Ctx): Promise<SceneResult> {
       const off = fitsBox(b);
       c.ok(off === null, `B: ${off}`);
       const width = a.container.getBoundingClientRect().width;
-      const min = minPanePx(a).w;
+      const min = minPanePx(a, getSettings().minUnfocusedPaneSize).w;
       c.ok(width <= min + MIN_SLACK_PX && width >= min - 1, `A is ${width} px wide, its minimum ${min}`);
       c.note(`A ${Math.round(width)} px (min ${min}), B ${b.terminal.cols}x${b.terminal.rows}`);
     });
