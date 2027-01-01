@@ -13,6 +13,8 @@ const MAX_UNPARSED = OUTPUT_HIGH_WATER + READ_CHUNK + ACK_BATCH_BYTES;
 
 /** After this, a draining paste's strip shows (PROGRESS_AFTER_MS and a poll). */
 const PROGRESS_SHOWS_BY = 1400;
+/** The paste that must still be draining by PROGRESS_SHOWS_BY: its MiB. */
+const PASTE_MIB = 8;
 
 /**
  * How long a flood of 8000 lines may take. cmd.exe's own `for /L` echo is the bottleneck (about 0.6 MB/s,
@@ -123,8 +125,10 @@ export async function sessionIo(): Promise<SceneResult> {
     t.input.send('echo paste-wait-%OS% & ping -n 30 127.0.0.1 >nul\r');
     await t.until('cmd running the ping line', 10000, () => t.s.tail.includes('paste-wait-Windows_NT'));
     const t2 = performance.now();
-    t.input.send(`${' '.repeat(79)}\r`.repeat((2 * 1024 * 1024) / 80));
-    notes.push(`2 MiB paste handed over in ${(performance.now() - t2).toFixed(0)} ms`);
+    // Big enough to still be draining when the strip is looked for, on any runner: 2 MiB drained within
+    // PROGRESS_SHOWS_BY on a CI runner (no strip: right for a paste that short), half of it here.
+    t.input.send(`${' '.repeat(79)}\r`.repeat((PASTE_MIB * 1024 * 1024) / 80));
+    notes.push(`${PASTE_MIB} MiB paste handed over in ${(performance.now() - t2).toFixed(0)} ms`);
     await sleep(PROGRESS_SHOWS_BY);
     const strip = t.host.querySelector('.input-progress')?.textContent ?? null;
     notes.push(`strip: ${strip}`);
