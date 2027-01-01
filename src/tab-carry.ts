@@ -57,6 +57,8 @@ export class TabCarrier {
     let tabId: string;
     try {
       tabId = this.host.setupTab(payload.tab.shellName, (tree) => {
+        // The tab's own, carried with it from its window.
+        tree.setMaximizeFocused(payload.tab.maximizeFocusedPane === true);
         tree.buildLayout(payload.tab.root, sessions, {}, false, carried);
         if (payload.tab.focusedPane) tree.focusPane(payload.tab.focusedPane);
       }, insertBeforeIndex);

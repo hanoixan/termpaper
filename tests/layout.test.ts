@@ -40,11 +40,22 @@ describe('normalizeSizes', () => {
 describe('parseWindowLayout', () => {
   const minimal = { version: 1, id: 'w', bounds: null, activeTab: 0, tabs: [{ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: 'p', shell: 'cmd.exe', startCwd: null, cwd: null, command: null } }] };
 
-  it('keeps Maximize Focused Pane when it is on', () => {
-    expect(parseWindowLayout({ ...minimal, maximizeFocusedPane: true })!.maximizeFocusedPane).toBe(true);
+  it("keeps a tab's Maximize Focused Pane when it is on", () => {
+    const tab = { ...minimal.tabs[0], maximizeFocusedPane: true };
+    expect(parseWindowLayout({ ...minimal, tabs: [tab] })!.tabs[0]!.maximizeFocusedPane).toBe(true);
   });
 
-  it('leaves Maximize Focused Pane out when it is off, absent or not a boolean', () => {
+  it("leaves a tab's Maximize Focused Pane out when it is off, absent or not a boolean", () => {
+    for (const value of [false, undefined, 'yes', 1]) {
+      const tab = { ...minimal.tabs[0], maximizeFocusedPane: value };
+      expect('maximizeFocusedPane' in parseWindowLayout({ ...minimal, tabs: [tab] })!.tabs[0]!).toBe(false);
+    }
+  });
+
+  it("turns a window's Maximize Focused Pane (saved before it was each tab's) on in each of its tabs, and keeps it", () => {
+    const layout = parseWindowLayout({ ...minimal, tabs: [minimal.tabs[0], minimal.tabs[0]], maximizeFocusedPane: true })!;
+    expect(layout.tabs.map((t) => t.maximizeFocusedPane)).toEqual([true, true]);
+    expect(layout.maximizeFocusedPane).toBe(true);
     for (const value of [false, undefined, 'yes', 1]) {
       expect('maximizeFocusedPane' in parseWindowLayout({ ...minimal, maximizeFocusedPane: value })!).toBe(false);
     }

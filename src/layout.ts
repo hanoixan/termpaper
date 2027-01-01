@@ -65,6 +65,8 @@ export interface TabLayout {
   title?: string;
   focusedPane: string | null;
   root: LayoutNode;
+  /** Settings' This Tab: Maximize Focused Pane, saved only while on. */
+  maximizeFocusedPane?: true;
 }
 
 /** Logical pixels, as the window API reports them after scaling. */
@@ -85,7 +87,10 @@ export interface WindowLayout {
   bounds: WindowBounds | null;
   activeTab: number;
   tabs: TabLayout[];
-  /** Settings' This Window: Maximize Focused Pane, saved only while on. */
+  /**
+   * Maximize Focused Pane as a window saved it before it was each tab's: read (parseWindowLayout turns it on
+   * in each of the window's tabs), never written. Kept for a parked window, whose tabs carry no flag of their own.
+   */
   maximizeFocusedPane?: true;
 }
 
@@ -256,6 +261,7 @@ function parseTab(raw: unknown): TabLayout | null {
     ...(title ? { title } : {}),
     focusedPane: focused && ids.includes(focused) ? focused : null,
     root,
+    ...(tr.maximizeFocusedPane === true ? { maximizeFocusedPane: true as const } : {}),
   };
 }
 
@@ -263,7 +269,10 @@ function parseTab(raw: unknown): TabLayout | null {
 export function parseWindowLayout(raw: unknown): WindowLayout | null {
   const r = fields(raw);
   if (!r || isLaterVersion(r) || !Array.isArray(r.tabs)) return null;
-  const tabs = r.tabs.slice(0, LIMITS.tabs).map(parseTab).filter((t): t is TabLayout => t !== null);
+  const legacyMaximize = r.maximizeFocusedPane === true;
+  const tabs = r.tabs.slice(0, LIMITS.tabs).map(parseTab).filter((t): t is TabLayout => t !== null)
+    // Saved before Maximize Focused Pane was each tab's: on in every tab of the window.
+    .map((t) => (legacyMaximize ? { ...t, maximizeFocusedPane: true as const } : t));
   if (tabs.length === 0) return null;
   const active = typeof r.activeTab === 'number' && Number.isInteger(r.activeTab) ? r.activeTab : 0;
   return {
@@ -272,7 +281,7 @@ export function parseWindowLayout(raw: unknown): WindowLayout | null {
     bounds: parseBounds(r.bounds),
     activeTab: Math.max(0, Math.min(active, tabs.length - 1)),
     tabs,
-    ...(r.maximizeFocusedPane === true ? { maximizeFocusedPane: true as const } : {}),
+    ...(legacyMaximize ? { maximizeFocusedPane: true as const } : {}),
   };
 }
 
