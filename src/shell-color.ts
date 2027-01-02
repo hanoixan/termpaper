@@ -15,7 +15,10 @@ const OPAQUE_ALPHA = 200;
 
 const hex2 = (n: number): string => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0');
 
-/** `#rrggbb` of the most common pixel of `rgba` (RGBA bytes) whose alpha is at least OPAQUE_ALPHA; null if none. */
+/**
+ * `#rrggbb` of the most common pixel of `rgba` (RGBA bytes) whose alpha is at least OPAQUE_ALPHA; null if none.
+ * @internal Exported for its tests.
+ */
 export function dominantColor(rgba: Uint8ClampedArray): string | null {
   const counts = new Map<number, number>();
   let best = -1;

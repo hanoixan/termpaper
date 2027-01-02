@@ -1823,7 +1823,7 @@ export async function startDevHarness(tabs: TabManager): Promise<void> {
 /**
  * app.shellIcon: the icon the app made for the shell named `name` (shell_icon.rs) in the config folder's
  * `shell-icons/<file>`: whether the file is there and an SVG, whether the shell's listed icon is that file,
- * and whether every tab of that shell shows it. With `remove`, the file is deleted first and the shells
+ * and whether every pane of that shell shows it on its bar. With `remove`, the file is deleted first and the shells
  * listed again, so it is made again.
  */
 async function shellIconFacts(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -1838,13 +1838,14 @@ async function shellIconFacts(params: Record<string, unknown>): Promise<Record<s
     shellsChanged();
   }
   const shell = (await listShells()).find((s) => s.name === name);
-  // The tabs' icons follow the list a moment later (tab-manager.ts showShellIcon).
+  // The panes' bar icons follow the list a moment later (tab-manager.ts showShells).
   await pause(300);
   const svg = await invoke<string | null>('read_config', { path });
   const prefix = 'data:image/svg+xml;base64,';
   const url = typeof shell?.iconUrl === 'string' ? shell.iconUrl : null;
   const listed = url?.startsWith(prefix) ? new TextDecoder().decode(Uint8Array.from(atob(url.slice(prefix.length)), (c) => c.charCodeAt(0))) : null;
-  const tabs = [...document.querySelectorAll<HTMLImageElement>('.titlebar-tab .tab-shell-icon')].filter((i) => i.alt === name);
+  // The panes of that shell, by their bars' icons (the tab shows its layout icon since 2027-01-02).
+  const tabs = [...document.querySelectorAll<HTMLImageElement>('.pane-header-shell-icon')].filter((i) => i.dataset.shell === name);
   return {
     listedShell: !!shell,
     removed,

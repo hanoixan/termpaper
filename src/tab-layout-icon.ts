@@ -10,11 +10,14 @@
 import { layoutBoxes, type GlyphNode } from './activity-glyph';
 import { alternateColor, STAND_IN_SHELL_COLOR } from './shell-color';
 
-/** How long after a pane's output its box flips (and the least time between two flips). */
+/**
+ * How long after a pane's output its box flips (and the least time between two flips).
+ * @internal Exported for its tests.
+ */
 export const BLINK_MS = 250;
 
 /** A pane's box, in fractions of the icon's inside; `right`/`bottom`: it reaches that edge (no gap there). */
-export interface IconBox {
+interface IconBox {
   left: number;
   top: number;
   width: number;
@@ -28,7 +31,10 @@ function sized(node: GlyphNode): GlyphNode {
   return node.kind === 'leaf' ? node : { kind: 'split', direction: node.direction, sizes: node.sizes, children: node.children.map(sized) };
 }
 
-/** Each pane's box in the icon's inside, from the tree's sizes. */
+/**
+ * Each pane's box in the icon's inside, from the tree's sizes.
+ * @internal Exported for its tests.
+ */
 export function iconBoxes(root: GlyphNode | null): Map<string, IconBox> {
   const out = new Map<string, IconBox>();
   if (!root) return out;
