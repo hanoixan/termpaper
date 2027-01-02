@@ -2,11 +2,15 @@
  * A shell's color, for the tab's layout icon (tab-layout-icon.ts): its icon's fill, found by drawing the
  * icon small and taking its most common opaque color (the box fill covers most of a shell icon), so it
  * holds for the icons Termpaper makes and for any SVG or PNG a shells file names. And the color a box
- * blinks to: the same hue and saturation, its lightness moved 40 points (the user's rule, 2027-01-02).
+ * blinks to: the same hue and saturation, its lightness moved BLINK_LIGHTNESS (the user's rule, 2027-01-02;
+ * 25 points since 2027-01-02, first 40).
  */
 
 /** The color of a pane whose shell's icon is not known yet or cannot be drawn: the stand-in icon's fill. */
 export const STAND_IN_SHELL_COLOR = '#3b3f4c';
+
+/** How far a box's blink color is from its color, in HSL lightness (0 to 1): 25 points. */
+const BLINK_LIGHTNESS = 0.25;
 
 /** The side of the square an icon is drawn into to be sampled, in px. */
 const SAMPLE_PX = 16;
@@ -37,8 +41,8 @@ export function dominantColor(rgba: Uint8ClampedArray): string | null {
 }
 
 /**
- * The color a box blinks to from `color` (`#rrggbb`): the same hue and saturation, its HSL lightness 40
- * points lower if it is 50% or more, else 40 points higher (90% → 50%, 5% → 45%).
+ * The color a box blinks to from `color` (`#rrggbb`): the same hue and saturation, its HSL lightness
+ * BLINK_LIGHTNESS lower if it is 50% or more, else that much higher (90% → 65%, 5% → 30%).
  */
 export function alternateColor(color: string): string {
   const v = parseInt(color.slice(1, 7), 16);
@@ -58,7 +62,7 @@ export function alternateColor(color: string): string {
     h *= 60;
     if (h < 0) h += 360;
   }
-  const l2 = l >= 0.5 ? l - 0.4 : l + 0.4;
+  const l2 = l >= 0.5 ? l - BLINK_LIGHTNESS : l + BLINK_LIGHTNESS;
   const c = (1 - Math.abs(2 * l2 - 1)) * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = l2 - c / 2;

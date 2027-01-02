@@ -19,16 +19,16 @@ describe('dominantColor', () => {
 });
 
 describe('alternateColor', () => {
-  it('takes 40 points of lightness off a light color', () => {
-    expect(alternateColor('#e6e6e6')).toBe('#808080');
+  it('takes 25 points of lightness off a light color', () => {
+    expect(alternateColor('#e6e6e6')).toBe('#a6a6a6');
   });
-  it('adds 40 points of lightness to a dark color, black too', () => {
-    expect(alternateColor('#0d0d0d')).toBe('#737373');
-    expect(alternateColor('#000000')).toBe('#666666');
+  it('adds 25 points of lightness to a dark color, black too', () => {
+    expect(alternateColor('#0d0d0d')).toBe('#4d4d4d');
+    expect(alternateColor('#000000')).toBe('#404040');
   });
   it('keeps the hue and saturation', () => {
-    // hsl(210, 100%, 30%) → hsl(210, 100%, 70%)
-    expect(alternateColor('#004d99')).toBe('#66b3ff');
+    // hsl(210, 100%, 30%) → hsl(210, 100%, 55%)
+    expect(alternateColor('#004d99')).toBe('#1a8dff');
   });
 });
 
