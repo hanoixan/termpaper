@@ -394,16 +394,23 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .titlebar-tab.dragging { visibility: hidden; }
 
 /*
- * A tab's shell's icon, left of its text, the close button's size (tab-look.ts closeButtonSize): what the
- * shell line over the title was. Decorative to the mouse: a click or a drag is the tab's.
+ * A tab's layout icon (tab-layout-icon.ts), left of its text, the close button's size (tab-look.ts
+ * closeButtonSize), where its shell's icon was: its panes' boxes inside a white 1 px border, rounded as the
+ * shell icons are (2.5 of 16), the border's inside clipping the boxes to it. Decorative to the mouse: a
+ * click or a drag is the tab's.
  */
-.tab-shell-icon {
+.tab-layout-icon {
   flex: none;
+  position: relative;
   width: var(--tp-tab-close-size, 16px);
   height: var(--tp-tab-close-size, 16px);
-  object-fit: contain;
+  box-sizing: border-box;
+  border: 1px solid #fff;
+  border-radius: calc(var(--tp-tab-close-size, 16px) * 2.5 / 16);
+  overflow: hidden;
   pointer-events: none;
 }
+.tab-layout-pane { position: absolute; }
 /*
  * A tab's text (tab-session.ts): its title, in Settings' Tab title size (none at 0; tab-look.ts), and its bell
  * at its end. Every tab shows its title, the selected one too. Each box hides its overflow and clips at its
