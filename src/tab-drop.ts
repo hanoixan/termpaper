@@ -253,7 +253,8 @@ export class TabDrops {
     if (!tab || !tab.viewTree.getAllLeaves().includes(leaf)) return;
     if (here.kind === 'pane') {
       if (here.tabId === tabId) {
-        tab.viewTree.moveLeaf(leaf, here.leaf, here.edge);
+        // Moved in its tab: its box too, whether or not a pane's size changed (a resize relays it out as well).
+        if (tab.viewTree.moveLeaf(leaf, here.leaf, here.edge)) tab.layoutIcon.relayout();
         return;
       }
       const payload = await this.carryPaneHere(tabId, leaf);

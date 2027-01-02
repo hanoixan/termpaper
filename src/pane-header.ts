@@ -1,5 +1,5 @@
 /**
- * The bar at the top of each pane: the pane's title on the left and, with Settings' "Show Time Last
+ * The bar at the top of each pane: its shell's icon, then the pane's title on the left and, with Settings' "Show Time Last
  * Modified" (off by default), the local time its view last changed on the right: the last bytes it received,
  * or its start before any (the activity glyph is the tab's alone); then, at the bar's
  * right end, the pane's gear, which opens its Pane Settings (split-view.ts). Its text size comes from
@@ -11,11 +11,14 @@
 import { GEAR_ICON } from './icons';
 import { paneHeaderMetrics } from './layout';
 import { setText } from './set-text';
+import { shellIcon } from './shell-picker';
 import { shiftFor } from './text-center';
 import type { Settings } from './settings';
 
 export interface PaneHeader {
   el: HTMLElement;
+  /** Its pane's shell's icon, left of the title (tab-manager.ts showShells sets it); decorative. */
+  icon: HTMLImageElement;
   title: HTMLElement;
   /** The change time. */
   time: HTMLElement;
@@ -33,6 +36,7 @@ let minutes: ReturnType<typeof setInterval> | null = null;
 export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   const el = document.createElement('div');
   el.className = 'pane-header';
+  const icon = shellIcon(null, 'pane-header-shell-icon');
   const title = document.createElement('span');
   title.className = 'pane-header-title';
   const time = document.createElement('span');
@@ -46,8 +50,8 @@ export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   // menu (the menu key, Shift+F10).
   gear.tabIndex = -1;
   gear.innerHTML = GEAR_ICON;
-  el.append(title, time, gear);
-  const header = { el, title, time, gear, changedAt };
+  el.append(icon, title, time, gear);
+  const header = { el, icon, title, time, gear, changedAt };
   drawTime(header);
   bars.add(header);
   if (minutes === null) minutes = setInterval(redrawTimes, 60_000);

@@ -6,7 +6,8 @@
 import { SplitViewTree, ViewLeaf, type ViewNode } from './split-view';
 import type { TabLayout } from './layout';
 import { getSettings } from './settings';
-import { defaultShellOf, findShell, listShells, shellIcon, type ShellInfo } from './shell-picker';
+import { defaultShellOf, findShell, listShells, type ShellInfo } from './shell-picker';
+import type { TabLayoutIcon } from './tab-layout-icon';
 import { tabTooltipRows } from './titles';
 import { carriedOptions } from './tear-off';
 import type { TearOffPayload } from './tear-off';
@@ -37,16 +38,15 @@ export function tabShellOf(shells: ShellInfo[], shellPath: string | null, shellN
 }
 
 /**
- * A tab's element in the tab bar: its shell's icon (the close button's size), its title and its bell, then
- * its corner: the activity glyph, or in its place the close button (titlebar.css). The selected tab shows its
- * close button and no glyph; another tab shows its glyph, and its close button while the mouse is over it.
- * Every tab, the selected one too, shows its icon and title. The shell's name is the icon's text (what a
- * screen reader says) and the tab's tooltip's.
+ * A tab's element in the tab bar: its layout icon `layoutIcon` (the close button's size; tab-layout-icon.ts),
+ * its title and its bell, then its corner: the activity glyph's place (off, never shown) and the close button
+ * (titlebar.css). The selected tab shows its close button; another tab shows it while the mouse is over it.
+ * Every tab, the selected one too, shows its icon and title. The icon is decorative: the title and the tab's
+ * tooltip name what runs.
  */
-export function createTabElement(tabId: string, shellName: string, actions: TabElementActions): {
+export function createTabElement(tabId: string, shellName: string, layoutIcon: HTMLElement, actions: TabElementActions): {
   tabEl: HTMLElement;
   tabLabel: HTMLSpanElement;
-  shellIconEl: HTMLImageElement;
   activityEl: HTMLSpanElement;
   bellEl: HTMLSpanElement;
 } {
@@ -56,10 +56,6 @@ export function createTabElement(tabId: string, shellName: string, actions: TabE
 
   const tabTextWrap = document.createElement('div');
   tabTextWrap.className = 'tab-text';
-
-  // Its shell's icon, found once the shells are listed (TabManager.showShellIcon).
-  const shellIconEl = shellIcon(null, 'tab-shell-icon');
-  shellIconEl.alt = shellName;
 
   const activityEl = document.createElement('span');
   activityEl.className = 'tab-activity';
@@ -78,26 +74,25 @@ export function createTabElement(tabId: string, shellName: string, actions: TabE
     bellEl.removeAttribute('aria-label');
   });
 
-  // The status, shown with Settings' Show tab activity: the glyph in the tab's corner, where the close
-  // button is (`tab-status-activity`); the bell at the title's end.
+  // The glyph's place in the tab's corner, where the close button is (`tab-status-activity`): the activity
+  // glyph is off (2027-01-02: the layout icon's blink shows activity), so it never shows. The bell at the
+  // title's end, shown with Settings' Show tab activity.
   const glyphStatus = document.createElement('span');
   glyphStatus.className = 'tab-status tab-status-activity';
   glyphStatus.appendChild(activityEl);
+  glyphStatus.style.display = 'none';
   const bellStatus = document.createElement('span');
   bellStatus.className = 'tab-status tab-status-bell';
   bellStatus.appendChild(bellEl);
-  if (!getSettings().showTabActivity) {
-    glyphStatus.style.display = 'none';
-    bellStatus.style.display = 'none';
-  }
+  if (!getSettings().showTabActivity) bellStatus.style.display = 'none';
 
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
   tabLabel.className = 'tab-title';
 
-  // The shell's icon left of the title, the bell at the title's end.
+  // The layout icon left of the title, the bell at the title's end.
   tabTextWrap.append(tabLabel, bellStatus);
-  tabEl.append(shellIconEl, tabTextWrap);
+  tabEl.append(layoutIcon, tabTextWrap);
 
   const closeBtn = document.createElement('button');
   closeBtn.className = 'tab-close';
@@ -122,7 +117,7 @@ export function createTabElement(tabId: string, shellName: string, actions: TabE
   tabEl.addEventListener('mouseleave', () => actions.unhover());
   tabEl.addEventListener('mousedown', () => actions.unhover());
 
-  return { tabEl, tabLabel, shellIconEl, activityEl, bellEl };
+  return { tabEl, tabLabel, activityEl, bellEl };
 }
 
 export interface TabSession {
@@ -131,10 +126,10 @@ export interface TabSession {
   container: HTMLElement;
   tabElement: HTMLElement;
   tabLabel: HTMLSpanElement;
-  /** Its shell's icon, left of its title. */
-  shellIconEl: HTMLImageElement;
+  /** Its layout icon, left of its title: its panes in their shells' colors, blinking at output (tab-layout-icon.ts). */
+  layoutIcon: TabLayoutIcon;
   viewTree: SplitViewTree;
-  /** The tab's activity glyph, over all its panes (activity-glyph.ts, decision 21). */
+  /** The tab's activity glyph, over all its panes (activity-glyph.ts, decision 21): off (never enabled) since 2027-01-02. */
   tabGlyph: TabGlyph;
   glyph: Glyph;
   activityEl: HTMLSpanElement;

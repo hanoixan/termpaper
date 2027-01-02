@@ -21,6 +21,8 @@ import type { TabLayout } from './layout';
 import { TabDragController, TearOffAnchor } from './tab-drag';
 import { getSettings } from './settings';
 import { listShells, onShellsChanged, shellIconUrl } from './shell-picker';
+import { shellIconColor } from './shell-color';
+import { TabLayoutIcon } from './tab-layout-icon';
 import { tabLabel } from './titles';
 import { holdOnExit, paneExited } from './process-exit';
 import type { ParkedWindow } from './tear-off';
@@ -51,6 +53,8 @@ export class TabManager {
   private sessionMap = new Map<string, ViewLeaf>();
   private leafToTabId = new Map<string, string>();
   private activeTabId: string | null = null;
+  /** Settings' Show tab activity, as last applied: whether the layout icons blink (`applyTabActivityVisibility`). */
+  private activityShown = getSettings().showTabActivity;
   private root: HTMLElement;
   private tabBar: HTMLElement;
   private dragController: TabDragController;
@@ -120,7 +124,7 @@ export class TabManager {
     });
 
     // A shells file changed: each tab's icon found again (its shell's own, or a new one).
-    onShellsChanged(() => { for (const tabId of this.tabs.keys()) this.showShellIcon(tabId); });
+    onShellsChanged(() => { for (const tabId of this.tabs.keys()) this.showShells(tabId); });
 
     const sourceLabel = getCurrentWindow().label;
 
@@ -254,9 +258,11 @@ export class TabManager {
         this.leafToTabId.set(leaf.sessionId, tabId);
         // Made in a tab not shown (restoring, or a new tab before it is switched to): no context until shown.
         if (tabId !== this.activeTabId) leaf.renderer.release();
-        // The tab's glyph: its layout changed; and again whenever this pane's terminal resizes.
-        this.tabs.get(tabId)?.tabGlyph.relayout();
-        leaf.terminal.onResize?.(() => this.tabs.get(tabId)?.tabGlyph.relayout());
+        // The tab's layout icon: its layout changed; and again whenever this pane's terminal resizes (a
+        // divider moved). Its shell's icon on its bar and its color in the layout icon.
+        this.tabs.get(tabId)?.layoutIcon.relayout();
+        leaf.terminal.onResize?.(() => this.tabs.get(tabId)?.layoutIcon.relayout());
+        if (this.tabs.has(tabId)) this.showShells(tabId);
         // Exit tab focus mode when any terminal receives focus: the pane's, or its mini split's.
         leaf.container.addEventListener('focusin', (e) => {
           const terminalInput = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
@@ -264,7 +270,7 @@ export class TabManager {
         });
       },
       onLeafRemoved: (leaf) => {
-        this.tabs.get(tabId)?.tabGlyph.relayout();
+        this.tabs.get(tabId)?.layoutIcon.relayout();
         this.sessionMap.delete(leaf.sessionId);
         this.leafToTabId.delete(leaf.sessionId);
         this.updateTabTitle(tabId);
@@ -275,8 +281,8 @@ export class TabManager {
       onFocusedLeafChanged: () => {
         this.updateTabTitle(tabId);
       },
-      // Bytes any pane received: the tab's glyph's next frame is a changed one.
-      onLeafActivity: () => this.tabs.get(tabId)?.tabGlyph.output(),
+      // Bytes a pane received: its box in the tab's layout icon blinks (tab-layout-icon.ts).
+      onLeafActivity: (leaf) => this.tabs.get(tabId)?.layoutIcon.change(leaf.paneId),
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
       onLeafExit: (leaf, code) => this.routeExit(leaf.sessionId, code),
       onLeafBell: () => {
@@ -306,6 +312,8 @@ export class TabManager {
     const viewTree = new SplitViewTree(container, this.treeCallbacks(tabId));
     // A new tab's: Maximize Focused Pane by Default (a restored or carried tab sets its own in `init`).
     viewTree.setMaximizeFocused(getSettings().maximizeFocusedPaneByDefault);
+    // Its layout icon, laid out once the tab holds its panes (below).
+    const layoutIcon = new TabLayoutIcon(() => glyphNode(viewTree.root), () => this.activityShown);
 
     viewTree.onEdgeNavigation = (direction) => {
       if (direction === 'up') this.enterTabFocusMode();
@@ -327,7 +335,7 @@ export class TabManager {
 
     init(viewTree, container);
 
-    const { tabEl, tabLabel, shellIconEl, activityEl, bellEl } = createTabElement(tabId, shellName, {
+    const { tabEl, tabLabel, activityEl, bellEl } = createTabElement(tabId, shellName, layoutIcon.el, {
       close: () => { this.closeTab(tabId).catch(warnWith('tab', 'Could not close the tab:')); },
       select: () => this.switchTab(tabId),
       hover: (tabEl) => this.tooltip.schedule(tabId, tabEl),
@@ -353,17 +361,18 @@ export class TabManager {
     const tab: TabSession = {
       id: tabId,
       shellName,
-      shellIconEl,
+      layoutIcon,
       container,
       tabElement: tabEl,
       tabLabel,
       viewTree,
-      // Over the tab's pane area: each pane's terminal by its box, or the tree's sizes while never shown.
+      // Over the tab's pane area: each pane's terminal by its box, or the tree's sizes while never shown. Off
+      // (2027-01-02): never enabled, so it works nothing out; kept until it is removed.
       tabGlyph: new TabGlyph({
         area: container,
         panes: () => viewTree.getAllLeaves().map((l) => ({ paneId: l.paneId, terminal: l.terminal, container: l.container })),
         root: () => glyphNode(viewTree.root),
-        enabled: () => getSettings().showTabActivity,
+        enabled: () => false,
       }, (g) => {
         const shown = this.tabs.get(tabId);
         if (shown) this.showTabGlyph(shown, g);
@@ -375,7 +384,8 @@ export class TabManager {
     };
 
     this.tabs.set(tabId, tab);
-    this.showShellIcon(tabId);
+    layoutIcon.relayout();
+    this.showShells(tabId);
     this.switchTab(tabId);
     return tabId;
   }
@@ -407,6 +417,7 @@ export class TabManager {
     }
     tab.viewTree.detach();
     tab.tabGlyph.dispose();
+    tab.layoutIcon.dispose();
 
     // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
     // again (left unseen under the view, it stayed so whatever the window did after).
@@ -573,25 +584,31 @@ export class TabManager {
     // A title too long for its line is cut in the middle, to the line's width (tab-fit.ts); the shell's
     // line, which a title does not change, is fitted as the tab's size or font changes.
     fitLine(tab.tabLabel, raw.trim());
-    this.showShellIcon(tabId);
   }
 
   /**
-   * Tab `tabId`'s icon: its shell's (`tabShellOf`), followed as its focused pane changes and as the shells
-   * files change; the stand-in (shell-picker.ts) while none is found.
+   * Tab `tabId`'s panes' shells: each pane's shell (`tabShellOf`: by its shell, else by the tab's name) shown
+   * by its icon on its bar, and by that icon's color in the tab's layout icon; followed as panes are made and
+   * as the shells files change. The stand-in (shell-picker.ts) while none is found.
    */
-  private showShellIcon(tabId: string): void {
+  private showShells(tabId: string): void {
     listShells().then((listed) => {
       const tab = this.tabs.get(tabId);
       if (!tab) return;
       const shells = Array.isArray(listed) ? listed : [];
-      const leaf = tab.viewTree.root ? tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root) : null;
-      const shell = tabShellOf(shells, leaf?.shellPath ?? null, tab.shellName, getSettings().defaultShell);
-      const url = shellIconUrl(shell);
-      if (tab.shellIconEl.getAttribute('src') !== url) tab.shellIconEl.src = url;
-      const name = shell?.name ?? tab.shellName;
-      if (tab.shellIconEl.alt !== name) tab.shellIconEl.alt = name;
-    }).catch(warnWith('tab', "Could not show the tab's shell icon:"));
+      for (const leaf of tab.viewTree.getAllLeaves()) {
+        const shell = tabShellOf(shells, leaf.shellPath ?? null, tab.shellName, getSettings().defaultShell);
+        const url = shellIconUrl(shell);
+        const icon = leaf.header?.icon;
+        if (icon) {
+          if (icon.getAttribute('src') !== url) icon.src = url;
+          icon.dataset.shell = shell?.name ?? tab.shellName;
+        }
+        const paneId = leaf.paneId;
+        shellIconColor(url).then((color) => this.tabs.get(tabId)?.layoutIcon.setColor(paneId, color))
+          .catch(warnWith('tab', "Could not find a shell's color:"));
+      }
+    }).catch(warnWith('tab', "Could not show the panes' shell icons:"));
   }
 
   /**
@@ -671,6 +688,7 @@ export class TabManager {
 
     // Disposing the tree closes its panes' sessions.
     tab.tabGlyph.dispose();
+    tab.layoutIcon.dispose();
     tab.viewTree.dispose();
     // Gone while only viewed on hover: the view ended as a selection ends it, the selected tab's view seen
     // again (left unseen under the view, it stayed so whatever the window did after).
@@ -712,10 +730,16 @@ export class TabManager {
     });
   }
 
+  /**
+   * Settings' Show tab activity: the tabs' bells, and their layout icons' blink (off, each pane's box back to
+   * its shell's color). The activity glyph's place stays hidden: the glyph is off.
+   */
   applyTabActivityVisibility(show: boolean): void {
+    this.activityShown = show;
     const display = show ? '' : 'none';
     for (const [, tab] of this.tabs) {
-      for (const status of tab.tabElement.querySelectorAll<HTMLElement>('.tab-status')) status.style.display = display;
+      for (const status of tab.tabElement.querySelectorAll<HTMLElement>('.tab-status-bell')) status.style.display = display;
+      tab.layoutIcon.setBlinking(show);
       this.fits.refresh(tab.tabElement);
     }
   }

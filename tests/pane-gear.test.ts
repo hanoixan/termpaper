@@ -86,7 +86,7 @@ describe('gearMetrics', () => {
 describe('the pane header\'s gear', () => {
   it('comes after the change time, at the bar\'s right end, and is sized with the bar', () => {
     const header = createPaneHeader(0);
-    expect([...header.el.children].map((c) => c.className)).toEqual(['pane-header-title', 'pane-header-time', 'pane-header-gear']);
+    expect([...header.el.children].map((c) => c.className)).toEqual(['pane-header-shell-icon', 'pane-header-title', 'pane-header-time', 'pane-header-gear']);
     expect(header.gear.getAttribute('aria-label')).toBe('Pane settings');
     expect(header.gear.querySelector('svg')).not.toBeNull();
     applyPaneHeaderSettings(header, { ...getSettings(), paneBarTextSizePt: 9 });

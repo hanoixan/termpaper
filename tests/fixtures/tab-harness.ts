@@ -42,6 +42,8 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     sessionId,
     shellPath,
     container,
+    // As a real leaf's bar, as far as the tab reaches it: its shell's icon (tab-manager.ts showShells).
+    header: { icon: document.createElement('img'), title: document.createElement('span') },
     parent: null,
     tabTitle: null,
     windowTitle: null,

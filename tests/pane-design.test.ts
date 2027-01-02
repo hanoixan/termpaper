@@ -128,7 +128,7 @@ describe('Settings\' pane bar', () => {
     applyPaneHeaderSettings(header, parseSettings('{"paneShowsTimeModified": true}'));
     expect(header.time.hidden).toBe(false);
     // Between the title and the gear, as it was.
-    expect([...header.el.children]).toEqual([header.title, header.time, header.gear]);
+    expect([...header.el.children]).toEqual([header.icon, header.title, header.time, header.gear]);
     releasePaneHeader(header);
   });
 });

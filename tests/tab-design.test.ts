@@ -22,6 +22,8 @@ import { fitLine, fullText } from '../src/tab-fit';
 import { getSettings, parseSettings } from '../src/settings';
 import { FALLBACK_SHELL_ICON, shellsChanged } from '../src/shell-picker';
 import { installFakeTree, made, setUpPage } from './fixtures/tab-harness';
+import { BLINK_MS } from '../src/tab-layout-icon';
+import type { SplitViewCallbacks } from '../src/split-view-types';
 
 const css = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
 
@@ -38,25 +40,27 @@ describe('a tab', () => {
     shellsChanged();
   });
 
-  it("shows its shell's icon left of its title and bell, no shell line, its activity glyph in its corner with its close button", async () => {
+  it('shows its layout icon left of its title and bell, no shell line, its glyph slot hidden in its corner with its close button', async () => {
     await tabs.createTab(null, 'PowerShell');
     const tab = document.querySelector<HTMLElement>('.titlebar-tab')!;
-    expect([...tab.children].map((c) => c.className)).toEqual(['tab-shell-icon', 'tab-text', 'tab-corner']);
-    const icon = tab.firstElementChild as HTMLImageElement;
-    expect(icon.tagName).toBe('IMG');
-    // The shell's name is the icon's text, and no line of its own.
-    expect(icon.alt).toBe('PowerShell');
-    expect(tab.querySelector('.tab-shell, .tab-shell-row')).toBeNull();
+    expect([...tab.children].map((c) => c.className)).toEqual(['tab-layout-icon', 'tab-text', 'tab-corner']);
+    const icon = tab.firstElementChild as HTMLElement;
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
+    // One box, its pane's.
+    expect([...icon.children].map((c) => (c as HTMLElement).dataset.paneId)).toEqual([made[0]!.paneId]);
+    expect(tab.querySelector('.tab-shell, .tab-shell-row, .tab-shell-icon')).toBeNull();
     const text = tab.querySelector('.tab-text')!;
     expect([...text.children].map((c) => c.className)).toEqual(['tab-title', 'tab-status tab-status-bell']);
-    expect(text.querySelector('.tab-activity')).toBeNull();
     const corner = tab.lastElementChild!;
-    expect(corner.className).toBe('tab-corner');
     expect([...corner.children].map((c) => c.className)).toEqual(['tab-status tab-status-activity', 'tab-close']);
-    expect(corner.querySelector('.tab-status-activity > .tab-activity')).not.toBeNull();
+    // The activity glyph is off: its slot never shows, Show tab activity on or off.
+    const glyphSlot = corner.querySelector<HTMLElement>('.tab-status-activity')!;
+    expect(glyphSlot.style.display).toBe('none');
+    tabs.applyTabActivityVisibility(true);
+    expect(glyphSlot.style.display).toBe('none');
   });
 
-  it("shows its shell's own icon, by its focused pane's shell, else by its name, and follows the shells files", async () => {
+  it("shows each pane's shell's own icon in its bar, by its shell, else by the tab's name, and follows the shells files", async () => {
     listed = [
       { name: 'PowerShell', path: 'pwsh.exe', iconUrl: ICON('cHdzaA==') },
       { name: 'Command Prompt', path: 'cmd.exe', iconUrl: ICON('Y21k') },
@@ -64,34 +68,55 @@ describe('a tab', () => {
     shellsChanged();
     await tabs.createTab(null, 'PowerShell');
     await tabs.createTab('cmd.exe', 'Command Prompt');
+    const bars = () => made.map((l) => l.header.icon);
     await vi.waitFor(() => {
-      const icons = [...document.querySelectorAll<HTMLImageElement>('.tab-shell-icon')];
-      expect(icons.map((i) => [i.getAttribute('src'), i.alt])).toEqual([[ICON('cHdzaA=='), 'PowerShell'], [ICON('Y21k'), 'Command Prompt']]);
+      expect(bars().map((i) => [i.getAttribute('src'), i.dataset.shell])).toEqual([[ICON('cHdzaA=='), 'PowerShell'], [ICON('Y21k'), 'Command Prompt']]);
     });
     // A shells file changed: the icons found again.
     listed = [{ name: 'PowerShell', path: 'pwsh.exe', iconUrl: ICON('bmV3') }, { name: 'Command Prompt', path: 'cmd.exe', iconUrl: null }];
     shellsChanged();
     await vi.waitFor(() => {
-      const icons = [...document.querySelectorAll<HTMLImageElement>('.tab-shell-icon')];
-      expect(icons.map((i) => i.getAttribute('src'))).toEqual([ICON('bmV3'), FALLBACK_SHELL_ICON]);
+      expect(bars().map((i) => i.getAttribute('src'))).toEqual([ICON('bmV3'), FALLBACK_SHELL_ICON]);
     });
+  });
+
+  it("blinks a pane's box in the layout icon on its output, not with Show tab activity off", async () => {
+    vi.useFakeTimers();
+    try {
+      await tabs.createTab(null, 'a');
+      const id = tabs.tabIds()[0]!;
+      const leaf = made[0]!;
+      const box = document.querySelector<HTMLElement>(`.tab-layout-icon [data-pane-id="${leaf.paneId}"]`)!;
+      const before = box.style.backgroundColor;
+      const activity = () => (tabs.treeOf(id) as unknown as { callbacks: SplitViewCallbacks }).callbacks.onLeafActivity(leaf, new Uint8Array([65]));
+      activity();
+      vi.advanceTimersByTime(BLINK_MS);
+      expect(box.style.backgroundColor).not.toBe(before);
+      tabs.applyTabActivityVisibility(false);
+      expect(box.style.backgroundColor).toBe(before);
+      activity();
+      vi.advanceTimersByTime(BLINK_MS * 2);
+      expect(box.style.backgroundColor).toBe(before);
+      tabs.applyTabActivityVisibility(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the selected tab\'s icon and title shown', async () => {
     await tabs.createTab(null, 'a');
     const tab = document.querySelector<HTMLElement>('.titlebar-tab.active')!;
-    expect(tab.querySelector('.tab-shell-icon')).not.toBeNull();
-    expect(css('titlebar.css')).not.toMatch(/\.titlebar-tab\.active \.tab-(title|shell-icon)[^{]*\{[^}]*display: none/);
+    expect(tab.querySelector('.tab-layout-icon')).not.toBeNull();
+    expect(css('titlebar.css')).not.toMatch(/\.titlebar-tab\.active \.tab-(title|layout-icon)[^{]*\{[^}]*display: none/);
   });
 
-  it('hides its glyph and its bell with Show tab activity off', async () => {
+  it('hides its bell with Show tab activity off', async () => {
     await tabs.createTab(null, 'a');
     tabs.applyTabActivityVisibility(false);
-    const statuses = [...document.querySelectorAll<HTMLElement>('.tab-status')];
-    expect(statuses).toHaveLength(2);
-    expect(statuses.every((s) => s.style.display === 'none')).toBe(true);
+    const bell = document.querySelector<HTMLElement>('.tab-status-bell')!;
+    expect(bell.style.display).toBe('none');
     tabs.applyTabActivityVisibility(true);
-    expect(statuses.every((s) => s.style.display === '')).toBe(true);
+    expect(bell.style.display).toBe('');
   });
 
   it('cuts a line too long for it in the middle, to its width, and leaves one that fits whole', async () => {
@@ -121,7 +146,7 @@ describe('the tabs\' look (titlebar.css)', () => {
   });
   it('takes the title\'s size, the width and the close button\'s from Settings, the shell icon the close button\'s size', () => {
     expect(titlebar).toMatch(/\.tab-title \{[^}]*font-size: var\(--tp-tab-title-size, 9pt\)/);
-    expect(titlebar).toMatch(/\.tab-shell-icon \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\);/);
+    expect(titlebar).toMatch(/\.tab-layout-icon \{[^}]*width: var\(--tp-tab-close-size, 16px\);[^}]*height: var\(--tp-tab-close-size, 16px\);[^}]*border: 1px solid #fff;/);
     expect(titlebar).not.toMatch(/tab-shell-row|--tp-tab-shell-size/);
     // Tab width, and Tab padding at both sides.
     expect(titlebar).toMatch(/\.titlebar-tab \{[^}]*width: calc\(var\(--tp-tab-width, 128px\) \+ 2 \* var\(--tp-tab-pad, 0px\)\)/);

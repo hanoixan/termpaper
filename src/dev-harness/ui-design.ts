@@ -107,33 +107,31 @@ export function designMetrics() {
   const lines = tabs.map((tab) => {
     const title = tab.querySelector<HTMLElement>('.tab-title')!;
     const row = tab.querySelector<HTMLElement>('.tab-text')!;
-    const icon = tab.querySelector<HTMLImageElement>('.tab-shell-icon');
-    // Loaded: a PNG has its size; an SVG of a viewBox alone may have none (WebKit) once loaded.
-    const loaded = !!icon && icon.complete && (icon.naturalWidth > 0 || icon.src.startsWith('data:image/svg+xml'));
+    const icon = tab.querySelector<HTMLElement>('.tab-layout-icon');
+    // Drawn: a box for each of its panes.
+    const loaded = !!icon && icon.querySelectorAll('.tab-layout-pane').length > 0;
     const corner = tab.querySelector<HTMLElement>('.tab-corner');
     const glyph = corner?.querySelector<HTMLElement>('.tab-status-activity') ?? null;
     const close = corner?.querySelector<HTMLElement>('.tab-close') ?? null;
     const seen = (el: HTMLElement | null) => !!el && shown(el) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0';
     const selected = tab.classList.contains('active');
     const hovered = tab.matches(':hover');
-    const activityOn = getSettings().showTabActivity;
     return {
       title: parseFloat(getComputedStyle(title).fontSize),
       titleShown: shown(title),
-      // The shell's icon: shown, loaded, the tab's first child, left of the title (when there is one), the close
-      // button's size, and centered in the tab as the close button is; its alt the shell's name.
-      icon: icon ? { width: r1(icon.getBoundingClientRect().width), loaded, alt: icon.alt } : null,
-      iconOk: !!icon && !!close && shown(icon) && loaded && tab.firstElementChild === icon && icon.alt.length > 0
+      // The layout icon (tab-layout-icon.ts): shown, drawn, the tab's first child, left of the title (when
+      // there is one), the close button's size, and centered in the tab as the close button is.
+      icon: icon ? { width: r1(icon.getBoundingClientRect().width), loaded } : null,
+      iconOk: !!icon && !!close && shown(icon) && loaded && tab.firstElementChild === icon
         && (!shown(title) || icon.getBoundingClientRect().right <= title.getBoundingClientRect().left + 0.5)
         && near(icon.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(icon.getBoundingClientRect().height, close.getBoundingClientRect().height)
         && near(icon.getBoundingClientRect().top + icon.getBoundingClientRect().height / 2, close.getBoundingClientRect().top + close.getBoundingClientRect().height / 2),
-      // The glyph in the corner, the close button's place and size, the title's line without it: the selected
-      // tab shows its close button and no glyph; another its glyph (with Show tab activity) and no close button
-      // until hovered.
+      // The corner, the close button's size, the title's line without the glyph: the activity glyph is off
+      // (2027-01-02), never seen; the selected tab shows its close button, another only while hovered.
       glyphCorner: !!corner && !!glyph && !!close && !row.querySelector('.tab-activity')
         && [...row.children].every((c) => c === title || c.classList.contains('tab-status-bell'))
-        && near(corner.getBoundingClientRect().width, close.getBoundingClientRect().width) && near(glyph.getBoundingClientRect().left, close.getBoundingClientRect().left)
-        && (selected ? seen(close) && !seen(glyph) : hovered ? seen(close) && !seen(glyph) : !seen(close) && seen(glyph) === activityOn),
+        && near(corner.getBoundingClientRect().width, close.getBoundingClientRect().width) && !seen(glyph)
+        && (selected || hovered ? seen(close) : !seen(close)),
       cuts: [title].filter((l) => lineFit(l).cut).length,
       fitOk: lineFit(title).ok,
       width: tab.getBoundingClientRect().width,

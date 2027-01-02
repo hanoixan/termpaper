@@ -30,6 +30,8 @@ html.tp-frame-windows .split-view-leaf:not(.split-view-leaf-focused) > .pane-hea
  * was; the bar's own box is the clip (pane.headerText's "inside").
  */
 .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-block: 0.5em; margin-block: -0.5em; }
+/* Its shell's icon (pane-header.ts), square at the text's height, left of the title; the mouse's is the bar's. */
+.pane-header-shell-icon { flex: none; width: 1em; height: 1em; object-fit: contain; pointer-events: none; }
 /* When the pane last changed (Settings' Show Time Last Modified), in the bar's text color. */
 .pane-header-time { flex-shrink: 0; }
 /* Hover-only: overlays the top of the pane, so the terminal doesn't resize */

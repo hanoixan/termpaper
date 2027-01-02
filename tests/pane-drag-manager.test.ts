@@ -83,6 +83,9 @@ describe('tabs and panes dragged into panes and strips', () => {
   const leavesOf = (tabId: string) => tabs.treeOf(tabId)!.getAllLeaves() as FakeLeaf[];
   const cmds = (name: string) => calls.filter((c) => c.cmd === name);
 
+  /** The panes tab `tabId`'s layout icon shows, in order. */
+  const iconPanes = (tabId: string) => [...tabs.tabElementOf(tabId)!.querySelectorAll<HTMLElement>('.tab-layout-pane')].map((b) => b.dataset.paneId);
+
   /** A tab of `n` panes side by side (split from its first). */
   async function tabOf(n: number): Promise<string> {
     await tabs.createTab(null, 'cmd');
@@ -102,6 +105,11 @@ describe('tabs and panes dragged into panes and strips', () => {
       const root = tabs.treeOf(tabId)!.root as SplitNode;
       expect(root.children[0]).toBe(b);
       expect((root.children[1] as SplitNode).children).toEqual([c, a]);
+      // Its tab's layout icon follows, though no pane's terminal resized.
+      await Promise.resolve();
+      expect(iconPanes(tabId)).toEqual([b!.paneId, c!.paneId, a!.paneId]);
+      const box = (id: string) => tabs.tabElementOf(tabId)!.querySelector<HTMLElement>(`[data-pane-id="${id}"]`)!.style;
+      expect([box(b!.paneId).left, box(c!.paneId).top, box(a!.paneId).top]).toEqual(['0%', '0%', '50%']);
     });
 
     it('on a pane of another tab is carried there, its session with it; its old tab keeps the rest', async () => {
@@ -125,6 +133,10 @@ describe('tabs and panes dragged into panes and strips', () => {
       expect(tabs.activeTab).toBe(to);
       // Its old leaf let go of what it held here.
       expect(moving!.terminal.dispose).toHaveBeenCalledTimes(1);
+      // Each tab's layout icon: the old one without the pane's box, the new one with it.
+      await Promise.resolve();
+      expect(iconPanes(from)).toEqual([staying!.paneId]);
+      expect(iconPanes(to)).toEqual([target.paneId, moving!.paneId]);
     });
 
     it('its tab\'s only pane, on a pane of another tab: the tab, left empty, closes', async () => {
