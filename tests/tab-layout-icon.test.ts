@@ -3,6 +3,9 @@ import type { GlyphNode } from '../src/activity-glyph';
 import { BLINK_MS, iconBoxes, TabLayoutIcon } from '../src/tab-layout-icon';
 import { alternateColor, STAND_IN_SHELL_COLOR } from '../src/shell-color';
 
+/** Lets a relayout asked for run (it waits for the change under way to finish). */
+const flush = () => Promise.resolve();
+
 const leaf = (paneId: string): GlyphNode => ({ kind: 'leaf', paneId });
 const split = (direction: 'horizontal' | 'vertical', sizes: number[], children: GlyphNode[], shown?: number[]): GlyphNode =>
   ({ kind: 'split', direction, sizes, children, ...(shown ? { shown } : {}) });
@@ -30,12 +33,13 @@ describe('TabLayoutIcon', () => {
   let icon: TabLayoutIcon;
   const box = (id: string) => icon.el.querySelector<HTMLElement>(`[data-pane-id="${id}"]`);
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
     root = split('vertical', [1, 1], [leaf('a'), leaf('b')]);
     blinking = true;
     icon = new TabLayoutIcon(() => root, () => blinking);
     icon.relayout();
+    await flush();
   });
   afterEach(() => {
     icon.dispose();
@@ -90,15 +94,37 @@ describe('TabLayoutIcon', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps a surviving pane\'s color over a relayout and drops a gone pane\'s timer', () => {
+  it('keeps a surviving pane\'s color over a relayout and drops a gone pane\'s timer', async () => {
     icon.setColor('a', '#2a7d3b');
     icon.change('b');
     root = leaf('a');
     icon.relayout();
+    await flush();
     expect(box('b')).toBeNull();
     expect(icon.colorShown('a')).toBe('#2a7d3b');
     expect(box('a')!.style.width).toBe('100%');
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("lays out the tree as it is once the change under way is done, not as it was when asked (a pane made or removed)", async () => {
+    // Asked while the tree is still in its old shape (onLeafCreated, onLeafRemoved), then changed.
+    icon.relayout();
+    root = split('vertical', [1, 1, 1], [leaf('a'), leaf('b'), leaf('c')]);
+    await flush();
+    expect([...icon.el.children].map((c) => (c as HTMLElement).dataset.paneId)).toEqual(['a', 'b', 'c']);
+    icon.relayout();
+    root = leaf('c');
+    await flush();
+    expect([...icon.el.children].map((c) => (c as HTMLElement).dataset.paneId)).toEqual(['c']);
+  });
+
+  it("keeps a pane's color given before its box is made, and paints the box in it", async () => {
+    icon.setColor('c', '#2a7d3b');
+    root = split('vertical', [1, 1], [leaf('a'), leaf('c')]);
+    icon.relayout();
+    await flush();
+    expect(icon.colorShown('c')).toBe('#2a7d3b');
+    expect(box('c')!.style.backgroundColor).toBe('rgb(42, 125, 59)');
   });
 
   it('clears its timers when disposed', () => {

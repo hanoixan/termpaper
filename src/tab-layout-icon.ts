@@ -49,8 +49,8 @@ const percent = (f: number): string => `${Math.round(f * 1e4) / 100}%`;
 const extent = (f: number, far: boolean): string => (far ? percent(f) : `calc(${percent(f)} - 1px)`);
 
 interface PaneBox {
+  paneId: string;
   el: HTMLDivElement;
-  color: string | null;
   /** Whether it shows its alternate color. */
   flipped: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -59,6 +59,11 @@ interface PaneBox {
 export class TabLayoutIcon {
   readonly el: HTMLDivElement;
   private readonly panes = new Map<string, PaneBox>();
+  /** Each pane's shell color, kept apart from its box: a color found before its box is made waits here. */
+  private readonly colors = new Map<string, string>();
+  /** A relayout asked for and not yet done (`relayout`). */
+  private pending = false;
+  private disposed = false;
 
   /** `root`: the tab's tree; `blinking`: whether output blinks its pane's box (Settings' Show tab activity). */
   constructor(private readonly root: () => GlyphNode | null, private readonly blinking: () => boolean) {
@@ -67,8 +72,22 @@ export class TabLayoutIcon {
     this.el.setAttribute('aria-hidden', 'true');
   }
 
-  /** The tree changed (a pane made or gone, a divider moved): each pane's box placed again, kept as it was. */
+  /**
+   * The tree changed (a pane made, gone or moved, a divider moved): each pane's box placed again, kept as it
+   * was, once the change under way is done. The tree tells of a pane made or gone while it still has its old
+   * shape (split-view.ts: onLeafCreated before the pane is put in it, onLeafRemoved before its gap closes), so
+   * the boxes are laid out a microtask later, from the tree as it then is; asks before then are one.
+   */
   relayout(): void {
+    if (this.pending) return;
+    this.pending = true;
+    queueMicrotask(() => {
+      this.pending = false;
+      if (!this.disposed) this.layOut();
+    });
+  }
+
+  private layOut(): void {
     const boxes = iconBoxes(this.root());
     for (const [paneId, pane] of this.panes) {
       if (boxes.has(paneId)) continue;
@@ -82,7 +101,7 @@ export class TabLayoutIcon {
         const el = document.createElement('div');
         el.className = 'tab-layout-pane';
         el.dataset.paneId = paneId;
-        pane = { el, color: null, flipped: false, timer: null };
+        pane = { paneId, el, flipped: false, timer: null };
         this.panes.set(paneId, pane);
         this.paint(pane);
       }
@@ -96,12 +115,11 @@ export class TabLayoutIcon {
     }
   }
 
-  /** Pane `paneId`'s shell color (its shell icon's fill). */
+  /** Pane `paneId`'s shell color (its shell icon's fill), kept for its box should it not have one yet. */
   setColor(paneId: string, color: string): void {
+    this.colors.set(paneId, color);
     const pane = this.panes.get(paneId);
-    if (!pane || pane.color === color) return;
-    pane.color = color;
-    this.paint(pane);
+    if (pane) this.paint(pane);
   }
 
   /** Pane `paneId` got output: its box flips BLINK_MS from now, unless a flip is already on its way. */
@@ -134,12 +152,14 @@ export class TabLayoutIcon {
 
   /** The tab is gone: no flip on its way. */
   dispose(): void {
+    this.disposed = true;
     for (const pane of this.panes.values()) if (pane.timer !== null) clearTimeout(pane.timer);
     this.panes.clear();
+    this.colors.clear();
   }
 
   private shown(pane: PaneBox): string {
-    const color = pane.color ?? STAND_IN_SHELL_COLOR;
+    const color = this.colors.get(pane.paneId) ?? STAND_IN_SHELL_COLOR;
     return pane.flipped ? alternateColor(color) : color;
   }
 
